@@ -27,8 +27,7 @@ export async function lockProfileForPlan(
 /**
  * Saves one Schulbegleiter's Zuweisung with one child on one weekday, valid
  * from `validFrom`. Their versions of that weekday starting on or after that
- * date are replaced, and so is their own change of that very date (the change
- * is made from it). Earlier versions, and so past weeks, and the other
+ * date are replaced. Earlier versions, and so past weeks, and the other
  * weekdays stay untouched. No blocks = no longer there on that weekday; a
  * block without times = the whole Stundenplan.
  */
@@ -47,9 +46,6 @@ export async function saveAssignmentPlanVersion(
   return withTransaction(db, async (tx) => {
     await tx.assignmentPlan.deleteMany({
       where: { childId, profileId, weekday, validFrom: { gte: validFrom } },
-    });
-    await tx.assignmentDay.deleteMany({
-      where: { childId, profileId, date: validFrom },
     });
     return tx.assignmentPlan.create({
       data: {
@@ -113,6 +109,22 @@ export async function setAssignmentDay(
       });
     }
     return day;
+  });
+}
+
+/**
+ * Start dates of one Schulbegleiter's Zuweisung versions after a date, with
+ * every child and weekday (a weekly schedule saved from it replaces those of
+ * the weekdays it changes).
+ */
+export async function listLaterAssignmentVersions(
+  profileId: string,
+  dateIso: string,
+) {
+  return prisma.assignmentPlan.findMany({
+    where: { profileId, validFrom: { gt: isoToDate(dateIso) } },
+    select: { childId: true, weekday: true, validFrom: true },
+    orderBy: { validFrom: "asc" },
   });
 }
 

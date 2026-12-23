@@ -3,6 +3,8 @@ import "server-only";
 import {
   AbsenceSchema,
   AssignmentChangeSchema,
+  PlanningDateSchema,
+  SchoolAssistantWeeklyPlanSchema,
   AssignmentDateSchema,
   CreateChildSchema,
   WeeklyPlanSchema,
@@ -13,6 +15,7 @@ import {
   VertretungSchema,
   type AbsenceInput,
   type AssignmentChangeInput,
+  type SchoolAssistantWeeklyPlanInput,
   type CreateChildInput,
   type WeeklyPlanInput,
   type DayScheduleInput,
@@ -78,6 +81,9 @@ import {
   listPlanVersionsFrom,
   listAssignmentPlanVersionsFrom,
   saveAssignmentPlanVersion,
+  listLaterAssignmentVersions,
+  listChildrenForPlanning,
+  listChildNames,
   setAssignmentDay,
   deleteAssignmentDay,
   setScheduleDay,
@@ -113,12 +119,14 @@ import {
   findHandedOverMonthOf,
   listOtherLiveVersions,
   runInChildTransaction,
+  runInPlanTransaction,
   runInEntryTransaction,
   runInSickDayTransaction,
   takeBackCorrectionRows,
   type CorrectionWithdrawal,
   type Db,
 } from "./services";
+import type { PlanningChildren } from "./serialize";
 import type {
   EmptiedVertretung,
   PlanChangeUnconfirmed,
@@ -141,7 +149,12 @@ import {
 } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
 import { sickDayTakenRefusal, type SickDaySlot } from "@/lib/own-sick-day";
-import { parseIsoDate, todayIsoBerlin, type IsoDate } from "@/lib/dates";
+import {
+  WEEKDAYS_LONG,
+  parseIsoDate,
+  todayIsoBerlin,
+  type IsoDate,
+} from "@/lib/dates";
 import { billedMinutes, type BilledEntry } from "@/lib/billed-minutes";
 import { isBilledEntryType } from "./billed-entries";
 import {
@@ -356,7 +369,7 @@ async function loadPlan(
  */
 async function keepingHandedOverMonths(
   tx: Db,
-  childId: string,
+  childIds: string[],
   scope: { date: string } | { from: string },
   people: string[],
   write: () => Promise<void>,
@@ -367,29 +380,41 @@ async function keepingHandedOverMonths(
     "date" in scope
       ? { from: isoToDate(scope.date), to: isoToDate(scope.date) }
       : { from: isoToDate(scope.from), to: isoToDate(today) };
-  const load = async () =>
-    loadPlan(
-      tx,
-      childId,
-      range,
-      await listVertretungenOfChild(childId, scope, tx),
+  const load = () =>
+    Promise.all(
+      childIds.map(async (childId) =>
+        loadPlan(
+          tx,
+          childId,
+          range,
+          await listVertretungenOfChild(childId, scope, tx),
+        ),
+      ),
     );
 
   const before = await load();
+  // Everyone's locks at once, in their fixed order, also for several children.
   const months = await lockHandedOverMonths(
     [
       ...people,
-      ...before.assignments.map((a) => a.profileId),
-      ...before.vertretungen.map((v) => v.substituteProfileId),
+      ...before.flatMap((plan) => [
+        ...plan.assignments.map((a) => a.profileId),
+        ...plan.vertretungen.map((v) => v.substituteProfileId),
+      ]),
     ],
     range.from,
     tx,
   );
   await write();
   if (months.length === 0) return;
-  const changed = changedHandedOverMonths(months, scope, before, await load());
-  if (changed.length > 0) {
-    throw new UserError(handedOverRefusal(changed, scope));
+  const after = await load();
+  const changed = new Set(
+    before.flatMap((plan, i) =>
+      changedHandedOverMonths(months, scope, plan, after[i]),
+    ),
+  );
+  if (changed.size > 0) {
+    throw new UserError(handedOverRefusal([...changed], scope));
   }
 }
 
@@ -422,38 +447,42 @@ class EmptiesVertretungen extends Error {
 
 /**
  * Writes a change of a child's Stundenplan or Zuweisung under the child's
- * lock. If it leaves Vertretungen in `scope` with nothing to cover that had
+ * lock (of several children: under all of theirs, so it is saved for all or
+ * none). If it leaves Vertretungen in `scope` with nothing to cover that had
  * something before, nothing is saved unless the admin confirmed it, and the
  * answer names them. Refused when it changes a handed-over month
  * (keepingHandedOverMonths). A child deleted meanwhile is refused, and so is the
  * Schulbegleiter whose Zuweisung changes (`profileId`).
  */
 async function changePlan(
-  { childId, profileId }: { childId: string; profileId?: string },
+  { childIds, profileId }: { childIds: string[]; profileId?: string },
   scope: { date: string } | { from: string },
   confirmed: true | undefined,
   write: (tx: Db) => Promise<void>,
 ): Promise<{ success: true } | PlanChangeUnconfirmed> {
   try {
-    await runInChildTransaction(childId, async (tx) => {
-      await assertChildStillExists(tx, childId);
+    await runInPlanTransaction(childIds, async (tx) => {
+      for (const id of childIds) await assertChildStillExists(tx, id);
       if (profileId) await assertPeopleStillExist(tx, [profileId]);
       const save = () =>
         keepingHandedOverMonths(
           tx,
-          childId,
+          childIds,
           scope,
           profileId ? [profileId] : [],
           () => write(tx),
         );
       if (confirmed) return save();
-      const before = new Set(
-        (await emptyVertretungen(tx, childId, scope)).map((v) => v.id),
-      );
+      const empty = async () => {
+        const perChild = [];
+        for (const id of childIds) {
+          perChild.push(await emptyVertretungen(tx, id, scope));
+        }
+        return perChild.flat();
+      };
+      const before = new Set((await empty()).map((v) => v.id));
       await save();
-      const emptied = (await emptyVertretungen(tx, childId, scope)).filter(
-        (v) => !before.has(v.id),
-      );
+      const emptied = (await empty()).filter((v) => !before.has(v.id));
       if (emptied.length > 0) {
         throw new EmptiesVertretungen(
           emptied.map((v) => ({
@@ -1069,7 +1098,7 @@ export const ChildrenFacade = {
     let fit: ReturnType<typeof fitToSchedule> | undefined;
     const scope = parsed.scope === "day" ? { date } : { from: date };
     const change = await changePlan(
-      { childId, profileId },
+      { childIds: [childId], profileId },
       scope,
       parsed.confirmed,
       async (tx) => {
@@ -1088,6 +1117,8 @@ export const ChildrenFacade = {
           },
           tx,
         );
+        // The change is made from this date: its own change goes with it.
+        await deleteAssignmentDay(childId, profileId, date, tx);
       },
     );
     if (!change.success) return change;
@@ -1107,14 +1138,148 @@ export const ChildrenFacade = {
   ) {
     const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
     const scope = { date: parsed.date };
-    return changePlan(parsed, scope, confirmed, async (tx) => {
-      await deleteAssignmentDay(
-        parsed.childId,
-        parsed.profileId,
+    return changePlan(
+      { childIds: [parsed.childId], profileId: parsed.profileId },
+      scope,
+      confirmed,
+      async (tx) => {
+        await deleteAssignmentDay(
+          parsed.childId,
+          parsed.profileId,
+          parsed.date,
+          tx,
+        );
+      },
+    );
+  },
+
+  /**
+   * What the Schulbegleiter's calendar needs to assign them from `date` on or
+   * on that day: each child with a Stundenplan then, or with a Zuweisung of
+   * theirs, with its lessons and their windows, per weekday of the weekly
+   * plans in effect and for the date itself. `later` are their Zuweisung
+   * versions that start after the date.
+   */
+  async getPlanningChildren(
+    profileId: string,
+    date: string,
+  ): Promise<PlanningChildren> {
+    const parsed = PlanningDateSchema.parse({ profileId, date });
+    const day = isoToDate(parsed.date);
+    const [people, later] = await Promise.all([
+      listChildrenForPlanning(parsed.profileId, day),
+      listLaterAssignmentVersions(parsed.profileId, parsed.date),
+    ]);
+    const childIds = people.map((c) => c.id);
+    const range = { from: day, to: day };
+    const [schedules, assignments] = await Promise.all([
+      loadScheduleSources(childIds, range),
+      loadAssignmentSources({ childIds, profileId: parsed.profileId }, range),
+    ]);
+    const lessons = (blocks: { startTime: string; endTime: string }[]) =>
+      blocks.map((b) => ({ start: b.startTime, end: b.endTime }));
+    const windows = (
+      blocks: { startTime: string | null; endTime: string | null }[],
+    ) => blocks.map(toWindow);
+
+    const children = people.flatMap((child) => {
+      const schedule = schedules.find((s) => s.childId === child.id)!;
+      const own = assignments.find((a) => a.childId === child.id);
+      const week = Array.from({ length: 7 }, (_, weekday) => ({
+        lessons: lessons(
+          versionInEffect(schedule.versions, weekday, parsed.date)?.blocks ??
+            [],
+        ),
+        windows: windows(
+          versionInEffect(own?.versions ?? [], weekday, parsed.date)?.blocks ??
+            [],
+        ),
+      }));
+      const ownDay = resolveDay(
+        own?.versions ?? [],
+        own?.days ?? [],
         parsed.date,
-        tx,
       );
+      const onDate = {
+        lessons: lessons(
+          resolveDay(schedule.versions, schedule.days, parsed.date).blocks,
+        ),
+        windows: windows(ownDay.blocks),
+        changed: ownDay.source === "day",
+        holiday: (child.school?.holidayPlan?.holidays.length ?? 0) > 0,
+      };
+      const relevant = [onDate, ...week].some(
+        (d) => d.lessons.length > 0 || d.windows.length > 0,
+      );
+      return relevant || onDate.changed
+        ? [
+            {
+              id: child.id,
+              name: `${child.firstName} ${child.lastName}`,
+              week,
+              day: onDate,
+            },
+          ]
+        : [];
     });
+    return {
+      children,
+      later: later.map((v) => ({
+        childId: v.childId,
+        weekday: v.weekday,
+        validFrom: formatIsoDateUtc(v.validFrom),
+      })),
+    };
+  },
+
+  /**
+   * Saves changes of a Schulbegleiter's weekly schedule, valid from
+   * `validFrom`: per child and weekday all their windows (none = no longer
+   * there). All of it is saved or nothing, under the locks of every child in
+   * it. Each window follows the rules of `changeAssignment` for "from", only
+   * that dates changed for one day keep their own Zuweisung, `validFrom`
+   * included, and that it may start in the holidays. What is not named stays
+   * as it is, so a Zuweisung another admin added meanwhile is kept.
+   */
+  async saveSchoolAssistantWeeklyPlan(input: SchoolAssistantWeeklyPlanInput) {
+    const { profileId, validFrom, confirmed, changes } =
+      SchoolAssistantWeeklyPlanSchema.parse(input);
+    const childIds = [...new Set(changes.map((c) => c.childId))].sort();
+    for (const childId of childIds) {
+      const own = changes.filter((c) => c.childId === childId);
+      logBusinessEvent("CHILD_ASSIGNED", {
+        childId,
+        profileId,
+        date: validFrom,
+        scope: "from",
+        windows: own.reduce((n, c) => n + c.blocks.length, 0),
+      });
+    }
+    return changePlan(
+      { childIds, profileId },
+      { from: validFrom },
+      confirmed,
+      async (tx) => {
+        const names = await listChildNames(childIds, tx);
+        for (const { childId, weekday, blocks } of changes) {
+          const plan = { childId, profileId, weekday, blocks };
+          try {
+            await assertWindowsFit(tx, {
+              ...plan,
+              date: validFrom,
+              scope: "from",
+            });
+          } catch (error) {
+            // With several children and days, say which one is meant.
+            if (!(error instanceof UserError)) throw error;
+            throw new UserError(
+              `${names.get(childId)}, ${WEEKDAYS_LONG[weekday]}: ${error.message}`,
+            );
+          }
+          await saveAssignmentPlanVersion({ ...plan, validFrom }, tx);
+        }
+      },
+    );
   },
 
   /**
@@ -1180,7 +1345,7 @@ export const ChildrenFacade = {
     const parsed = WeeklyPlanSchema.parse(input);
     const { childId, validFrom, confirmed } = parsed;
     return changePlan(
-      { childId },
+      { childIds: [childId] },
       { from: validFrom },
       confirmed,
       async (tx) => {
@@ -1223,9 +1388,14 @@ export const ChildrenFacade = {
       );
     }
     const { childId, date, blocks, confirmed } = parsed;
-    return changePlan({ childId }, { date }, confirmed, async (tx) => {
-      await setScheduleDay({ childId, date, blocks }, tx);
-    });
+    return changePlan(
+      { childIds: [childId] },
+      { date },
+      confirmed,
+      async (tx) => {
+        await setScheduleDay({ childId, date, blocks }, tx);
+      },
+    );
   },
 
   /** Drops a date's own Stundenplan: the weekly plan applies again. */
@@ -1233,9 +1403,14 @@ export const ChildrenFacade = {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       throw new UserError("Ungültiges Datum.");
     }
-    return changePlan({ childId }, { date }, confirmed, async (tx) => {
-      await deleteScheduleDay(childId, date, tx);
-    });
+    return changePlan(
+      { childIds: [childId] },
+      { date },
+      confirmed,
+      async (tx) => {
+        await deleteScheduleDay(childId, date, tx);
+      },
+    );
   },
 
   async listAbsences(childId: string) {
@@ -1363,7 +1538,7 @@ export const ChildrenFacade = {
       await assertVertretungFits(tx, parsed);
       await keepingHandedOverMonths(
         tx,
-        parsed.childId,
+        [parsed.childId],
         { date: parsed.date },
         [parsed.replacedProfileId, parsed.substituteProfileId],
         async () => {
@@ -1407,7 +1582,7 @@ export const ChildrenFacade = {
       }
       await keepingHandedOverMonths(
         tx,
-        childId,
+        [childId],
         { date: formatIsoDateUtc(stored.date) },
         [parsed.substituteProfileId],
         async () => {
@@ -1426,7 +1601,7 @@ export const ChildrenFacade = {
     const { childId } = stored;
     const scope = { date: formatIsoDateUtc(stored.date) };
     await runInChildTransaction(childId, (tx) =>
-      keepingHandedOverMonths(tx, childId, scope, [], async () => {
+      keepingHandedOverMonths(tx, [childId], scope, [], async () => {
         if (!(await deleteVertretung(id, tx))) {
           throw new UserError(VERTRETUNG_NOT_FOUND);
         }

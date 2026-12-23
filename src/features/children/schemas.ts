@@ -189,6 +189,25 @@ function noOverlap(
  */
 const confirmed = z.literal(true).optional();
 
+/** Windows of one day don't overlap, and "Ganzer Tag" stands alone. */
+function validWindows(
+  windows: z.infer<typeof windowRange>[],
+  ctx: z.RefinementCtx,
+) {
+  const timed = windows.flatMap(({ startTime, endTime }) =>
+    startTime !== null && endTime !== null ? [{ startTime, endTime }] : [],
+  );
+  if (timed.length < windows.length && windows.length > 1) {
+    ctx.addIssue({
+      code: "custom",
+      message:
+        "„Ganzer Tag“ lässt sich nicht mit weiteren Zeiten an diesem Tag verbinden.",
+    });
+    return;
+  }
+  noOverlap(timed, ctx);
+}
+
 /** A weekly Stundenplan version, valid from `validFrom` on. */
 export const WeeklyPlanSchema = z
   .object({
@@ -237,21 +256,45 @@ export const AssignmentChangeSchema = z
     scope: z.enum(["day", "from"]),
     blocks: z.array(windowRange).max(10),
   })
-  .superRefine((change, ctx) => {
-    const timed = change.blocks.flatMap(({ startTime, endTime }) =>
-      startTime !== null && endTime !== null ? [{ startTime, endTime }] : [],
-    );
-    if (timed.length < change.blocks.length && change.blocks.length > 1) {
-      ctx.addIssue({
-        code: "custom",
-        message:
-          "„Ganzer Tag“ lässt sich nicht mit weiteren Zeiten an diesem Tag verbinden.",
-      });
-      return;
-    }
-    noOverlap(timed, ctx);
-  });
+  .superRefine((change, ctx) => validWindows(change.blocks, ctx));
 export type AssignmentChangeInput = z.infer<typeof AssignmentChangeSchema>;
+
+/**
+ * Changes of one Schulbegleiter's weekly schedule from `validFrom` on: for
+ * each child and weekday named, all their windows (none = not there).
+ */
+export const SchoolAssistantWeeklyPlanSchema = z.object({
+  confirmed,
+  profileId: z.string().min(1),
+  validFrom: isoDateSchema,
+  changes: z
+    .array(
+      z
+        .object({
+          childId: z.string().min(1),
+          weekday: z.number().int().min(0).max(6),
+          blocks: z.array(windowRange).max(10),
+        })
+        .superRefine((day, ctx) => validWindows(day.blocks, ctx)),
+    )
+    .min(1, "Es wurde nichts geändert.")
+    .max(200)
+    .refine(
+      (list) =>
+        new Set(list.map((c) => `${c.childId}|${c.weekday}`)).size ===
+        list.length,
+      "Ein Kind steht für einen Wochentag doppelt.",
+    ),
+});
+export type SchoolAssistantWeeklyPlanInput = z.infer<
+  typeof SchoolAssistantWeeklyPlanSchema
+>;
+
+/** A Schulbegleiter and a date to plan them from. */
+export const PlanningDateSchema = z.object({
+  profileId: z.string().min(1),
+  date: isoDateSchema,
+});
 
 /** One Schulbegleiter's Zuweisung with a child on a date. */
 export const AssignmentDateSchema = z.object({

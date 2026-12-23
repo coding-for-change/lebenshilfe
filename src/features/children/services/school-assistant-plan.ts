@@ -1,6 +1,6 @@
 import "server-only";
 
-import { prisma } from "@/lib/prisma";
+import { prisma, type Db } from "@/lib/prisma";
 
 /**
  * The children one Schulbegleiter may work with in a range — with a
@@ -59,4 +59,48 @@ export async function listChildrenPlanForProfile(
     },
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
   });
+}
+
+/**
+ * The children a Schulbegleiter can be assigned to: name, and whether the
+ * school has holidays on the date. Children of a pool have no Zuweisungen;
+ * they are listed only with one from before (`profileId`).
+ */
+export async function listChildrenForPlanning(profileId: string, date: Date) {
+  return prisma.child.findMany({
+    where: {
+      OR: [
+        { poolId: null },
+        { assignmentPlans: { some: { profileId } } },
+        { assignmentDays: { some: { profileId, date } } },
+      ],
+    },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      school: {
+        select: {
+          holidayPlan: {
+            select: {
+              holidays: {
+                where: { startDate: { lte: date }, endDate: { gte: date } },
+                select: { id: true },
+              },
+            },
+          },
+        },
+      },
+    },
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+  });
+}
+
+/** The names of children, by id. */
+export async function listChildNames(ids: string[], db: Db = prisma) {
+  const rows = await db.child.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, firstName: true, lastName: true },
+  });
+  return new Map(rows.map((c) => [c.id, `${c.firstName} ${c.lastName}`]));
 }

@@ -191,6 +191,10 @@ Open exceptions, allowed for now:
   Stundenplan its time is unknown, and screens say so (`TIME_UNKNOWN`).
 - Creating or moving a Vertretung checks it against the plan and the other Vertretungen under
   the child's lock (`assertVertretungFits`), so two admins can't cover the same time twice.
+- A Zuweisung needs a Stundenplan at its time (`assertWindowsFit`, under the child's lock).
+- The Schulbegleiter's calendar edits the same Zuweisungen. Its weekly schedule
+  (`saveSchoolAssistantWeeklyPlan`) changes several children in one transaction, under all their
+  locks, and only the children and weekdays it names.
 - The table `child_vertretung` holds the Vertretungen from before, unused like `schedule`.
 - Resolution is business logic: it runs in **facades** (or pure models) via
   `src/lib/schedule.ts`. Services only load raw `SchedulePlan` / `ScheduleDay` rows.

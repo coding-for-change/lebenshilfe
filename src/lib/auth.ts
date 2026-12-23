@@ -11,7 +11,7 @@ import { ResetPasswordEmail } from "./email/templates/reset-password-email";
 import { errorFields, logBetterAuth, logger } from "@/lib/logger";
 import { branding } from "@/lib/branding";
 import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
 import { INVITE_TOKEN_HEADER } from "./invite-token";
 import { SHORT_TEXT_MAX_LENGTH, tooLong } from "./text-limits";
@@ -22,6 +22,16 @@ import {
   recordSignOut,
   requestOrigin,
 } from "./auth-audit";
+
+// Better Auth's endpoints that replace or remove a user's backup codes:
+// setting 2FA up (new codes, also when an unfinished set-up is started
+// again), turning it off, and new codes. The app calls only the first; the
+// others are reachable with the password.
+const BACKUP_CODES_REPLACED_PATHS = new Set([
+  "/two-factor/enable",
+  "/two-factor/disable",
+  "/two-factor/generate-backup-codes",
+]);
 
 const INVALID_INVITATION_MESSAGE =
   "Diese Einladung ist nicht mehr gültig. Bitte öffnen Sie den Link aus der neuesten Einladungs-E-Mail.";
@@ -148,6 +158,22 @@ export const auth = betterAuth({
         });
       }
     }),
+    // The backup codes the user confirmed as saved are gone once 2FA is set
+    // up anew (new codes), turned off (no codes) or given new codes, so the
+    // confirmation goes too: the new codes go through the 2FA set-up's
+    // confirmation like the first ones. Only after a request that went
+    // through: a refused one (a wrong password) changed no codes, and
+    // clearing the confirmation then would show the old codes again.
+    after: createAuthMiddleware(async (ctx) => {
+      if (!BACKUP_CODES_REPLACED_PATHS.has(ctx.path)) return;
+      if (isAPIError(ctx.context.returned)) return;
+      const userId = ctx.context.session?.user.id;
+      if (!userId) return;
+      await prisma.user.update({
+        where: { id: userId },
+        data: { twoFactorBackupCodesConfirmedAt: null },
+      });
+    }),
   },
   plugins: [
     // Reject breached passwords (HIBP k-anonymity: only a hashed SHA-1 prefix leaves the server).
@@ -189,6 +215,16 @@ export const auth = betterAuth({
         // client, so any signed-in user could set their own role. Roles are
         // assigned only server-side: by the invitation in the create hook
         // below, and by the users feature (promote to owner).
+        input: false,
+      },
+      // When the user confirmed in the 2FA set-up that they saved their
+      // backup codes; null until then. requireAdmin()/requireOwner() read it
+      // from the session (src/lib/auth-guards.ts). Never taken from a
+      // request: only the confirmation in the set-up sets it (the users
+      // feature), and the hook below clears it.
+      twoFactorBackupCodesConfirmedAt: {
+        type: "date",
+        required: false,
         input: false,
       },
     },

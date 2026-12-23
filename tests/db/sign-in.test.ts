@@ -1,54 +1,18 @@
-import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { hashPassword, symmetricDecrypt } from "better-auth/crypto";
+import { symmetricDecrypt } from "better-auth/crypto";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { Role } from "@/generated/prisma";
 import { INVITE_TOKEN_HEADER } from "@/lib/invite-token";
 import { asText, auditRecords, describeDb, resetDatabase } from "./helpers";
-
-const PASSWORD = "ein-sehr-langes-test-passwort";
-const BROWSER = "Mozilla/5.0 (audit test)";
-
-function requestHeaders(ip: string, cookie?: string) {
-  const headers = new Headers({ "x-forwarded-for": ip, "user-agent": BROWSER });
-  if (cookie) headers.set("cookie", cookie);
-  return headers;
-}
-
-/** The cookies a response sets, as a request's Cookie header. */
-function cookiesFrom(headers: Headers | null | undefined): string {
-  return (headers?.getSetCookie() ?? [])
-    .map((line) => line.split(";")[0])
-    .filter((pair) => !pair.endsWith("="))
-    .join("; ");
-}
-
-async function createAccount(role: Role) {
-  const id = randomUUID();
-  const email = `${id}@example.test`;
-  await prisma.user.create({
-    data: { id, email, name: "Test", role, emailVerified: true },
-  });
-  await prisma.account.create({
-    data: {
-      id: randomUUID(),
-      accountId: id,
-      providerId: "credential",
-      userId: id,
-      password: await hashPassword(PASSWORD),
-    },
-  });
-  return { id, email };
-}
-
-async function signIn(email: string, password = PASSWORD, ip = "203.0.113.7") {
-  return auth.api.signInEmail({
-    body: { email, password },
-    headers: requestHeaders(ip),
-    returnHeaders: true,
-  });
-}
+import {
+  BROWSER,
+  PASSWORD,
+  cookiesFrom,
+  createAccount,
+  requestHeaders,
+  signIn,
+} from "./sign-in-helpers";
 
 describeDb("audit log: sign-in", () => {
   beforeEach(async () => {

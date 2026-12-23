@@ -244,8 +244,8 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 
 ### A confirmation and an admin's edit apply only to the entry as it was shown
 
-- **Date:** 2026-12-21 (decided by the developer)
-- **Decision:** "Änderungen bestätigen" sends each entry with the version it showed (its `updatedAt`), and so does an admin's edit dialog. A confirmation is all or nothing: if one of its entries changed since it was shown, nothing is signed, no signature image is kept, and the dialog loads the entries again. An admin's edit is refused when the entry changed since the dialog opened: the Schulbegleiter withdrew or confirmed it, or someone else edited it ("Bitte die Ansicht neu laden").
+- **Date:** 2026-12-21 (decided by the developer); that a confirmation covers the whole waiting list confirmed by the developer 2026-12-23
+- **Decision:** "Änderungen bestätigen" sends each entry with the version it showed (its `updatedAt`), and so does an admin's edit dialog. A confirmation is all or nothing, and covers the whole list as it was shown when "Signieren" was pressed, which the signature pad counts ("Mit Ihrer Unterschrift bestätigen Sie 2 Einträge."): if one of its entries changed since, or an entry awaiting confirmation was added that the list didn't show, nothing is signed, no signature image is kept, and the dialog loads the entries again. Confirming only part of the waiting list is refused, so an entry left out can't wait unnoticed until it blocks the month's hand-over. Changed 2026-12-23: an added entry was signed with the others when the page had loaded it while the signature pad was open ("A refresh never costs typed input"). An admin's edit is refused when the entry changed since the dialog opened: the Schulbegleiter withdrew or confirmed it, or someone else edited it ("Bitte die Ansicht neu laden").
 - **Why:** A signature must only cover times the Schulbegleiter saw ([#491]), and the admin help already promised that an edit after a withdrawal or confirmation is not saved (finding F1 of the review of [#380]).
 - **Status:** Built in [#503].
 
@@ -301,8 +301,8 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 ### A tap outside "Neuer Eintrag" closes it only while nothing is entered
 
 - **Date:** 2026-12-23 (decided by the developer)
-- **Decision:** A tap or click outside the Schulbegleiter's "Neuer Eintrag" form, on the dimmed area, closes it only while nothing is entered. Once the user has changed a field (date, times, child, name, note) or picked another kind of entry than "Arbeit" and "Direkt", such a tap does nothing, and the form keeps what was entered. The close button, "Abbrechen" and Escape still close it, and the next opening starts afresh, as before. (The admin wizards ignore such a tap only while they save.)
-- **Why:** Each opening of the form starts afresh, so a tap that closes it loses what was typed. Since Radix Dialog 1.3, which came with the dependency update in [#619], such a tap closes the form on iPhones too, where it often did nothing before. A Schulbegleiter who taps above the form, for example to hide the keyboard, would lose the entry.
+- **Decision:** A tap or click outside the Schulbegleiter's "Neuer Eintrag" form, on the dimmed area, closes it only while nothing is entered. Once the user has changed a field (date, times, child, name, note) or picked another kind of entry than "Arbeit" and "Direkt", such a tap does nothing, and the form keeps what was entered. The close button, "Abbrechen" and Escape still close it, and the next opening starts afresh, as before, except that a child ticked on a day with two or more children stays ticked. (The admin wizards ignore such a tap only while they save.)
+- **Why:** Each opening of the form starts afresh (but for a ticked child), so a tap that closes it loses what was typed. Since Radix Dialog 1.3, which came with the dependency update in [#619], such a tap closes the form on iPhones too, where it often did nothing before. A Schulbegleiter who taps above the form, for example to hide the keyboard, would lose the entry.
 - **Status:** Built in [#619].
 
 ### Names and notes hold at most 191 characters
@@ -346,8 +346,8 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 
 ### The teacher signs the month as the hand-over dialog showed it
 
-- **Date:** 2026-12-22
-- **Decision:** The hand-over sends the month's entries the dialog counted, each with its version (its `updatedAt`), as a confirmation does ([#503]). The server hands the month over only while the month's live entries are exactly those, each unchanged: none added, withdrawn, deleted or changed since the page loaded them. It checks before the signature image is uploaded, and again under the hand-over lock, so an entry saved at that moment is caught too, even when the total stays the same (an entry withdrawn and recorded again with the same times). Otherwise nothing is signed, the image is deleted again, and the dialog closes with "Die Einträge dieses Monats haben sich geändert, seit die Seite sie geladen hat. Es wurde nichts unterschrieben. Bitte öffnen Sie die Freigabe erneut und prüfen Sie die neue Summe."; the page loads the month again, so the dialog, opened again, shows the new total. The teacher's name stays in the dialog; the signature must be given again.
+- **Date:** 2026-12-22; the wording of the refusal decided by the developer 2026-12-23
+- **Decision:** The hand-over sends the month's entries the dialog counted, each with its version (its `updatedAt`), as a confirmation does ([#503]). The server hands the month over only while the month's live entries are exactly those, each unchanged: none added, withdrawn, deleted or changed since the dialog showed them when the teacher went on to sign ("Weiter zur Unterschrift"). The dialog keeps those entries and their totals while the signature pad is open, also when the page loads its data again meanwhile. Changed 2026-12-23: the dialog sent the entries the page held when the teacher confirmed, so a reload while the pad was open could hand over entries the teacher had not checked ("A refresh never costs typed input"). It checks before the signature image is uploaded, and again under the hand-over lock, so an entry saved at that moment is caught too, even when the total stays the same (an entry withdrawn and recorded again with the same times). Otherwise nothing is signed, the image is deleted again, and the dialog closes with "Die Einträge dieses Monats haben sich geändert, seit Sie die Freigabe geöffnet haben. Es wurde nichts unterschrieben. Bitte öffnen Sie die Freigabe erneut und prüfen Sie die neue Summe."; the page loads the month again, so the dialog, opened again, shows the new total. The teacher's name stays in the dialog; the signature must be given again. Changed 2026-12-23 (decided by the developer): the refusal said "…, seit die Seite sie geladen hat."; it now names the step the person took, opening the hand-over, rather than the page loading.
 - **Consequences, seen and accepted (review of [#586]):**
   - The start page loads entries only from the first day of the month six months back, so the dialog can't show an older month's entries. Such a month is not offered for the hand-over: the button reads "Übergabe hier nicht möglich", with "Dieser Monat liegt mehr als sechs Monate zurück und kann hier nicht übergeben werden. Bitte wenden Sie sich an die Verwaltung." The server's refusal of such a month says the same, not that something changed. Before, the teacher would have signed an empty list while the export billed the month's entries. Whether a Schulbegleiter should be able to hand over a month that old at all, and how, is open: a question for the project lead.
   - The version covers the entries, not the Vertretung blocks. A block added or removed for a day without an entry changing is not caught, so the Direkt/Vertretung split the teacher saw can differ from the one stored. The hours, and so the total, come from the entries.
@@ -705,6 +705,14 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Honest and simpler: it reuses the resend that exists, where the generic error suggested that nothing was saved.
 - **Status:** Built in [#583] ([#435]).
 
+### The 2FA set-up ends only once the backup codes are confirmed as saved
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** Setting up 2FA counts as finished only once the user ticks "Ich habe die Wiederherstellungscodes an einem sicheren Ort gespeichert." and taps "Fertig". The server stores when (`twoFactorBackupCodesConfirmedAt` on the user, set by `confirmTwoFactorBackupCodesAction`, which confirms only the caller's own account and only once 2FA is on; audit record `TWO_FACTOR_BACKUP_CODES_CONFIRMED`, without the codes). Until then `/2fa/setup` shows the same codes again on every visit, read on the server for the signed-in account (a reload, the phone closing the browser in the background, a new sign-in), and `requireAdmin()`/`requireOwner()` send admins there. Once confirmed, the page sends the user on and never shows the codes again. New codes need a new confirmation: the timestamp is cleared when 2FA is set up anew, turned off, given new codes (Better Auth's endpoints, after a request that went through) or reset by an admin. Accounts that had 2FA set up before count as confirmed (the migration sets the timestamp). This replaces the browser-side rule of the first version of [#625], which kept the codes only while the page stayed open. If 2FA is on but its stored set-up is gone or can't be read, so there are no codes to show, the page says to ask an admin for "2FA zurücksetzen" in the Benutzerverwaltung (for a Hauptadmin: another Hauptadmin) instead of failing. It never starts a new set-up over a 2FA that is on: that stays the admin's reset.
+- **Trade-off, seen and accepted:** until the codes are confirmed, whoever holds the signed-in session can see them again, without the password; never after. A refused request (a wrong password, a set-up of an account that has 2FA) does not clear the confirmation, so it can't bring old codes back.
+- **Why:** On a phone the browser can be closed in the background while the admin saves the codes in their password manager, and the codes were then lost for good. An admin who never confirmed may not have them.
+- **Status:** Built in [#625].
+
 ## 8. Data protection
 
 ### Data-subject export for the Hauptadmin
@@ -910,6 +918,31 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** Alpine publishes security fixes (busybox, OpenSSL) before the official node image is rebuilt with them, and Dependabot's weekly digest bump only follows that image: a scan found busybox fixes that Alpine had published and the newest `node:26-alpine` did not have yet.
 - **Status:** Built in [#613].
 
+### The container image is scanned on every pull request and every week
+
+- **Date:** 2026-12-23
+- **Decision:** Trivy scans the image of the `Dockerfile` in the "Docker Image Build" job, so on every pull request and every push to main, and every Monday on main and by hand (`.github/workflows/image.yml`). Both run the same steps: a composite action, `.github/actions/image-check`. It is not a reusable workflow, because a job that calls one reports its check as "Docker Image Build / <called job>", and the branch rules require a check named "Docker Image Build"; with the composite action, that job keeps its name. `scripts/check-image-scan.mjs` judges each high or critical finding by where it comes from:
+  - **Alpine packages.** Every build upgrades them (see "The runner stage upgrades Alpine's packages at build time"), so each is the newest that Alpine's mirror served when the image was built. One counts as the base image's when the pinned base image has the same finding in a package of that name, whatever the version. A finding with a fixed version means the build could not install that fix yet: Alpine's security database, which Trivy reads, can be some hours ahead of its mirror, and the next build installs it. That holds because the image is built without cache and the `Dockerfile` pins no Alpine package and adds no repository, which `tests/unit/dockerfile.test.ts` checks. It never fails a pull request; elsewhere it fails 14 days (high) or 3 days (critical) after the finding's publication. A finding without a fixed version is only listed, if it comes from the base image.
+  - **Other files of the base image** (the same finding in the same file and version, outside Alpine's packages; none since the image has no npm): only a newer Node image fixes them, which Dependabot's digest update brings. They never fail a pull request. Elsewhere they fail when the image the tag names today no longer has the finding and our pin is still behind a week after that image was built, or 90 days (high) or 30 days (critical) after the finding's publication; then the developer decides: an acceptance with an expiry, or a fix in our `Dockerfile`. Without a fixed version they are only listed.
+  - **npm packages of the lockfile:** only listed; the dependency audit judges them.
+  - **Ours:** everything else, such as a copy that an npm package bundles, or an Alpine package our `Dockerfile` adds that Alpine has not fixed. It warns for 14 days (high) or 3 days (critical) from its publication, then fails, in pull requests too, and also without a fixed version, as the npm audit does. The way out is to upgrade or remove the package, or an acceptance.
+  - Medium and low are counted, not judged. A finding without a publication date counts as past its deadline. A report in which Trivy did not detect the operating system stops the check (exit code 2): it would pass without having checked the Alpine packages.
+  - **Where it fails:** in pull requests, the weekly run and manual runs. On a push to main it reports the same verdicts, in the job summary and as warnings, and does not fail, so that a new finding or a passing deadline cannot hold back a deploy or a hotfix (deploys wait for CI on main, see "Production deploys only from main"). The weekly run fails on them instead. One line flips that: `REPORT_ONLY_EVENTS` in the script. The build, the start test and the check for a package manager fail everywhere, and so does a scan that could not run or a report the check cannot read.
+  - An accepted finding goes into `.github/accepted-advisories.json`, under `"image"`: its package, a reason, who approved it (`@login`), the day, and an expiry at most 90 days later. Without that file there are no acceptances. An entry that has expired or is no longer needed warns in a pull request and fails elsewhere.
+  - When Trivy reports the image's Alpine as past its end of life, a pull request warns and the other runs fail.
+  - The weekly run also checks the end of life of the Node.js and database releases that the start test ran (`scripts/check-end-of-life.mjs`, dates from endoflife.date; Percona Server counts with MySQL's release series): it warns 180 days ahead and fails after.
+  - The results go into the job summary. They are not uploaded to GitHub's code scanning, which would be a second place to dismiss findings, next to the acceptances.
+  - Trivy runs as its container image, pinned by digest, with no third-party action; the actions of both jobs are pinned by commit.
+- **Why:** The npm audit sees only the lockfile, not the image's Alpine packages. Trivy sees no package for the Node runtime itself, so Node's own security releases arrive only with Dependabot's digest update. Since every build installs Alpine's fixes, what the scan still finds in Alpine packages is not fixed yet, or not on Alpine's mirror yet, and a pull request should never fail on a fix that cannot be installed.
+- **Status:** Built in [#615]. See [AGENTS.md], sections 4 and 7.
+
+### The image is started in CI the way production starts it
+
+- **Date:** 2026-12-23
+- **Decision:** The Docker job starts the built image with its own start command, no override, against a throwaway database of production's server and release series: the image of `docker-compose.yml`'s `db` service (Percona Server 8.4), which the runtime check holds to production's. The composite action cannot have `services:`, so it starts that database with `docker run`. The image gets the environment variables production sets (test values) and production's health probe (`GET /` answers below 500). It passes when the image applies every migration of `prisma/migrations` to the empty database, turns healthy, answers `GET /` below 500 and `GET /api/health` (built in [#590]) with 200, and ends on a stop signal within the 30 seconds production waits, with exit code 0 or 143 (Next.js's code for a clean stop on `SIGTERM`); 137 means it had to be killed. `GET /api/health` answers 200 only when the server's database query succeeds, so it proves what `GET /` and `prisma migrate deploy` don't: that the server can query the database from this image. The image is built without the deploy's build arguments, as before; they change no package. The health probe follows production's: when production's healthcheck switches to `GET /api/health`, this one does too.
+- **Why:** CI should run the image as production does, so that a broken start command, a migration missing from the image, a server that cannot reach its database or one that ignores the stop signal fails before a deploy does.
+- **Status:** Built in [#615].
+
 ### Every Server Action starts with its listed guard
 
 - **Date:** 2026-12-19
@@ -980,6 +1013,18 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** The frozen `e2e` job has no route for a new service, and a token read from the database would skip the mail the person actually gets.
 - **Status:** Built in [#547].
 
+### A refresh never costs typed input
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** The page keeps loading its data again by itself (`src/components/auto-refresh.tsx`: `router.refresh()` when the tab or app comes to the front again, on a restore from the browser's back/forward cache, and every 60 s while it is visible). The components make sure that a refresh never costs typed input and never changes what an action acts on:
+  - A refresh gives client components every list and object anew, with the same values. So a form resets only when it opens (a closed→open change, or a `key` that changes only then), never because a prop is a new object.
+  - Rows, and anything else with state, are keyed by the id of the record they show, never by their place in a list. "Vertretung eintragen" in Handlungsbedarf names the child and the day it books for.
+  - Data from the server is compared by value (ids, versions, times), not by object identity.
+  - A signature covers what was shown when the signature pad opened. The dialog keeps those entries with their versions and sends them; the server refuses when they are no longer exactly the entries to sign, and the dialog shows the new ones ("Änderungen bestätigen", the month's hand-over).
+  - A page doesn't send the user away from a step they are still in: the 2FA setup shows the backup codes until the user confirms them with "Fertig", also after a full reload ("The 2FA set-up ends only once the backup codes are confirmed as saved").
+- **Why:** The iOS home-screen app has no reload button, and iOS freezes it in the background, so the page loads its data again by itself. On a phone that happens every time the user comes back from another app (WhatsApp, the password manager) and every 60 s, also while they type or sign. Before, a refresh could reset typed times, move an open "Vertretung eintragen" to another child, let a signature cover an entry nobody had seen, and take the 2FA backup codes away before they were saved.
+- **Status:** Built in [#625] for Handlungsbedarf, "Änderungen bestätigen", the hand-over and the 2FA setup. The create wizards (each opening starts afresh through a key) and the entry form's Stundenplan times are in [#621] and its follow-up, as are the pool details and the detail editors. Not covered yet: a refresh that fails (offline, a server error, or the first refresh after a deploy) makes Next.js reload the whole page, which loses every open form; the options are listed in [#625].
+
 ### Merge order and deploy for the hardening stack
 
 - **Date:** 2026-12-18
@@ -1046,9 +1091,9 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 ### Dependabot never ignores a package
 
 - **Date:** 2026-12-23 (decided by the developer)
-- **Decision:** `.github/dependabot.yml` has no `ignore:` rules. An update known to break the build leaves the weekly `minor-and-patch` group through `exclude-patterns`, so Dependabot proposes it as a pull request of its own, which stays open until its issue is fixed; then its pattern goes. Today these are eslint-config-next 16.5 ([#538]) and pino 10.4 ([#539]). Major updates such as TypeScript 7 are never in the group.
+- **Decision:** `.github/dependabot.yml` has no `ignore:` rules. An update known to break the build leaves the weekly `minor-and-patch` group through `exclude-patterns`, so Dependabot proposes it as a pull request of its own, which stays open until its issue is fixed; then its pattern goes. Today this is pino 10.4 ([#539]). Major updates such as TypeScript 7 are never in the group.
 - **Why:** An ignore rule also stops security updates for the package, and the app can't afford to miss one. A separate pull request keeps the update visible without holding back the rest of the group.
-- **Status:** Built in [#619], which replaces [#508].
+- **Status:** Built in [#619], which replaces [#508]. eslint-config-next 16.5 was the second such update until [#621] fixed its lint findings ([#538]) and took it back into the group.
 
 ### Reuse existing code instead of copying it
 
@@ -1068,7 +1113,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 - **Date:** 2026-12-23 (decided by the developer)
 - **Decision:** AGENTS.md carries both blocks that Next.js manages, in exactly the text of the installed version: the agent rules at the top (`nextjs-agent-rules`) and the upgrade reminders at the end (`nextjs-agent-upgrade`). `next.config.ts` keeps Next's defaults for both, so the upgrade reminders use the `security` policy: they come up when the installed Next.js has a security advisory with a safe upgrade. A Next.js update that changes either text needs the same refresh in its pull request.
-- **Why:** Since Next.js 16.5, `next dev` rewrites a block whose text differs from the installed version's, so an outdated block leaves an AGENTS.md change in every worktree that runs the dev server. The upgrade reminders stay on purpose: an agent working on something else is reminded when a Next.js security fix is due.
+- **Why:** Since Next.js 16.5, `next dev` rewrites a block whose text differs from the installed version's, so an outdated block leaves an AGENTS.md change in every worktree that runs the dev server. The upgrade reminders stay on purpose: an agent working on something else is reminded when a Next.js security fix is due. While a reminder is due, it stops an agent's `next dev` or `next build` once (and so `npm run build` and `npm run test:e2e`): the agent runs the same command again, and passes the reminder on to the developer at the end of its task. CI and the Docker build don't count as an agent and are not stopped.
 - **Status:** Built in [#619].
 
 ### Open: detecting copied code in CI
@@ -1093,6 +1138,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Status:** Built in [#567].
 
 ## 10. Operations
+
+### The demo keeps its own S3 server; every other deployment uses a managed bucket
+
+- **Date:** 2026-12-23 (decided by the developer)
+- **Decision:** The public demo keeps its own RustFS S3 server, which runs next to the app. Production and every organisation's deployment store signatures and files in a managed S3 bucket (today Cloudflare R2, with EU jurisdiction).
+- **Why:** The demo already runs this way and holds only made-up data. A deployment with real data stores it with a managed storage service rather than on an S3 server we run ourselves.
+- **Status:** Kept as is.
 
 ### The container healthcheck asks the database
 
@@ -1251,4 +1303,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#596]: https://github.com/coding-for-change/lebenshilfe/pull/596
 [#599]: https://github.com/coding-for-change/lebenshilfe/pull/599
 [#613]: https://github.com/coding-for-change/lebenshilfe/pull/613
+[#615]: https://github.com/coding-for-change/lebenshilfe/pull/615
 [#619]: https://github.com/coding-for-change/lebenshilfe/pull/619
+[#621]: https://github.com/coding-for-change/lebenshilfe/pull/621
+[#625]: https://github.com/coding-for-change/lebenshilfe/pull/625

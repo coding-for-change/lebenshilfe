@@ -15,7 +15,6 @@ import { logBusinessEvent } from "@/lib/logger";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
 import type { AuditActor } from "@/lib/audit";
 import {
-  countEntriesAwaitingConfirmation,
   countEntriesAwaitingConfirmationInMonth,
   countOpenRequestsInMonth,
   findEventById,
@@ -38,6 +37,7 @@ import {
   findHolidayOfPool,
   findOverlappingEntries,
   listAllEntriesForDataExport,
+  listEntryVersionsAwaitingConfirmation,
   listEntryVersionsInMonth,
   listMonthlyReportsForDataExport,
   listRemovedSignaturesForDataExport,
@@ -69,9 +69,9 @@ import { openRequestsMessage } from "./open-requests";
 import {
   HANDOVER_OUTDATED,
   HANDOVER_TOO_FAR_BACK,
-  isMonthAsShown,
   type ShownMonthEntry,
 } from "./handover-as-shown";
+import { isExactlyAsShown } from "@/lib/entry-version";
 import { isMonthBeforeLoaded, loadedRange } from "./loaded-range";
 import {
   overlapRefusal,
@@ -203,7 +203,7 @@ async function assertMonthAsShown(
   db?: Db,
 ) {
   const stored = await listEntryVersionsInMonth(userId, year, month, db);
-  if (!isMonthAsShown(stored, shown)) {
+  if (!isExactlyAsShown(stored, shown)) {
     const { start } = loadedRange(todayBerlinUtcMidnight());
     throw new UserError(
       isMonthBeforeLoaded(year, month, start)
@@ -588,18 +588,23 @@ export const TimesheetFacade = {
   // The Schulbegleiter confirms admin-created/edited entries with a fresh
   // signature. One signature is stored and attached to every confirmed entry.
   // It signs the entries only as the dialog showed them (#491): each comes
-  // with its version, and if one of them is no longer the caller's entry
-  // awaiting confirmation in that version (an admin changed, deleted or took
-  // it back, or it was confirmed elsewhere), nothing is confirmed. A
-  // signature is personal data, so no image is kept that signs nothing
-  // (#414): none is uploaded when the check fails before, and it is deleted
-  // again when an entry changed while it uploaded.
+  // with its version, and the dialog lists every entry awaiting the caller's
+  // confirmation. If the entries awaiting it are no longer exactly those, in
+  // those versions (an admin added one, changed, deleted or took one back,
+  // or it was confirmed elsewhere), nothing is confirmed, and the dialog
+  // shows the new list to sign. So an entry that came in while the signature
+  // pad was open is never signed unseen. A signature is personal data, so no
+  // image is kept that signs nothing (#414): none is uploaded when the check
+  // fails before, and it is deleted again when an entry changed or came in
+  // while it uploaded.
   async confirmWorkEvents(actor: AuditActor, input: ConfirmWorkEventsInput) {
     const { userId } = actor;
     const parsed = ConfirmWorkEventsSchema.parse(input);
     if (
-      (await countEntriesAwaitingConfirmation(userId, parsed.entries)) !==
-      parsed.entries.length
+      !isExactlyAsShown(
+        await listEntryVersionsAwaitingConfirmation(userId),
+        parsed.entries,
+      )
     ) {
       throw new UserError(CONFIRMATION_OUTDATED);
     }

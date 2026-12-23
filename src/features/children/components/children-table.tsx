@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import { FlagCell, FlagChip } from "@/components/flag-cell";
 import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
+import { useFreshDialog } from "@/hooks/use-fresh-dialog";
 import { ChildRowActions } from "./child-row-actions";
 import { ChildWizard } from "./child-wizard";
 import { ChildDetailSheet } from "./child-detail-sheet";
@@ -53,7 +54,7 @@ export function ChildrenTable({
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const wizard = useFreshDialog();
   const [openChildId, setOpenChildId] = useState<string | null>(
     searchParams.get("childId"),
   );
@@ -67,8 +68,12 @@ export function ChildrenTable({
   // Keep the URL in sync with deep-links from other admin pages
   // (e.g. /admin/handlungsbedarf flags). Without this, navigating to
   // /admin/children?childId=…&tab=calendar a second time would not re-open
-  // the sheet because state was already initialized.
-  useEffect(() => {
+  // the sheet because state was already initialized. Adjusted while
+  // rendering, when the URL's query changes (React's pattern for adjusting
+  // state when a prop changes).
+  const [linkedParams, setLinkedParams] = useState(searchParams);
+  if (linkedParams !== searchParams) {
+    setLinkedParams(searchParams);
     const urlChildId = searchParams.get("childId");
     const urlTab = searchParams.get("tab");
     if (urlChildId && urlChildId !== openChildId) setOpenChildId(urlChildId);
@@ -78,8 +83,7 @@ export function ChildrenTable({
     ) {
       setOpenTab(urlTab);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }
 
   // Strip the query params when the sheet is closed so a refresh doesn't
   // re-open it. `replace` (not `push`) keeps the back button clean.
@@ -146,7 +150,7 @@ export function ChildrenTable({
         action={
           <>
             <Button
-              onClick={() => setWizardOpen(true)}
+              onClick={wizard.show}
               size="icon"
               className="md:hidden"
               aria-label="Neues Kind anlegen"
@@ -154,7 +158,7 @@ export function ChildrenTable({
               <Plus />
             </Button>
             <Button
-              onClick={() => setWizardOpen(true)}
+              onClick={wizard.show}
               className="hidden md:inline-flex"
             >
               <Plus /> Neues Kind anlegen
@@ -258,8 +262,9 @@ export function ChildrenTable({
       </PageSection>
 
       <ChildWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
+        key={wizard.key}
+        open={wizard.open}
+        onOpenChange={wizard.onOpenChange}
         costBearerOptions={allCostBearerOptions}
         onCostBearerCreated={(created) =>
           setExtraOptions((prev) =>

@@ -486,6 +486,111 @@ describe("HandoverDialog: the month the teacher signs", () => {
   });
 });
 
+// AutoRefresh loads the page's data again every 60 s and on coming back to
+// the app, also while the teacher signs. The teacher signs the month as the
+// dialog showed it when they went on to sign: an entry added or changed
+// meanwhile is not signed with it. The server then refuses, as the month's
+// entries are no longer those (#524), and the dialog loads the month again
+// (DECISIONS.md, "A refresh never costs typed input").
+describe("HandoverDialog while the page loads its data again", () => {
+  function dialog(events: MonthEvent[]) {
+    return (
+      <HandoverDialog
+        open
+        onOpenChange={vi.fn()}
+        year={2026}
+        month={11}
+        events={events}
+        substituteOn={[MIA_VERTRETUNG]}
+      />
+    );
+  }
+
+  /** The teacher goes on to sign November, and the page loads `reloaded`. */
+  async function reloadWhileSigning(reloaded: MonthEvent[]) {
+    const user = userEvent.setup();
+    const view = render(dialog(NOVEMBER));
+    await user.type(screen.getByLabelText("Name Lehrkraft"), "Frau Muster");
+    await user.click(
+      screen.getByRole("button", { name: "Weiter zur Unterschrift" }),
+    );
+    await drawSignature();
+    view.rerender(dialog(reloaded));
+    return { user };
+  }
+
+  async function sign(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+    await waitFor(() => expect(submitMonthlyReport).toHaveBeenCalledTimes(1));
+  }
+
+  const AS_SHOWN = ["e1", "e2", "e3", "e4", "e5", "e6"].map((id) => ({
+    id,
+    version: "2026-12-01T09:15:00.123Z",
+  }));
+  // An admin added Friday the 13th meanwhile.
+  const WITH_ADDED_ENTRY = [
+    ...NOVEMBER,
+    entry("e7", "2026-11-13", "WORK", ["08:00", "12:00"], "lina"),
+  ];
+
+  it("signs the entries shown, not one an admin added while the teacher signed", async () => {
+    const { user } = await reloadWhileSigning(WITH_ADDED_ENTRY);
+
+    await sign(user);
+    expect(submitMonthlyReport).toHaveBeenCalledWith(
+      expect.objectContaining({ entries: AS_SHOWN }),
+    );
+  });
+
+  it("keeps the totals the teacher checked at the signature", async () => {
+    await reloadWhileSigning(WITH_ADDED_ENTRY);
+
+    expect(signatureDialog()).toHaveAccessibleDescription(
+      "6 Einträge · 11h 30m Arbeit · 2 Krankentage",
+    );
+  });
+
+  it("signs an entry in the version shown, not in the one saved while the teacher signed", async () => {
+    const { user } = await reloadWhileSigning(
+      NOVEMBER.map((e) =>
+        e.id === "e1"
+          ? {
+              ...e,
+              endTime: "13:00",
+              updatedAt: new Date("2026-12-02T10:00:00.000Z"),
+            }
+          : e,
+      ),
+    );
+
+    await sign(user);
+    expect(submitMonthlyReport).toHaveBeenCalledWith(
+      expect.objectContaining({ entries: AS_SHOWN }),
+    );
+  });
+
+  it("hands the month over as shown when the page loads the same data", async () => {
+    const { user } = await reloadWhileSigning(structuredClone(NOVEMBER));
+
+    await sign(user);
+    expect(submitMonthlyReport).toHaveBeenCalledWith({
+      year: 2026,
+      month: 11,
+      supervisorName: "Frau Muster",
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+      entries: AS_SHOWN,
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("6 Einträge wurden von Frau Muster unterschrieben."),
+      ).toBeVisible(),
+    );
+  });
+});
+
 // The days and the Vertretung are calendar dates (UTC midnight). Read in the
 // device's time zone they would move to the evening before in Los Angeles.
 describe.each(NON_BERLIN_TIME_ZONES)(

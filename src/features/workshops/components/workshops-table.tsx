@@ -14,6 +14,7 @@ import {
 import { PageSection } from "@/components/page-section";
 import { RecordCard } from "@/components/record-card";
 import { SearchableTable } from "@/components/searchable-table";
+import { useFreshDialog } from "@/hooks/use-fresh-dialog";
 import { formatDateInBerlin } from "@/lib/utils";
 import { WorkshopFormDialog } from "./workshop-form-dialog";
 import { WorkshopDetailSheet } from "./workshop-detail-sheet";
@@ -27,7 +28,7 @@ type WorkshopRow = {
 };
 
 export function WorkshopsTable({ workshops }: { workshops: WorkshopRow[] }) {
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const createDialog = useFreshDialog();
   const [openWorkshopId, setOpenWorkshopId] = useState<string | null>(null);
 
   const openWorkshop = workshops.find((w) => w.id === openWorkshopId) ?? null;
@@ -39,7 +40,7 @@ export function WorkshopsTable({ workshops }: { workshops: WorkshopRow[] }) {
         action={
           <>
             <Button
-              onClick={() => setDialogOpen(true)}
+              onClick={createDialog.show}
               size="icon"
               className="md:hidden"
               aria-label="Neuen Workshop anlegen"
@@ -47,7 +48,7 @@ export function WorkshopsTable({ workshops }: { workshops: WorkshopRow[] }) {
               <Plus />
             </Button>
             <Button
-              onClick={() => setDialogOpen(true)}
+              onClick={createDialog.show}
               className="hidden md:inline-flex"
             >
               <Plus /> Neuen Workshop anlegen
@@ -127,8 +128,9 @@ export function WorkshopsTable({ workshops }: { workshops: WorkshopRow[] }) {
       </PageSection>
 
       <WorkshopFormDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
+        key={createDialog.key}
+        open={createDialog.open}
+        onOpenChange={createDialog.onOpenChange}
       />
 
       <WorkshopDetailSheet

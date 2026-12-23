@@ -65,6 +65,9 @@ export const AUDIT_ACTIONS = [
   "TWO_FACTOR_DISABLED",
   "TWO_FACTOR_RESET",
   "TWO_FACTOR_UNLOCKED",
+  // The user confirmed in the 2FA set-up that they saved their backup codes,
+  // which finishes the set-up (decided 2026-12-23). Never the codes.
+  "TWO_FACTOR_BACKUP_CODES_CONFIRMED",
   "INVITATION_ACCEPTED",
   // Entries
   "ENTRY_CREATED",

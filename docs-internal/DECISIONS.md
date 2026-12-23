@@ -483,6 +483,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The limit was there already; only its message was Zod's English default.
 - **Status:** Built in [#572] ([#442]).
 
+### Changing or deleting something already deleted gives a message
+
+- **Date:** 2026-12-22
+- **Decision:** When an admin changes or deletes something that was deleted meanwhile (in another tab or by another admin), nothing changes and the app says so; it never answers with a quiet success or the generic error. The message names what is gone and, in the child's calendar, asks to reload the view: "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.", likewise for a Stundenplan entry, a sick day ("Krankheitstag …") and a Vertretung. The same holds for a record that something new is added to or names: a holiday for a deleted plan ("Ferienplan nicht gefunden."); a Zuweisung, Vertretung, Stundenplan entry, sick day or admin's entry for a deleted child ("Kind nicht gefunden."); a Zuweisung or Vertretung for a deleted Schulbegleiter ("Der ausgewählte Schulbegleiter wurde nicht gefunden. Bitte die Ansicht neu laden."). A Schulbegleiter who withdraws a sick report that an admin deleted meanwhile reads it in their screen's words: "Krankmeldung nicht gefunden oder nicht von Ihnen erstellt." when the report was already gone as the request came in, and "Krankmeldung nicht gefunden. Bitte die Ansicht neu laden." when the admin deletes it at that moment. The check holds until the change is saved, so a deletion at the same moment is caught too. Deleting a child, a holiday plan or a pool that is gone, and changing or deleting a holiday, already answered this way. A change or deletion of a Vertretung waits for a Stundenplan change of the same child, which rewrites the child's Vertretungen, so neither undoes the other (found in review: the Stundenplan change set the old substitute back, or brought a deleted Vertretung back).
+- **Why:** Nothing is lost, but a generic error doesn't tell the admin that someone else changed the data, and a quiet success would hide it.
+- **Status:** Built in [#588] ([#449]); the workshop part of [#449] in #578, schools and cost bearers in #576 ([#417]). A Schulbegleiter's sick report shares the admin's code, so it too says "Kind nicht gefunden." for a child deleted at that moment. Still the generic error: an admin's entry for a Schulbegleiter deleted at that moment (the person is read before the child's lock), and a Schulbegleiter's own new entry for a child deleted at that moment (the timesheet, outside [#449]).
+
 ## 6. Handlungsbedarf and email notifications
 
 ### Handlungsbedarf has a period view and a list of open items
@@ -956,6 +963,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#435]: https://github.com/coding-for-change/lebenshilfe/issues/435
 [#442]: https://github.com/coding-for-change/lebenshilfe/issues/442
 [#444]: https://github.com/coding-for-change/lebenshilfe/issues/444
+[#449]: https://github.com/coding-for-change/lebenshilfe/issues/449
 [#450]: https://github.com/coding-for-change/lebenshilfe/issues/450
 [#452]: https://github.com/coding-for-change/lebenshilfe/issues/452
 [#453]: https://github.com/coding-for-change/lebenshilfe/issues/453
@@ -1021,3 +1029,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#573]: https://github.com/coding-for-change/lebenshilfe/pull/573
 [#582]: https://github.com/coding-for-change/lebenshilfe/pull/582
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
+[#588]: https://github.com/coding-for-change/lebenshilfe/pull/588

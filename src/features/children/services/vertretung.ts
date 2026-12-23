@@ -34,13 +34,16 @@ export async function listVertretungenForUserAsSubstitute(
   });
 }
 
-export async function createVertretungBlocks(data: {
-  childId: string;
-  substituteProfileId: string;
-  date: Date;
-  timeBlocks: { startTime: string; endTime: string }[];
-}) {
-  await prisma.childVertretung.createMany({
+export async function createVertretungBlocks(
+  data: {
+    childId: string;
+    substituteProfileId: string;
+    date: Date;
+    timeBlocks: { startTime: string; endTime: string }[];
+  },
+  db: Db = prisma,
+) {
+  await db.childVertretung.createMany({
     data: data.timeBlocks.map((block) => ({
       childId: data.childId,
       substituteProfileId: data.substituteProfileId,
@@ -51,22 +54,36 @@ export async function createVertretungBlocks(data: {
   });
 }
 
+/**
+ * Hands every block of the child's Vertretung on `date` to the substitute.
+ * False when the child has no Vertretung on that date (deleted meanwhile).
+ */
 export async function updateVertretungSubstituteForDate(
   childId: string,
   date: Date,
   substituteProfileId: string,
-) {
-  await prisma.childVertretung.updateMany({
+  db: Db = prisma,
+): Promise<boolean> {
+  const { count } = await db.childVertretung.updateMany({
     where: { childId, date },
     data: { substituteProfileId },
   });
+  return count > 0;
 }
 
+/**
+ * Deletes every block of the child's Vertretung on `date`. False when there
+ * is none (deleted meanwhile); nothing is deleted then.
+ */
 export async function deleteVertretungByChildAndDate(
   childId: string,
   date: Date,
-) {
-  await prisma.childVertretung.deleteMany({ where: { childId, date } });
+  db: Db = prisma,
+): Promise<boolean> {
+  const { count } = await db.childVertretung.deleteMany({
+    where: { childId, date },
+  });
+  return count > 0;
 }
 
 /**

@@ -19,6 +19,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  whileHeld,
 } from "./helpers";
 
 // What a Schulbegleiter reports about the children in their care: a child's
@@ -43,6 +44,8 @@ const SICK_NOTE = "Fieber, Eltern haben angerufen";
 
 const NOT_ASSIGNED = "Ein Kind ist diesem Konto nicht zugewiesen.";
 const NOT_YOURS = "Krankmeldung nicht gefunden oder nicht von Ihnen erstellt.";
+const GONE_MEANWHILE =
+  "Krankmeldung nicht gefunden. Bitte die Ansicht neu laden.";
 const TOO_LATE =
   "Rücknahme ist nur bis zum Tag der Abwesenheit oder am Tag der Meldung möglich.";
 const ALREADY_SICK_TO_SCHULBEGLEITER =
@@ -332,11 +335,11 @@ describeDb("a Schulbegleiter's sick reports", () => {
     it("does not call a child that does not exist already reported sick", async () => {
       actAs(admin);
 
-      // The database refuses the unknown child; only a stored sick day for
-      // the date gets the friendly refusal.
-      await expect(
-        saveAbsenceAction({ childId: "no-such-child", date: MONDAY }),
-      ).rejects.toMatchObject({ code: "P2003" });
+      // A child that is gone, for example deleted by another admin, is
+      // refused as such (#449).
+      expect(
+        await saveAbsenceAction({ childId: "no-such-child", date: MONDAY }),
+      ).toEqual({ ok: false, error: "Kind nicht gefunden." });
       expect(await prisma.childAbsence.count()).toBe(0);
     });
 
@@ -482,6 +485,29 @@ describeDb("a Schulbegleiter's sick reports", () => {
       expect(await prisma.childAbsence.findMany()).toEqual([
         expect.objectContaining({ id: byAdmin.id }),
       ]);
+    });
+
+    // #449: an admin deletes the sick day in the child's record while the
+    // Schulbegleiter withdraws it. The withdrawal waits for the deletion and
+    // then says, in the Schulbegleiter's words, that the report is gone.
+    it("says so when an admin deletes the report at the same moment", async () => {
+      setNow("2026-12-14T15:00:00.000Z");
+      const report = await createAbsence(child.id, {
+        date: "2026-12-14",
+        createdByUserId: sb.id,
+        createdAt: new Date("2026-12-14T08:00:00.000Z"),
+      });
+      actAs(sb);
+
+      const { outcome, result } = await whileHeld(
+        (tx) => tx.childAbsence.delete({ where: { id: report.id } }),
+        () => cancelChildSickAction(report.id),
+      );
+
+      expect(outcome).toBe("waiting");
+      expect(result).toEqual({ ok: false, error: GONE_MEANWHILE });
+      expect(await prisma.childAbsence.count()).toBe(0);
+      expect(revalidatePath).not.toHaveBeenCalled();
     });
 
     it("refuses anonymous callers and admins, and keeps the report", async () => {

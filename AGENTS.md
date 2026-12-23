@@ -127,6 +127,7 @@ Setup and the dev server are in the [README](README.md#local-setup): `npm ci`, `
 - `node scripts/check-changed-coverage.mjs --base origin/main --min 80`: at least 80% of the changed lines are covered. Run it after `npm run test:coverage`.
 - `node scripts/check-quality-gates.mjs --base origin/main --test-report coverage/test-report.json`: no test gate was weakened, and every test ran.
 - `node scripts/check-dependency-policy.mjs`: every npm override is approved, the audit job is unchanged, and there is no `.npmrc` or `npm-shrinkwrap.json`.
+- `node scripts/check-advisories.mjs --base origin/main`: no new high or critical advisory, none past its deadline, and every acceptance and override still needed. It needs the network: npm's registry and GitHub's advisory database.
 - `node scripts/check-runtime-versions.mjs`: CI runs the Node and the database that production runs: `.nvmrc` names the Node major of the `Dockerfile` (and of `@types/node`), every setup-node step reads `.nvmrc`, and every database image runs the server and release series that `docs-internal/ARCHITECTURE.md` names for production.
 - `node scripts/check-action-guards.mjs --base origin/main`: every Server Action starts with its listed guard, and no entry got weaker without an approval.
 - `node scripts/check-action-calls.mjs`: client code calls every Server Action through `runAction()`.
@@ -195,7 +196,7 @@ CI is the gate and the hooks in `.claude/hooks/` a speed bump, both against mist
 
 **The basic rule:** never weaken, skip or work around a check, test, threshold or CI step to make something pass. Fix the cause. If an exception seems unavoidable, explain in the chat what changes, why no real fix is possible, and the risks, then wait for the developer's explicit yes. When a hook asks or refuses, stop and explain.
 
-- **Frozen:** the `dependency-audit`, `test`, `e2e` and `all-required` jobs and the workflow's `on:` and `env:` match canonical copies in the check scripts. Any change needs a yes. A change that is neither stricter nor an approved neutral change (below) also needs the code owner. The audit job's last step runs `scripts/check-runtime-versions.mjs`: the frozen jobs take their Node from `.nvmrc`, and this step holds `.nvmrc` to production, so it is frozen with them.
+- **Frozen:** the `dependency-audit`, `test`, `e2e` and `all-required` jobs and the workflow's `on:` and `env:` match canonical copies in the check scripts. Any change needs a yes. A change that is neither stricter nor an approved neutral change (below) also needs the code owner. For the `dependency-audit` job and the workflow's `on:` and `env:`, that approval is recorded in `CANONICAL_REPLACEMENTS` of `scripts/check-dependency-policy.mjs`, which keeps only the latest one. The audit job's last step runs `scripts/check-runtime-versions.mjs`: the frozen jobs take their Node from `.nvmrc`, and this step holds `.nvmrc` to production, so it is frozen with them.
 - **A stricter change** goes in one PR, with its canonical copy updated, and becomes the floor.
 - **A neutral change** to one line of the `test` or `e2e` job also goes in one PR. Examples are another MySQL image or Node version, or a step's new name. It needs the developer's yes, the same change in the canonical copy, and one entry per changed line in `.github/ci-job-changes.json`: the job, the old and new line exactly as the check prints them, a reason, `approvedBy` (the GitHub login of whoever said yes) and `approvedOn`. Record only a yes the developer gave in the chat. The entry stays for as long as the job has that line; remove it in the PR that changes the line again. Some changes have no such route and need the code owner: `run:`, `shell:`, `if:`, `continue-on-error:`, `uses:` or `needs:`, a line added, removed or moved, the `all-required` job, and the `dependency-audit` job. A neutral change passes only once this route is on the base branch, because the base branch's copy of the check runs too.
 - **Never weaken a Server Action guard** without a yes and an approval record (section 8, `scripts/check-action-guards.mjs`).
@@ -204,9 +205,13 @@ CI is the gate and the hooks in `.claude/hooks/` a speed bump, both against mist
 
 ### DEPENDENCY OVERRIDES AND THE AUDIT GATE
 
-When the audit fails, upgrade, replace or remove the package. `dependency-guard.mjs` asks; `scripts/check-dependency-policy.mjs` holds the exact rules.
+When an advisory fails the audit, upgrade, replace or remove the package. `dependency-guard.mjs` asks; `scripts/check-advisories.mjs` and `scripts/check-dependency-policy.mjs` hold the exact rules.
 
-- Ask before you add or change an npm override or its record in `.github/dependency-overrides.json`.
+- **New risk fails at once:** a high or critical advisory that the PR's lockfile has and the base branch's does not.
+- **An advisory the base branch already has** warns for 14 days (high) or 3 days (critical) from its publication, then fails. Moderate and low never fail. Dependabot's security update usually brings the fix in time; review and merge it as agreed.
+- **An acceptance** in `.github/accepted-advisories.json` passes an advisory that does not hurt us. Ask before you add or change one: it needs the developer's yes, a reason, `approvedBy`, `approvedOn`, and `expires` at most 90 days later.
+- **An npm override is the last resort.** Ask before you add or change one or its record in `.github/dependency-overrides.json`. The check fails on an override that is no longer needed.
+- **Both files list only what applies now.** Write each entry short: what, why it is acceptable or needed, and when it goes. Remove an entry in the PR that makes it unnecessary; git keeps the history. Docs name no single override or acceptance.
 - Ask before you run `npm audit fix --force` or change npm's audit settings.
 - Never add an `.npmrc` or `npm-shrinkwrap.json`, in any folder, not even with a yes.
 

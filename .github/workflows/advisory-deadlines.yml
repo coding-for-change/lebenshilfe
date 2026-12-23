@@ -1,0 +1,46 @@
+# The audit gate on main, every day, so that a deadline that passes shows up
+# without a pull request: an advisory whose grace period ends, an acceptance
+# or override approval that expires, an override that is no longer needed.
+# The same checks as the dependency-audit job in ci.yml, without a base
+# branch, so every advisory counts as an existing one. A failed run sends
+# GitHub's usual notification for scheduled workflows, and its job summary
+# lists each advisory with its deadline. A workflow of its own, so that the
+# frozen `on:` of ci.yml stays as it is and the daily run starts no tests.
+name: Advisory deadlines
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+# Reads the repository and GitHub's public advisory database, nothing else.
+permissions:
+  contents: read
+
+jobs:
+  advisory-deadlines:
+    name: Advisory deadlines on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # The Node of production, as every job of ci.yml
+      # (scripts/check-runtime-versions.mjs).
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check dependency overrides and the audit gate
+        run: node scripts/check-dependency-policy.mjs
+        shell: bash
+
+      - name: Check advisories against their deadlines
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-advisories.mjs
+        shell: bash

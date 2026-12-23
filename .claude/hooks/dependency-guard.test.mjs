@@ -142,6 +142,8 @@ const FILES = {
   [`${ROOT}/win/package.json`]: PACKAGE_JSON_CRLF,
   [`${ROOT}/.github/workflows/ci.yml`]: CI,
   [`${ROOT}/.github/dependency-overrides.json`]: '{ "overrides": {} }\n',
+  [`${ROOT}/.github/accepted-advisories.json`]: '{ "advisories": {} }\n',
+  [`${ROOT}/scripts/check-advisories.mjs`]: "// advisories\n",
   [`${ROOT}/.npmrc`]: "fund=false\naudit-level=high\n",
   [`${ROOT}/AGENTS.md`]: AGENTS,
   [`${ROOT}/.claude/settings.json`]: "{}\n",
@@ -515,6 +517,21 @@ describe("other guarded files", () => {
     );
   });
 
+  it("asks before the accepted advisories change", () => {
+    expectAsked(
+      edit(
+        ".github/accepted-advisories.json",
+        "{}",
+        '{"GHSA-aaaa-bbbb-cccc": {}}',
+      ),
+      "changes the accepted advisories (.github/accepted-advisories.json)",
+    );
+    expectAsked(
+      write("other/.github/accepted-advisories.json", "{}"),
+      "changes the accepted advisories",
+    );
+  });
+
   it("asks before the CI trigger changes", () => {
     expectAsked(
       edit(
@@ -559,15 +576,19 @@ describe("other guarded files", () => {
     const added = (lines) =>
       edit(".github/workflows/ci.yml", AUDIT, `${AUDIT}${lines}`);
 
+    // The audit job's commands take no value that may get stricter (the
+    // deadlines live in scripts/check-advisories.mjs), so a changed audit
+    // level is a change like any other.
     it.each([["moderate"], ["low"], ["info"]])(
-      "lets a stricter audit level through: %s",
+      "asks before a changed audit level, also a stricter one: %s",
       (level) => {
-        expectAllowed(
+        expectAsked(
           edit(
             ".github/workflows/ci.yml",
             "--audit-level=high",
             `--audit-level=${level}`,
           ),
+          what,
         );
       },
     );
@@ -671,10 +692,8 @@ describe("other guarded files", () => {
     });
 
     it("asks about every change to the job when the policy check cannot be loaded", async () => {
-      const stricter = edit(
-        ".github/workflows/ci.yml",
-        "--audit-level=high",
-        "--audit-level=low",
+      const stricter = added(
+        "      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n",
       );
       expectAllowed(stricter);
       try {
@@ -791,7 +810,7 @@ describe("other guarded files", () => {
     const POLICY_STEP =
       "        run: node scripts/check-dependency-policy.mjs\n        shell: bash\n";
     const AUDIT_STEP =
-      "        run: npm audit --audit-level=high --include=dev --include=optional --include=peer --offline=false --package-lock=true\n        shell: bash\n";
+      "        run: node scripts/check-advisories.mjs\n        shell: bash\n";
     // The job's last step since #596.
     const RUNTIME_STEP =
       "      - name: Check that CI runs the Node and database that production runs\n";
@@ -843,18 +862,13 @@ describe("other guarded files", () => {
       expectAsked(edit(".github/workflows/ci.yml", from, to), what, read);
     });
 
-    it("lets a stricter audit level and a check step at the end through", () => {
+    it("lets a check step at the end through", () => {
       expect(CI_YML.split(AUDIT_STEP)).toHaveLength(2);
       expect(CI_YML.split(LAST_STEP)).toHaveLength(2);
-      const stricter = AUDIT_STEP.replace("=high", "=moderate");
       const added = `${LAST_STEP}\n      - name: Check licenses\n        run: npx license-checker --failOn GPL\n        shell: bash\n`;
       for (const call of [
-        edit(".github/workflows/ci.yml", AUDIT_STEP, stricter),
         edit(".github/workflows/ci.yml", LAST_STEP, added),
-        write(
-          ".github/workflows/ci.yml",
-          CI_YML.replace(AUDIT_STEP, stricter).replace(LAST_STEP, added),
-        ),
+        write(".github/workflows/ci.yml", CI_YML.replace(LAST_STEP, added)),
       ]) {
         expect(hook(call, "default", read)).toBeNull();
         expect(hook(call, "bypassPermissions", read)).toBeNull();
@@ -1015,6 +1029,10 @@ describe("other guarded files", () => {
       edit("scripts/check-dependency-policy.mjs", "// check", "// off"),
       "changes the dependency policy enforcement (check-dependency-policy.mjs)",
     );
+    expectAsked(
+      edit("scripts/check-advisories.mjs", "// advisories", "// off"),
+      "changes the dependency policy enforcement (check-advisories.mjs)",
+    );
   });
 
   it("normalises Windows paths", () => {
@@ -1092,6 +1110,11 @@ describe("Bash", () => {
       ".claude/hooks/dependency-guard.mjs",
     ],
     ["echo audit=false >> .npmrc", ".npmrc"],
+    [
+      "echo '{}' > .github/accepted-advisories.json",
+      ".github/accepted-advisories.json",
+    ],
+    ["rm scripts/check-advisories.mjs", "scripts/check-advisories.mjs"],
     ['echo x > "AGENTS.md"', "AGENTS.md"],
     ["patch package.json < fix.diff", "package.json"],
   ])("refuses `%s`", (command, file) => {
@@ -2180,6 +2203,12 @@ describe("the files as the user reads them", () => {
     expect(said("git checkout -- scripts/check-dependency-policy.mjs")).toMatch(
       /^May change the dependency policy check in scripts\/check-dependency-policy\.mjs, through git/,
     );
+    expect(said("git restore .github/accepted-advisories.json")).toMatch(
+      /^May change the accepted advisories in \.github\/accepted-advisories\.json, through git, which shows no diff\. An entry there lets a high or critical advisory pass CI\./,
+    );
+    expect(said("git checkout -- scripts/check-advisories.mjs")).toMatch(
+      /^May change the advisory check in scripts\/check-advisories\.mjs, through git, which shows no diff\. A weaker check lets packages with known vulnerabilities pass CI\./,
+    );
     expect(said("git checkout -- .claude/hooks/dependency-guard.mjs")).toMatch(
       /^May change the dependency guard in \.claude\/hooks\/dependency-guard\.mjs, through git, which shows no diff\. A weaker guard stops asking before such changes\./,
     );
@@ -2218,6 +2247,14 @@ describe("the files as the user reads them", () => {
       said(edit(".github/dependency-overrides.json", "{}", '{"x":1}')),
     ).toMatch(
       /^Changes the approvals of npm overrides in \.github\/dependency-overrides\.json\./,
+    );
+    expect(
+      said(edit(".github/accepted-advisories.json", "{}", '{"x":1}')),
+    ).toBe(
+      "Changes the accepted advisories in .github/accepted-advisories.json. An entry there lets a high or critical advisory pass CI. Approve only if Claude has explained this change in the chat first.",
+    );
+    expect(said(edit("scripts/check-advisories.mjs", "advisories", "x"))).toBe(
+      "Changes the advisory check in scripts/check-advisories.mjs. A weaker check lets packages with known vulnerabilities pass CI. Approve only if Claude has explained this change in the chat first.",
     );
     expect(
       said(edit("scripts/check-dependency-policy.mjs", "check", "x")),

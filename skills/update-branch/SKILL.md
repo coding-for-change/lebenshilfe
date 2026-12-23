@@ -34,7 +34,7 @@ The result is an ordinary merge commit, for example `Merge origin/main into <bra
   - Berlin time and the date helpers in `src/lib/dates.ts`, and date formatters that throw on a date that doesn't exist;
   - a Server Action the branch adds needs its line in `scripts/action-guards.json`.
 - **Never delete a test or an assertion to make it green,** and never weaken a fixture or a helper.
-- **`package-lock.json`:** don't merge it by hand. Take the base's version and run `npm install`, so that it adds only the branch's own dependency changes. Then run `npm ci` and `node scripts/check-dependency-policy.mjs`.
+- **`package-lock.json`:** don't merge it by hand. Take the base's version and run `npm install`, so that it adds only the branch's own dependency changes. Then run `npm ci`, `node scripts/check-dependency-policy.mjs` and `node scripts/check-advisories.mjs --base origin/<base>`.
 - **Migrations:** keep both sides' migrations unchanged, each in its own folder. Merge `prisma/schema.prisma` so that it holds both changes, run `npx prisma generate`, and apply all migrations to an empty test database.
 - **`DECISIONS.md` and the other docs:** keep both sides' entries, and the link references at the end of `DECISIONS.md` from both.
 - **Guarded files** (AGENTS.md, sections 7 and 8): if a hook asks or refuses during the resolution, stop and tell the developer.
@@ -62,6 +62,7 @@ node scripts/check-changed-coverage.mjs --base origin/<base> --min 80
 node scripts/check-action-guards.mjs --base origin/<base>
 node scripts/check-action-calls.mjs; node scripts/check-admin-page-guards.mjs
 node scripts/check-dependency-policy.mjs; node scripts/generate-dependency-graph.mjs --check
+node scripts/check-advisories.mjs --base origin/<base>   # the audit gate; needs the network
 npm run build   # if the PR or the merge changed app code
 ```
 

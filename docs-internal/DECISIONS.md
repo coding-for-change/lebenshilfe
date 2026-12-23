@@ -856,8 +856,8 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### Frozen CI jobs only get stricter
 
-- **Date:** 2026-12-19 (first built 2026-12-18)
-- **Decision:** The dependency audit job, the test job, the browser-test (`e2e`) job and the "All required CI passed" job must match canonical copies kept in their check scripts. A change that only makes a job stricter goes in one pull request, together with the same change to the canonical copy, and becomes the floor that later pull requests can't lower. The change to the canonical copy still needs a "yes" in the agent hook. "All required CI passed" is a required check on main.
+- **Date:** 2026-12-22 (first built 2026-12-18)
+- **Decision:** The dependency audit job, the test job, the browser-test (`e2e`) job and the "All required CI passed" job must match canonical copies kept in their check scripts. A change that only makes a job stricter goes in one pull request, together with the same change to the canonical copy, and becomes the floor that later pull requests can't lower. The change to the canonical copy still needs a "yes" in the agent hook. "All required CI passed" is a required check on main. Changed 2026-12-22: a change that is not only stricter to the parts `scripts/check-dependency-policy.mjs` holds (the audit job, the workflow's `on:` and `env:`) now has a route: the code owner's approval, recorded in `CANONICAL_REPLACEMENTS` of that check, which matches only the exact old copy. The first replaced the audit job, for "Advisories get deadlines; new risk blocks at once"; the check keeps only the latest record, and git the earlier ones.
 - **Why:** The gates only work if nobody can lower them quietly.
 - **Status:** Built in [#383] and [#392]; the `e2e` job in [#418]. See [AGENTS.md], section 7.
 
@@ -884,10 +884,23 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 
 ### Fix the cause; npm overrides need an approval
 
-- **Date:** 2026-12-11
-- **Decision:** When the dependency audit fails, upgrade, replace or remove the package. An npm override is the last resort: it needs the developer's explicit yes, recorded with a reason, the advisories and a review date. The repository has no `.npmrc` and no `npm-shrinkwrap.json` at all. Replacing a library with our own code is also the developer's call, so ask first. The remaining `@prisma/config` override is approved until 2027-03-31, and should go in a separate pull request. On 2026-12-22 the developer approved a second one, until 2027-03-31: `domutils` exactly 4.1.2 under `htmlparser2`, for our email rendering (`@react-email/render`, through `html-to-text`). It goes once the `htmlparser2` that `html-to-text` uses accepts a fixed `domutils`. Each override's reason and removal condition are recorded in `.github/dependency-overrides.json`.
+- **Date:** 2026-12-22 (first decided 2026-12-11)
+- **Decision:** When the dependency audit fails, upgrade, replace or remove the package. An npm override is the last resort: it needs the developer's explicit yes, recorded with a reason, the advisories and a review date. The repository has no `.npmrc` and no `npm-shrinkwrap.json` at all. Replacing a library with our own code is also the developer's call, so ask first. `.github/dependency-overrides.json` lists the overrides in force now, and `.github/accepted-advisories.json` the advisories accepted now (see "Advisories get deadlines; new risk blocks at once"); a record leaves with its override, and git keeps the history. This log names no single override or acceptance. Changed 2026-12-22: the entry no longer lists the overrides one by one.
 - **Why:** An override hides a finding instead of removing the vulnerable code.
-- **Status:** Built in [#382] and [#383]; the `domutils` override in [#568]. See [AGENTS.md], section 7.
+- **Status:** Built in [#382] and [#383]. See [AGENTS.md], section 7.
+
+### Advisories get deadlines; new risk blocks at once
+
+- **Date:** 2026-12-22
+- **Decision:** The developer said yes to judging each high or critical advisory against a deadline, instead of failing every pull request from the hour it is published. `scripts/check-advisories.mjs` does it, in the `dependency-audit` job and in a daily run on main.
+  - New risk fails at once: an advisory that the pull request's lockfile has and the base branch's does not, by package and GHSA id.
+  - An advisory the base branch already has gets a grace period from its publication in GitHub's advisory database: 14 days for high, 3 for critical. Until then the check passes with a warning; after it, it fails unless the advisory is fixed, accepted or overridden. Moderate and low never fail. Dependabot's security updates usually bring the fix within that time, and the team reviews and merges them as usual.
+  - An advisory that does not hurt us can be accepted in `.github/accepted-advisories.json`, with the developer's yes, a reason and an expiry at most 90 days after the approval.
+  - An npm override stays the last resort. The check fails on one that is no longer needed: at once when the pull request made it so, otherwise 14 days after the release of the fix.
+  - Both files list only what applies now. The check fails on an entry that is expired or no longer needed, so entries leave with their fix, and git keeps the history.
+  - The deadlines may only get shorter: the check compares them with the base branch's copy.
+- **Why:** A new advisory on a package we already had turned every pull request red on its first day, which pushed towards overrides only to keep CI green; the risk that a pull request brings in still fails at once.
+- **Status:** Built. See [AGENTS.md], section 7.
 
 ### The runtime image carries no package manager
 

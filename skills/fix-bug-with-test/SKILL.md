@@ -68,6 +68,7 @@ node scripts/check-changed-coverage.mjs --base origin/<base> --min 80
 node scripts/check-action-guards.mjs --base origin/<base>
 node scripts/check-action-calls.mjs; node scripts/check-admin-page-guards.mjs
 node scripts/check-dependency-policy.mjs; node scripts/generate-dependency-graph.mjs --check
+node scripts/check-advisories.mjs --base origin/<base>   # the audit gate; needs the network
 npm run build
 ```
 

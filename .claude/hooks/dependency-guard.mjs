@@ -2,17 +2,18 @@
 // quietly changing how dependency findings are handled.
 //
 // Before an Edit, Write, MultiEdit or Bash call that would add or change an
-// npm override, edit the override approvals, change the audit job (unless
-// the change only makes it stricter: a stricter --audit-level, or steps added
-// after its last step that only run a command), its trigger, the
+// npm override, edit the override approvals or the accepted advisories,
+// change the audit job (unless the change only makes it stricter: steps
+// added after its last step that only run a command), its trigger, the
 // workflow-level env or add another top-level key (such as defaults) in
 // ci.yml, create or write an .npmrc or an npm-shrinkwrap.json (the
 // repository must not have either), change npm's audit settings, run
-// `npm audit fix --force`, or change this guard, the policy check or the
-// policy section of AGENTS.md, it asks the user in a short, plain prompt:
-// what changes, and its risk. In a permission mode where no one would be
-// asked (acceptEdits, bypassPermissions, dontAsk) it blocks the call and
-// tells Claude to explain the change to the user instead.
+// `npm audit fix --force`, or change this guard, the policy check, the
+// advisory check or the policy section of AGENTS.md, it asks the user in a
+// short, plain prompt: what changes, and its risk. In a permission mode
+// where no one would be asked (acceptEdits, bypassPermissions, dontAsk) it
+// blocks the call and tells Claude to explain the change to the user
+// instead.
 //
 // For Bash it reads the command the way the shell does:
 // - a plain command line made only of a short list of reading commands (git
@@ -47,7 +48,8 @@
 // all, and the others stay silent (speak()).
 //
 // This is a speed bump for agents, not the gate: a determined shell command
-// can get past it. The gate is scripts/check-dependency-policy.mjs in CI.
+// can get past it. The gate is scripts/check-dependency-policy.mjs and
+// scripts/check-advisories.mjs in CI.
 //
 // What counts as stricter comes from the policy check
 // (scripts/check-dependency-policy.mjs, isSameOrStricter()), so the guard and
@@ -136,8 +138,12 @@ const OVERRIDE_RISK =
 const AUDIT_RISK =
   "A weaker audit lets packages with known vulnerabilities merge unnoticed.";
 const APPROVALS_RISK = "An approval there lets an npm override pass CI.";
+const ACCEPTANCES_RISK =
+  "An entry there lets a high or critical advisory pass CI.";
 const CHECK_RISK =
   "A weaker check lets unapproved overrides or a weaker audit pass CI.";
+const ADVISORY_CHECK_RISK =
+  "A weaker check lets packages with known vulnerabilities pass CI.";
 const NPMRC_RISK =
   "Settings in an .npmrc can make the audit pass with vulnerable packages, so the repository must not have one.";
 const SHRINKWRAP_RISK =
@@ -420,8 +426,8 @@ const SHRINKWRAP_CHANGE =
 
 /**
  * Whether the audit job (yamlBlock(), or null) is the same after the call,
- * or only stricter: a stricter --audit-level, or steps added after its last
- * step that only run a command. Any other change counts, a comment too.
+ * or only stricter (the policy check's JOB_STRICTER): steps added after its
+ * last step that only run a command. Any other change counts, a comment too.
  * Without the policy check (loadPolicy()) only the same job is.
  */
 export function auditJobKept(before, after) {
@@ -467,11 +473,25 @@ export function fileChange(path, before, after, shown = path) {
       APPROVALS_RISK,
     );
   }
+  if (path.endsWith("/.github/accepted-advisories.json")) {
+    return ask(
+      "changes the accepted advisories (.github/accepted-advisories.json)",
+      changes("the accepted advisories", shown),
+      ACCEPTANCES_RISK,
+    );
+  }
   if (path.endsWith("/scripts/check-dependency-policy.mjs")) {
     return ask(
       `changes the dependency policy enforcement (${name})`,
       changes("the dependency policy check", shown),
       CHECK_RISK,
+    );
+  }
+  if (path.endsWith("/scripts/check-advisories.mjs")) {
+    return ask(
+      `changes the dependency policy enforcement (${name})`,
+      changes("the advisory check", shown),
+      ADVISORY_CHECK_RISK,
     );
   }
   if (path.endsWith("/.claude/hooks/dependency-guard.mjs")) {
@@ -2240,7 +2260,7 @@ export function isReadOnly(source) {
 // --- Which files the dependency guard watches -------------------------------
 
 const GUARDED_NAMES =
-  /package\.json|dependency-overrides\.json|\.[nN][pP][mM][rR][cC]|[nN][pP][mM]-[sS][hH][rR][iI][nN][kK][wW][rR][aA][pP]\.[jJ][sS][oO][nN]|workflows\/ci\.ya?ml|check-dependency-policy\.mjs|dependency-guard\.mjs|\.claude\/settings(\.local)?\.json|AGENTS\.md/;
+  /package\.json|dependency-overrides\.json|accepted-advisories\.json|\.[nN][pP][mM][rR][cC]|[nN][pP][mM]-[sS][hH][rR][iI][nN][kK][wW][rR][aA][pP]\.[jJ][sS][oO][nN]|workflows\/ci\.ya?ml|check-dependency-policy\.mjs|check-advisories\.mjs|dependency-guard\.mjs|\.claude\/settings(\.local)?\.json|AGENTS\.md/;
 // The guarded files, relative to the repository. A file anywhere with one of
 // these distinctive names counts (after a `cd`, a bare name is all the
 // command shows); settings files only below a .claude directory or bare.
@@ -2249,9 +2269,11 @@ const GUARDED_FILES = [
   ".npmrc",
   "npm-shrinkwrap.json",
   ".github/dependency-overrides.json",
+  ".github/accepted-advisories.json",
   ".github/workflows/ci.yml",
   ".github/workflows/ci.yaml",
   "scripts/check-dependency-policy.mjs",
+  "scripts/check-advisories.mjs",
   ".claude/hooks/dependency-guard.mjs",
   ".claude/settings.json",
   ".claude/settings.local.json",
@@ -2388,12 +2410,17 @@ const ABOUT = {
     "the approvals of npm overrides",
     APPROVALS_RISK,
   ],
+  ".github/accepted-advisories.json": [
+    "the accepted advisories",
+    ACCEPTANCES_RISK,
+  ],
   ".github/workflows/ci.yml": ["the dependency-audit job", AUDIT_RISK],
   ".github/workflows/ci.yaml": ["the dependency-audit job", AUDIT_RISK],
   "scripts/check-dependency-policy.mjs": [
     "the dependency policy check",
     CHECK_RISK,
   ],
+  "scripts/check-advisories.mjs": ["the advisory check", ADVISORY_CHECK_RISK],
   ".claude/hooks/dependency-guard.mjs": ["the dependency guard", GUARD_RISK],
   ".claude/settings.json": ["the hook settings", SETTINGS_RISK],
   ".claude/settings.local.json": ["the hook settings", SETTINGS_RISK],

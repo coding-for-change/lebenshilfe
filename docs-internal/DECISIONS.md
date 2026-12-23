@@ -821,6 +821,29 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** An override hides a finding instead of removing the vulnerable code.
 - **Status:** Built in [#382] and [#383]; the `domutils` override in [#568]. See [AGENTS.md], section 7.
 
+### The container image is scanned on every pull request and every week
+
+- **Date:** 2026-12-23 (decided 2026-12-22)
+- **Decision:** Trivy scans the image of the `Dockerfile` in the "Docker Image Build" job, so on every pull request and every push to main, and every Monday on main (`.github/workflows/image.yml`). `scripts/check-image-scan.mjs` judges each high or critical finding by where it comes from, with the npm audit gate's deadlines where we can act ourselves:
+  - **The base image** (`node:<major>-alpine`, as pinned): never fails a pull request. We wait for the Node image to ship the fix and take it with Dependabot's digest update, so that builds stay reproducible. On main and in the weekly run, it fails when the image the tag names today already has the fix and our pin is still behind a week after that image was built, or when the wait for the fix passes 90 days (high) or 30 days (critical) from the finding's publication. Then the developer decides: an acceptance with an expiry, or a fix in our `Dockerfile`.
+  - **npm packages of the lockfile:** only listed; the dependency audit judges them.
+  - **Everything else** (a package our `Dockerfile` adds, a copy that an npm package bundles): warns for 14 days (high) or 3 (critical) from its publication, then fails, in pull requests too.
+  - A finding without a fixed version anywhere is only listed. Medium and low are counted, not judged. A finding without a publication date counts as past its deadline.
+  - An accepted finding goes into `.github/accepted-advisories.json`, under `"image"`, with the same fields and limits as an accepted npm advisory (a reason, who approved it, at most 90 days). An entry that has expired or is no longer needed warns in a pull request and fails on main.
+  - When Trivy reports the image's Alpine as past its end of life, a pull request warns and main fails.
+  - The weekly run also checks the end of life of the Node.js and database releases that the start test ran (`scripts/check-end-of-life.mjs`, dates from endoflife.date; Percona Server counts with MySQL's release series): it warns 180 days ahead and fails after.
+  - The results go into the job summary. They are not uploaded to GitHub's code scanning, which would be a second place to dismiss findings, next to the acceptances.
+  - Trivy runs as its container image, pinned by digest, with no third-party action; the actions of the workflow are pinned by commit.
+- **Why:** The npm audit sees only the lockfile, not the base image's system packages, Node itself or the npm bundled with it. Waiting for the Node image keeps builds reproducible, but needs a date by which we decide.
+- **Status:** Built. See [AGENTS.md], section 4.
+
+### The image is started in CI the way production starts it
+
+- **Date:** 2026-12-23
+- **Decision:** The Docker job starts the built image with its own start command, no override, against a throwaway database of production's server and release series (Percona Server 8.4), with the environment variables production sets (test values) and production's health probe (`GET /` answers below 500). It passes when the image applies every migration of `prisma/migrations` to the empty database, turns healthy, answers, and ends on a stop signal within the 30 seconds production waits, with exit code 0 or 143 (Next.js's code for a clean stop on `SIGTERM`); 137 means it had to be killed. The image is built without the deploy's build arguments, as before; they change no package. Once the app has `GET /api/health`, the probe uses it.
+- **Why:** CI should run the image as production does, so that a broken start command, a migration missing from the image or a server that ignores the stop signal fails before a deploy does.
+- **Status:** Built.
+
 ### Every Server Action starts with its listed guard
 
 - **Date:** 2026-12-19

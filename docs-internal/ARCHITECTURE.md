@@ -157,6 +157,16 @@ Open exceptions, allowed for now:
 - `src/lib/child-matching.ts` queries the database from `src/lib`. Whether it moves into a feature service is undecided.
 - Six use cases touch only one feature, against the rule above that such use cases should not exist.
 
+## The container image (CI, `.github/workflows/image.yml`)
+
+The "Docker Image Build" job of `ci.yml` calls `.github/workflows/image.yml`, which also runs every Monday on main and can be started by hand. Its job builds the image of the `Dockerfile`, then:
+
+1. **Starts it the way production does** (DECISIONS.md, "The image is started in CI the way production starts it"): its own start command against a throwaway Percona Server 8.4, with production's environment variables (test values) and health probe. It checks that every migration was applied, that the server answers, and that a stop signal ends it cleanly within 30 seconds.
+2. **Scans it** with Trivy, pinned by digest: the image, the base image as pinned in the `Dockerfile`'s last `FROM` line, and the image that tag names today. `scripts/check-image-scan.mjs` judges the findings and writes the job summary (DECISIONS.md, "The container image is scanned on every pull request and every week"). Accepted findings are in `.github/accepted-advisories.json`, under `"image"`.
+3. **Weekly only:** `scripts/check-end-of-life.mjs` checks the end of life of the Node.js and database releases the start test ran.
+
+A failure in pull requests and pushes fails "All required CI passed"; a failed weekly run sends GitHub's usual mail for failed scheduled runs.
+
 ## Dependency graph
 
 [`architecture/dependency-graph.md`](architecture/dependency-graph.md) shows which use cases call which feature facades, which other feature files (such as `schemas.ts`) and database modules in `src/lib` they import, and which use cases call each other. It is generated from the imports in `src/use-cases/`: after changing a use case's imports or adding a feature, run `npm run docs:graph` and commit the result. CI runs `node scripts/generate-dependency-graph.mjs --check` and fails when the file is out of date.

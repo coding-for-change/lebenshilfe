@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { weekdayIndex } from "@/lib/dates";
+import { lockProfileForPlan } from "./assignments";
 
 export async function listVertretungenForChild(childId: string) {
   return prisma.childVertretung.findMany({
@@ -30,7 +31,13 @@ export async function listVertretungenForUserAsSubstitute(
         },
       },
     },
-    orderBy: { date: "asc" },
+    // The start page shows a day's Vertretungen in this order.
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 
@@ -93,6 +100,14 @@ export async function deleteVertretungByChildAndDate(
  * Vertretungen before `from` are left alone. Deleting the old rows and
  * writing the new ones commit together, in the caller's transaction `db` if
  * given.
+ *
+ * Before it touches a row, it locks the substitutes' profiles for reading
+ * (lockProfileForPlan, by primary key, in a fixed order), after the child's
+ * lock the caller holds: the order child, person, the plan's rows. Deleting
+ * a substitute locks their profile and then deletes their rows; taken the
+ * other way round, the two waited for each other in a circle (#587). A
+ * substitute deleted meanwhile is gone with their rows and gets no new
+ * ones.
  */
 export async function replaceVertretungBlocksOnWeekday(
   args: {
@@ -113,11 +128,19 @@ export async function replaceVertretungBlocksOnWeekday(
     ).filter((row) => weekdayIndex(row.date) === weekday);
     if (rows.length === 0) return;
 
+    const gone = new Set<string>();
+    for (const profileId of [
+      ...new Set(rows.map((row) => row.substituteProfileId)),
+    ].sort()) {
+      if (!(await lockProfileForPlan(profileId, tx))) gone.add(profileId);
+    }
+
     const covers = new Map<
       string,
       { date: Date; substituteProfileId: string }
     >();
     for (const { date, substituteProfileId } of rows) {
+      if (gone.has(substituteProfileId)) continue;
       covers.set(`${date.toISOString()} ${substituteProfileId}`, {
         date,
         substituteProfileId,

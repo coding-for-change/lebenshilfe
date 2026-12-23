@@ -6,14 +6,18 @@ import {
   CreateChildSchema,
   ENTRY_NOTE_TOO_LONG,
   ScheduleSchema,
+  UpdateAssignmentSchema,
   UpdateChildSchema,
+  UpdateScheduleSchema,
   UpdateVertretungSchema,
   VertretungSchema,
   type AbsenceInput,
   type AssignmentInput,
   type CreateChildInput,
   type ScheduleInput,
+  type UpdateAssignmentInput,
   type UpdateChildInput,
+  type UpdateScheduleInput,
   WorkEventSchema,
   UpdateWorkEventSchema,
   type UpdateVertretungInput,
@@ -40,6 +44,7 @@ import { logBusinessEvent, logger } from "@/lib/logger";
 import type { AuditActor } from "@/lib/audit";
 import { EventType, type Event } from "@/generated/prisma";
 import {
+  assertSchoolAndCostBearerExist,
   createAssignment,
   createChild,
   createSchedule,
@@ -49,8 +54,10 @@ import {
   deleteAssignmentById,
   deleteChildById,
   findChildDeletionImpact,
+  lockChild,
   lockChildForDeletion,
   runInChildDeletionTransaction,
+  runInChildSaveTransaction,
   deleteScheduleById,
   deleteVertretungByChildAndDate,
   updateVertretungSubstituteForDate,
@@ -587,6 +594,11 @@ const SCHEDULE_NOT_FOUND =
 const ASSIGNMENT_NOT_FOUND =
   "Zuweisung nicht gefunden. Bitte die Ansicht neu laden.";
 
+// A change of a saved Zuweisung or Stundenplan block that names another
+// weekday: the calendar never sends one, a block is deleted and created anew.
+const WEEKDAY_STAYS =
+  "Der Wochentag lässt sich nicht ändern. Bitte den Eintrag löschen und am neuen Tag neu anlegen.";
+
 const VERTRETUNG_NOT_FOUND =
   "Vertretung nicht gefunden. Bitte die Ansicht neu laden.";
 
@@ -626,31 +638,63 @@ async function assertChildAndPersonExist(
 }
 
 /**
- * Copies the child's Stundenplan of each of `weekdays` into its Vertretungen
- * on that weekday dated `from` or later (today in Berlin by default), for
- * every substitute of each date (#432). A weekday without a block left gives
- * them the whole-day block (vertretungTimeBlocks). Vertretungen before `from`
- * keep their times: they are what was planned for a day that has passed.
- * Runs in the transaction of the Stundenplan change, after the child's lock,
- * so the change and the copy commit together or not at all.
+ * Refuses a change of a weekly block (a Zuweisung or a Stundenplan block)
+ * that names a weekday other than the stored one. No screen changes a saved
+ * Zuweisung, and the calendar sends a Stundenplan block's own weekday (a drag
+ * stays in its day, the phone edits a block of the day shown); to move a
+ * block, an admin deletes it and creates it on the other day. Callers check
+ * it before the times: new times can't make a move possible. So a Stundenplan
+ * change rewrites the Vertretungen of one weekday only
+ * (copyStundenplanIntoVertretungen).
+ */
+function assertWeekdayStays(stored: number, sent: number | undefined) {
+  if (sent !== undefined && sent !== stored) {
+    throw new UserError(WEEKDAY_STAYS);
+  }
+}
+
+/**
+ * Refuses a change of a weekly block (a Zuweisung or a Stundenplan block)
+ * that leaves it ending at or before its start (#580): the stored times with
+ * the changed ones, as the change would store them. A block stored that way
+ * before the rule must get new times with its next change.
+ */
+function assertBlockEndsAfterStart(
+  stored: { startTime: string; endTime: string },
+  change: { startTime?: string; endTime?: string },
+) {
+  const startTime = change.startTime ?? stored.startTime;
+  const endTime = change.endTime ?? stored.endTime;
+  if (!endsAfterStart(startTime, endTime)) {
+    throw new UserError(END_NOT_AFTER_START_ERROR);
+  }
+}
+
+/**
+ * Copies the child's Stundenplan of `weekday` into its Vertretungen on that
+ * weekday dated `from` or later (today in Berlin by default), for every
+ * substitute of each date (#432). A weekday without a block left gives them
+ * the whole-day block (vertretungTimeBlocks). Vertretungen before `from` keep
+ * their times: they are what was planned for a day that has passed. Runs in
+ * the transaction of the Stundenplan change, after the child's lock, so the
+ * change and the copy commit together or not at all. A change touches one
+ * weekday: a block keeps its weekday (assertWeekdayStays).
  */
 async function copyStundenplanIntoVertretungen(
   tx: Db,
   childId: string,
-  weekdays: number[],
+  weekday: number,
   from: Date = todayBerlinUtcMidnight(),
 ) {
-  for (const weekday of new Set(weekdays)) {
-    const dayBlocks = await listScheduleBlocksForChildWeekday(
-      childId,
-      weekday,
-      tx,
-    );
-    await replaceVertretungBlocksOnWeekday(
-      { childId, weekday, from, timeBlocks: vertretungTimeBlocks(dayBlocks) },
-      tx,
-    );
-  }
+  const dayBlocks = await listScheduleBlocksForChildWeekday(
+    childId,
+    weekday,
+    tx,
+  );
+  await replaceVertretungBlocksOnWeekday(
+    { childId, weekday, from, timeBlocks: vertretungTimeBlocks(dayBlocks) },
+    tx,
+  );
 }
 
 export const ChildrenFacade = {
@@ -668,9 +712,17 @@ export const ChildrenFacade = {
     }
   },
 
+  /**
+   * A new child. Its school and cost bearer must still exist: one deleted
+   * since the form was opened, or at that moment, is refused with a message
+   * (#589), and neither can be deleted until the child is saved.
+   */
   async create(input: CreateChildInput) {
     const parsed = CreateChildSchema.parse(input);
-    const created = await createChild(childFieldsFromCreate(parsed));
+    const created = await runInChildSaveTransaction(async (tx) => {
+      await assertSchoolAndCostBearerExist(tx, parsed);
+      return createChild(childFieldsFromCreate(parsed), tx);
+    });
     logBusinessEvent("CHILD_CREATED", {
       childId: created.id,
       schoolId: parsed.schoolId,
@@ -679,11 +731,19 @@ export const ChildrenFacade = {
     return created;
   },
 
+  /**
+   * Changes the fields that are sent. Locks the child's row first, then a new
+   * school or cost bearer, as a new child does (#589): a child deleted
+   * meanwhile or at that moment answers "Kind nicht gefunden.", a school or
+   * cost bearer with its own message, and nothing changes.
+   */
   async update(id: string, input: UpdateChildInput) {
     const parsed = UpdateChildSchema.parse(input);
-    const existing = await findChildById(id);
-    if (!existing) throw new UserError("Kind nicht gefunden.");
-    return updateChild(id, childFieldsFromUpdate(parsed));
+    return runInChildSaveTransaction(async (tx) => {
+      if (!(await lockChild(id, tx))) throw new UserError(CHILD_NOT_FOUND);
+      await assertSchoolAndCostBearerExist(tx, parsed);
+      return updateChild(id, childFieldsFromUpdate(parsed), tx);
+    });
   },
 
   /**
@@ -744,19 +804,23 @@ export const ChildrenFacade = {
 
   // A Zuweisung or a Schulbegleiter deleted meanwhile is refused (#449). The
   // person is locked before the Zuweisung, as their deletion locks them
-  // before deleting their Zuweisungen.
-  async updateAssignment(id: string, input: Partial<AssignmentInput>) {
+  // before deleting their Zuweisungen. The change is checked like a new
+  // Zuweisung, keeps the weekday, and the block it leaves must end after it
+  // starts (#580).
+  async updateAssignment(id: string, input: UpdateAssignmentInput) {
+    const { weekday, ...change } = UpdateAssignmentSchema.parse(input);
     return runInPlanTransaction(async (tx) => {
       if (
-        input.profileId !== undefined &&
-        !(await lockProfileForPlan(input.profileId, tx))
+        change.profileId !== undefined &&
+        !(await lockProfileForPlan(change.profileId, tx))
       ) {
         throw new UserError(PLANNED_PERSON_NOT_FOUND);
       }
-      if (!(await lockAssignment(id, tx))) {
-        throw new UserError(ASSIGNMENT_NOT_FOUND);
-      }
-      return updateAssignment(id, input, tx);
+      const stored = await lockAssignment(id, tx);
+      if (!stored) throw new UserError(ASSIGNMENT_NOT_FOUND);
+      assertWeekdayStays(stored.weekday, weekday);
+      assertBlockEndsAfterStart(stored, change);
+      return updateAssignment(id, change, tx);
     });
   },
 
@@ -775,33 +839,37 @@ export const ChildrenFacade = {
   },
 
   // Each Stundenplan change is copied into the child's upcoming Vertretungen
-  // on the weekdays it touches, in the same transaction
+  // on the block's weekday, in the same transaction
   // (copyStundenplanIntoVertretungen).
   async createSchedule(input: ScheduleInput) {
     const parsed = ScheduleSchema.parse(input);
     return runInChildTransaction(parsed.childId, async (tx) => {
       await assertChildStillExists(tx, parsed.childId);
       const created = await createSchedule(parsed, tx);
-      await copyStundenplanIntoVertretungen(tx, created.childId, [
+      await copyStundenplanIntoVertretungen(
+        tx,
+        created.childId,
         created.weekday,
-      ]);
+      );
       return created;
     });
   },
 
-  async updateSchedule(
-    id: string,
-    input: Partial<Omit<ScheduleInput, "childId">>,
-  ) {
+  // The change is checked like a new block, keeps the weekday, and the
+  // block it leaves must end after it starts (#580).
+  async updateSchedule(id: string, input: UpdateScheduleInput) {
+    const { weekday, ...change } = UpdateScheduleSchema.parse(input);
     return runInScheduleTransaction(id, async (tx) => {
       const before = await findScheduleById(id, tx);
       if (!before) throw new UserError(SCHEDULE_NOT_FOUND);
-      const updated = await updateSchedule(id, input, tx);
-      // A block moved to another weekday leaves its old weekday, too.
-      await copyStundenplanIntoVertretungen(tx, updated.childId, [
-        before.weekday,
+      assertWeekdayStays(before.weekday, weekday);
+      assertBlockEndsAfterStart(before, change);
+      const updated = await updateSchedule(id, change, tx);
+      await copyStundenplanIntoVertretungen(
+        tx,
+        updated.childId,
         updated.weekday,
-      ]);
+      );
       return updated;
     });
   },
@@ -812,9 +880,11 @@ export const ChildrenFacade = {
         throw new UserError(SCHEDULE_NOT_FOUND);
       }
       const deleted = await deleteScheduleById(id, tx);
-      await copyStundenplanIntoVertretungen(tx, deleted.childId, [
+      await copyStundenplanIntoVertretungen(
+        tx,
+        deleted.childId,
         deleted.weekday,
-      ]);
+      );
     });
   },
 
@@ -1084,8 +1154,9 @@ export const ChildrenFacade = {
    * already lies on such a day (stored before the rule) can still be
    * corrected there. An own sick day (decided 2026-12-21) changes only its
    * day and note: times are refused, and so is a day on which the person
-   * already has another live sick day. The transaction locks the child, the
-   * pool, or for a sick day the person, first (runInEntryTransaction).
+   * already has another live sick day. The transaction locks the child or
+   * the pool (a sick day has neither), then the person's profile and user
+   * row, before it reads the entry (runInEntryTransaction, #587).
    * The change is saved only if the entry is still the version the edit
    * dialog showed (`input.version`). A new or changed note may be at most
    * SHORT_TEXT_MAX_LENGTH characters (#401); a longer note stored before that

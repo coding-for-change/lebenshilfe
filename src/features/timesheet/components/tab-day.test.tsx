@@ -614,7 +614,7 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("withdraws a Vertretung request that no child was matched to yet", async () => {
+  it("shows a Vertretung by a typed name as waiting for the admin, and withdraws it", async () => {
     const user = userEvent.setup();
     renderDay({
       pendingVertretungRequests: [
@@ -641,10 +641,13 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(screen.queryByText("Erik Erledigt")).not.toBeInTheDocument();
     const request = card("Max Muster");
     expect(request).toHaveTextContent("VertretungMax Muster08:00–12:00");
-    expect(request).toHaveTextContent("Noch keinem Kind zugeordnet");
+    // The same words for every typed name, whether or not it is the name
+    // of a child (decided 2026-12-23).
+    expect(request).toHaveTextContent("Erfasst, die Verwaltung prüft");
+    expect(request).not.toHaveTextContent("Noch keinem Kind zugeordnet");
     // The hand-over of the month waits for it (F11).
     expect(request).toHaveTextContent(
-      "Bitte löschen Sie ihn und erstellen Sie den Eintrag mit dem korrekten Namen neu, oder warten Sie, bis ein Admin ihn zuordnet. Bis dahin lässt sich der Monat nicht an die Lehrkraft übergeben.",
+      "Die Verwaltung prüft den eingegebenen Namen und ordnet den Eintrag einem Kind zu. Bis dahin lässt sich der Monat nicht an die Lehrkraft übergeben. Haben Sie sich beim Namen vertippt, löschen Sie den Eintrag und erfassen Sie ihn neu.",
     );
     await user.click(within(request).getByRole("button", { name: "Löschen" }));
 
@@ -656,7 +659,7 @@ describe("TabDay: Vertretungen and requests", () => {
     );
   });
 
-  it("withdraws an indirect service that no child was matched to yet", async () => {
+  it("shows indirect service by a typed name as waiting for the admin, and withdraws it", async () => {
     actions.deleteOwnVertretungRequest.mockResolvedValue({
       ok: false,
       error: "Antrag nicht gefunden.",
@@ -679,7 +682,7 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(request).toHaveTextContent(
       "Indirekte LeistungMax Muster14:00–15:00Elterngespräch",
     );
-    expect(request).toHaveTextContent("Noch keinem Kind zugeordnet");
+    expect(request).toHaveTextContent("Erfasst, die Verwaltung prüft");
     await user.click(within(request).getByRole("button", { name: "Löschen" }));
 
     expect(actions.deleteOwnVertretungRequest).toHaveBeenCalledWith(

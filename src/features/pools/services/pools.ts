@@ -3,6 +3,7 @@ import "server-only";
 import { prisma, type Db } from "@/lib/prisma";
 import { lockChildren, lockPool } from "@/lib/entry-overlap";
 import { EventType, type Prisma } from "@/generated/prisma";
+import { CHILD_NAME_ORDER } from "@/lib/list-order";
 import { lockProfilesAndListUnknown } from "./members";
 
 export type PoolWithRelations = Prisma.PoolGetPayload<{
@@ -18,15 +19,17 @@ export type PoolWithRelations = Prisma.PoolGetPayload<{
 const poolInclude = {
   school: true,
   kostentraeger: true,
-  children: { orderBy: [{ lastName: "asc" }, { firstName: "asc" }] },
-  assistants: { orderBy: { name: "asc" } },
+  children: { orderBy: CHILD_NAME_ORDER },
+  assistants: {
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+  },
   _count: { select: { children: true, assistants: true } },
 } satisfies Prisma.PoolInclude;
 
 export async function listPools(): Promise<PoolWithRelations[]> {
   return prisma.pool.findMany({
     include: poolInclude,
-    orderBy: { name: "asc" },
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
 }
 
@@ -56,32 +59,6 @@ export async function updatePool(
  */
 export async function runInPoolSaveTransaction<T>(fn: (tx: Db) => Promise<T>) {
   return prisma.$transaction(fn);
-}
-
-/**
- * Which of the school and the cost bearer a pool is about to be saved with
- * no longer exists, or null when both do; an id left out is not checked.
- * Locks each row it finds until the transaction ends (SELECT … FOR SHARE),
- * the school first: deleting that school or cost bearer at the same moment
- * waits until the pool is saved, then sees the pool and refuses (#417). One
- * deleted before is not found, so the save is refused instead of failing on
- * the pool's foreign key.
- */
-export async function findMissingSchoolOrCostBearer(
-  tx: Db,
-  ids: { schoolId?: string; kostentraegerId?: string },
-): Promise<"school" | "costBearer" | null> {
-  if (ids.schoolId !== undefined) {
-    const schools = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM school WHERE id = ${ids.schoolId} FOR SHARE`;
-    if (schools.length === 0) return "school";
-  }
-  if (ids.kostentraegerId !== undefined) {
-    const costBearers = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM kostentraeger WHERE id = ${ids.kostentraegerId} FOR SHARE`;
-    if (costBearers.length === 0) return "costBearer";
-  }
-  return null;
 }
 
 export async function deletePoolById(id: string, db: Db = prisma) {

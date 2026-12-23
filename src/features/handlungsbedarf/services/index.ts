@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma } from "@/lib/prisma";
 import { EventType, type Prisma } from "@/generated/prisma";
+import { CHILD_NAME_ORDER } from "@/lib/list-order";
 
 export async function findSickEventsInRange(from: Date, to: Date) {
   return prisma.event.findMany({
@@ -273,7 +274,7 @@ export async function findChildrenMissingSchweigepflicht() {
   return prisma.child.findMany({
     where: { schweigepflichtsentbindung: false },
     select: { id: true, firstName: true, lastName: true },
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    orderBy: CHILD_NAME_ORDER,
   });
 }
 

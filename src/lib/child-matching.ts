@@ -1,63 +1,35 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
+import { isChildNamed } from "@/lib/child-name";
 
-export type ChildMatchResult = {
-  childId: string;
-  vorviertelstunde: boolean;
-  nachviertelstunde: boolean;
-};
-
-type ChildName = { firstName: string; lastName: string };
-
-function normalize(s: string): string {
-  return s.toLowerCase().trim().replace(/\s+/g, " ");
-}
-
-// The typed name is the child's "Vorname Nachname" or "Nachname Vorname";
-// case and extra spaces do not count.
-function isExactMatch(child: ChildName, query: string): boolean {
-  const full = normalize(`${child.firstName} ${child.lastName}`);
-  const reversed = normalize(`${child.lastName} ${child.firstName}`);
-  return query === full || query === reversed;
-}
+export type ChildMatchResult = { childId: string };
 
 async function loadChildren() {
   return prisma.child.findMany({
-    select: {
-      id: true,
-      firstName: true,
-      lastName: true,
-      vorviertelstunde: true,
-      nachviertelstunde: true,
-    },
+    select: { id: true, firstName: true, lastName: true },
   });
 }
 
-/** Every child the typed name matches exactly. */
-export async function exactMatchChildren(
-  nameText: string,
-): Promise<ChildMatchResult[]> {
-  const query = normalize(nameText);
+/** The ids of every child the typed name matches exactly. */
+export async function childIdsNamed(nameText: string): Promise<string[]> {
   return (await loadChildren())
-    .filter((child) => isExactMatch(child, query))
-    .map((child) => ({
-      childId: child.id,
-      vorviertelstunde: child.vorviertelstunde,
-      nachviertelstunde: child.nachviertelstunde,
-    }));
+    .filter((child) => isChildNamed(child, nameText))
+    .map((child) => child.id);
 }
 
 /**
  * The one child the typed name matches exactly. A name that matches no child,
  * or two or more children, gives null: it does not say which child is meant,
- * so an admin assigns the request (#400).
+ * so an admin assigns the request (#400). It decides what a submission
+ * writes, never what the Schulbegleiter gets back: they see their entry as
+ * waiting for the admin either way (decided 2026-12-23).
  */
 export async function exactMatchChild(
   nameText: string,
 ): Promise<ChildMatchResult | null> {
-  const matches = await exactMatchChildren(nameText);
-  return matches.length === 1 ? matches[0] : null;
+  const ids = await childIdsNamed(nameText);
+  return ids.length === 1 ? { childId: ids[0] } : null;
 }
 
 /** How many children each typed name matches exactly, in the same order. */
@@ -65,8 +37,8 @@ export async function countExactMatches(
   nameTexts: string[],
 ): Promise<number[]> {
   const children = await loadChildren();
-  return nameTexts.map((nameText) => {
-    const query = normalize(nameText);
-    return children.filter((child) => isExactMatch(child, query)).length;
-  });
+  return nameTexts.map(
+    (nameText) =>
+      children.filter((child) => isChildNamed(child, nameText)).length,
+  );
 }

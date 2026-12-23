@@ -6,7 +6,6 @@ export {
   createPool,
   updatePool,
   runInPoolSaveTransaction,
-  findMissingSchoolOrCostBearer,
   deletePoolById,
   listSignedPoolWork,
   listPoolMembers,
@@ -28,3 +27,7 @@ export {
 // instead of waiting for each other in a circle. False when there is no such
 // pool.
 export { lockPool } from "@/lib/entry-overlap";
+// A new or changed pool locks its school and cost bearer before it is saved,
+// after the pool's own row, and refuses one deleted meanwhile (#417), as a
+// child does.
+export { assertSchoolAndCostBearerExist } from "@/lib/school-and-cost-bearer";

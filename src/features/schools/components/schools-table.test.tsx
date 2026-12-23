@@ -59,6 +59,7 @@ function school(
     lat: null,
     lng: null,
     childrenCount: 2,
+    poolNames: [],
     holidayPlan,
   };
 }

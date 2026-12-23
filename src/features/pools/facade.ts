@@ -14,6 +14,7 @@ import {
 import {
   createPool,
   deletePoolById,
+  findMissingSchoolOrCostBearer,
   findPoolById,
   lockChildrenAndListUnknown,
   lockPool,
@@ -24,12 +25,19 @@ import {
   listPoolMembers,
   lockPoolForDeletion,
   runInPoolDeletionTransaction,
+  runInPoolSaveTransaction,
   setPoolAssistants,
   setPoolChildren,
   updatePool,
 } from "./services";
 import { UserError } from "@/lib/action-result";
 import { billedMinutes } from "@/lib/billed-minutes";
+
+/** A pool's school or cost bearer that was deleted meanwhile (#417). */
+const NOT_FOUND = {
+  school: "Schule nicht gefunden.",
+  costBearer: "Kostenträger nicht gefunden.",
+} as const;
 
 /**
  * Minutes of signed pool work per pool id, as the pool export bills them
@@ -73,16 +81,36 @@ export const PoolsFacade = {
     return findPoolById(id);
   },
 
+  /**
+   * A new pool. Its school and cost bearer must still exist: one deleted
+   * since the form was opened is refused (#417), and neither can be deleted
+   * until the pool is saved.
+   */
   async create(input: CreatePoolInput) {
     const parsed = CreatePoolSchema.parse(input);
-    return createPool(parsed);
+    return runInPoolSaveTransaction(async (tx) => {
+      const missing = await findMissingSchoolOrCostBearer(tx, parsed);
+      if (missing) throw new UserError(NOT_FOUND[missing]);
+      return createPool(parsed, tx);
+    });
   },
 
+  /**
+   * Changes the fields that are sent. A new school or cost bearer must still
+   * exist, as for a new pool (#417). Locks the pool's row first, before the
+   * school and cost bearer, as the other writes of a pool do
+   * (services/index.ts).
+   */
   async update(id: string, input: UpdatePoolInput) {
     const parsed = UpdatePoolSchema.parse(input);
-    const existing = await findPoolById(id);
-    if (!existing) throw new UserError("Pool nicht gefunden.");
-    return updatePool(id, parsed);
+    return runInPoolSaveTransaction(async (tx) => {
+      if (!(await lockPool(tx, id))) {
+        throw new UserError("Pool nicht gefunden.");
+      }
+      const missing = await findMissingSchoolOrCostBearer(tx, parsed);
+      if (missing) throw new UserError(NOT_FOUND[missing]);
+      return updatePool(id, parsed, tx);
+    });
   },
 
   /**

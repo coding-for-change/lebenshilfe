@@ -805,7 +805,7 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Date:** 2026-12-22 (first decided 2026-12-19)
 - **Decision:** A change to a frozen CI job that is neither stricter nor weaker, such as another Node or MySQL version or a renamed step, goes through a recorded approval, the same way as npm overrides and loosened action guards. It is recorded in `.github/ci-job-changes.json`, one entry per changed line of the test or e2e job, with the reason, who approved it and the day, in the pull request that makes the change; the entry stays as the record for as long as the job has that line. An approval changes the value of a line, and one key: a setup-node step's `node-version:` may become `node-version-file: .nvmrc`, and never back (see "CI tests what production runs"). The dependency audit job's check has no approvals file, so its canonical copy may make that one change on its own. A line added, removed or moved, any other key, a new line that the job has on another line too or had before the change (an entry names its line only by its text, so it must be the only one), the commands, shells, conditions and actions of the steps, a value that YAML could read as more than that line's value (no value, an alias such as `*runner`, or a quote that does not close on its line), and the "All required CI passed" job still have no route. Changed 2026-12-22: no key could change before.
 - **Why:** Before, such a change had no route except changing how the check compares. The key change lets the frozen jobs read the Node version from `.nvmrc`, which an approval of a value could not allow.
-- **Status:** Built in [#544]; the key change in #TBD. The first use (Percona Server 8.4 and the Node version from `.nvmrc` in CI) comes in its own pull request, after the route is merged: the base branch's copy of the check runs on every pull request that changes the check, and it allows only the routes it knows. See [AGENTS.md], section 7.
+- **Status:** Built in [#544]; the key change in [#595]. The first use (Percona Server 8.4 and the Node version from `.nvmrc` in CI) comes in its own pull request, after the route is merged: the base branch's copy of the check runs on every pull request that changes the check, and it allows only the routes it knows. See [AGENTS.md], section 7.
 
 ### `skipIf` and `runIf` stay refused
 
@@ -1118,3 +1118,4 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 [#583]: https://github.com/coding-for-change/lebenshilfe/pull/583
 [#586]: https://github.com/coding-for-change/lebenshilfe/pull/586
 [#588]: https://github.com/coding-for-change/lebenshilfe/pull/588
+[#595]: https://github.com/coding-for-change/lebenshilfe/pull/595

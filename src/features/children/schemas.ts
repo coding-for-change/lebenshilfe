@@ -152,22 +152,68 @@ export const UpdateChildSchema = stammdatenSchema
   .merge(kindFieldsSchema.partial());
 export type UpdateChildInput = z.infer<typeof UpdateChildSchema>;
 
-export const AssignmentSchema = z.object({
+/**
+ * A weekly block (a Zuweisung or a Stundenplan block) ends after it starts,
+ * as an entry does (#580): 22:00-02:00 is refused, not stored.
+ */
+function blockEndsAfterStart(block: { startTime: string; endTime: string }) {
+  return endsAfterStart(block.startTime, block.endTime);
+}
+const BLOCK_END_NOT_AFTER_START = {
+  message: END_NOT_AFTER_START_ERROR,
+  path: ["endTime"],
+};
+
+const weekday = z.number().int().min(0).max(6);
+
+const assignmentFields = z.object({
   childId: z.string().min(1),
   profileId: z.string().min(1),
-  weekday: z.number().int().min(0).max(6),
+  weekday,
   startTime,
   endTime,
 });
+
+export const AssignmentSchema = assignmentFields.refine(
+  blockEndsAfterStart,
+  BLOCK_END_NOT_AFTER_START,
+);
 export type AssignmentInput = z.infer<typeof AssignmentSchema>;
 
-export const ScheduleSchema = z.object({
+/**
+ * A change of a Zuweisung: its Schulbegleiter, weekday or times, each
+ * checked like a new one's. Its child never changes, so a `childId` sent
+ * along is dropped. Whether the block the change leaves ends after it starts
+ * depends on the stored times too: ChildrenFacade.updateAssignment checks it.
+ */
+export const UpdateAssignmentSchema = assignmentFields
+  .omit({ childId: true })
+  .partial();
+export type UpdateAssignmentInput = z.infer<typeof UpdateAssignmentSchema>;
+
+const scheduleFields = z.object({
   childId: z.string().min(1),
-  weekday: z.number().int().min(0).max(6),
+  weekday,
   startTime,
   endTime,
 });
+
+export const ScheduleSchema = scheduleFields.refine(
+  blockEndsAfterStart,
+  BLOCK_END_NOT_AFTER_START,
+);
 export type ScheduleInput = z.infer<typeof ScheduleSchema>;
+
+/**
+ * A change of a Stundenplan block: its weekday or times, checked like a new
+ * block's (#580). Its child never changes, so a `childId` sent along is
+ * dropped. ChildrenFacade.updateSchedule checks that the block the change
+ * leaves ends after it starts.
+ */
+export const UpdateScheduleSchema = scheduleFields
+  .omit({ childId: true })
+  .partial();
+export type UpdateScheduleInput = z.infer<typeof UpdateScheduleSchema>;
 
 export const AbsenceSchema = z.object({
   childId: z.string().min(1),

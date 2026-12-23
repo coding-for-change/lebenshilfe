@@ -349,12 +349,7 @@ export type AuditedRequest = Pick<
  */
 export function requestAudit(
   step:
-    | "CREATED"
-    | "RESOLVED"
-    | "REJECTED"
-    | "WITHDRAWN"
-    | "CHECKED"
-    | "UNMATCHED",
+    "CREATED" | "RESOLVED" | "REJECTED" | "WITHDRAWN" | "CHECKED" | "UNMATCHED",
   actor: AuditActor,
   request: AuditedRequest,
   details: AuditDetails = {},

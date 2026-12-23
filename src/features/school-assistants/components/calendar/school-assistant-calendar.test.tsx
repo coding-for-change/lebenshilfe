@@ -127,6 +127,7 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
         startTime: "08:00",
         endTime: "12:30",
         signed: true,
+        indirect: false,
         note: "Ausflug",
       },
       {
@@ -136,6 +137,7 @@ function weekOf(weekStart: string): SerializedSchoolAssistantWeek {
         startTime: "14:00",
         endTime: "15:00",
         signed: false,
+        indirect: false,
         note: null,
       },
     ],
@@ -486,6 +488,68 @@ describe("SchoolAssistantCalendar", () => {
           }),
         ),
       );
+    });
+
+    it("changes two windows shown as one time together", async () => {
+      planning.getPlanningChildrenAction.mockResolvedValue({
+        ok: true,
+        data: {
+          children: [
+            toPlan("lena", "Lena Fischer", [
+              { start: "08:00", end: "10:00" },
+              { start: "10:00", end: "12:00" },
+            ]),
+          ],
+          later: [],
+        },
+      });
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+
+      await user.click(desktop.getByText("08:00–12:30"));
+      await user.click(
+        await screen.findByRole("button", { name: "Zuweisung ändern" }),
+      );
+      await screen.findByText("Zuweisung bei Lena Fischer");
+      expect(screen.getByDisplayValue("08:00")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("12:00")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Entfernen" }));
+
+      await waitFor(() =>
+        expect(planning.changeAssignmentAction).toHaveBeenCalledWith(
+          expect.objectContaining({ childId: "lena", blocks: [] }),
+        ),
+      );
+    });
+
+    it("closes the form on the phone when another day is picked", async () => {
+      actions.getSchoolAssistantWeekAction.mockImplementation(
+        async (_profileId, weekStart) => {
+          const data = weekOf(weekStart);
+          return {
+            ok: true,
+            // Lena on Tuesday too, from the same time on.
+            data: {
+              ...data,
+              children: data.children.map((c) => ({ ...c, absenceDates: [] })),
+            },
+          };
+        },
+      );
+      const { user, container } = renderCalendar();
+      const { mobile } = await views(container);
+
+      await user.click(mobile.getByRole("button", { name: /^Mo/ }));
+      await user.click(
+        mobile.getByRole("button", { name: "Zuweisung ändern" }),
+      );
+      await mobile.findByText("Zuweisung bei Lena Fischer");
+      await user.click(mobile.getByRole("button", { name: /^Di/ }));
+
+      expect(mobile.queryByText("Zuweisung bei Lena Fischer")).toBeNull();
+      expect(
+        mobile.getByRole("button", { name: "Zuweisung ändern" }),
+      ).toBeInTheDocument();
     });
 
     it("goes back to the weekly schedule on a day without the child", async () => {

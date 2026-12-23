@@ -227,6 +227,7 @@ describeDb("school assistants: calendar week", () => {
           startTime: "08:00",
           endTime: "12:30",
           signed: true,
+          indirect: false,
           note: "Ausflug",
         },
       ]);
@@ -333,6 +334,25 @@ describeDb("school assistants: calendar week", () => {
       ["Nora Neu", []],
     ]);
     expect(week.entries.map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it("sends indirect services for a child with their kind", async () => {
+    const { user, profile } = await createSchoolAssistant();
+    const child = await createChild();
+    const talk = await createEntry({
+      userId: user.id,
+      childId: child.id,
+      date: MONDAY,
+      type: "INDIRECT",
+    });
+    actAs(admin);
+
+    const week = ok(await getSchoolAssistantWeekAction(profile.id, MONDAY));
+
+    expect(week.children.map((c) => c.id)).toEqual([child.id]);
+    expect(week.entries).toMatchObject([
+      { id: talk.id, childId: child.id, indirect: true },
+    ]);
   });
 
   it("plans someone who covers two people of a child at the same time once", async () => {

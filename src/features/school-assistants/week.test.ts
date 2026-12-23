@@ -59,6 +59,7 @@ function entry(
     startTime,
     endTime,
     signed: true,
+    indirect: false,
     note: null,
     ...overrides,
   };
@@ -298,5 +299,25 @@ describe("buildSchoolAssistantWeek", () => {
         ["08:00", "10:00"],
       ]);
     });
+  });
+});
+
+describe("indirect services", () => {
+  it("fill the planned time like work, and keep their kind", () => {
+    const [monday] = week(
+      [child({ days: [plannedOn([["08:00", "12:00"]])] })],
+      [
+        entry(MONDAY, "08:00", "11:00"),
+        entry(MONDAY, "11:00", "12:00", { indirect: true }),
+      ],
+    );
+
+    expect(monday.planBoxes[0].fills.map((f) => f.kind)).not.toContain(
+      "planMissing",
+    );
+    expect(monday.planBoxes[0].entries.map((e) => e.indirect)).toEqual([
+      false,
+      true,
+    ]);
   });
 });

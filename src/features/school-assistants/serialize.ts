@@ -69,7 +69,7 @@ export type SerializedSchoolAssistantWeek = {
     reported: { date: string; startTime: string; endTime: string }[];
     absenceDates: string[];
   }[];
-  /** WORK entries of the Schulbegleiter with a child and times. */
+  /** Work and indirect entries of the Schulbegleiter with a child and times. */
   entries: {
     id: string;
     childId: string;
@@ -77,6 +77,8 @@ export type SerializedSchoolAssistantWeek = {
     startTime: string;
     endTime: string;
     signed: boolean;
+    /** An indirect service; it fills the plan like work. */
+    indirect: boolean;
     note: string | null;
   }[];
   /** Dates the Schulbegleiter reported sick. */

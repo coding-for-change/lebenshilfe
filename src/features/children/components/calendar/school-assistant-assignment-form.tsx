@@ -18,14 +18,30 @@ const toBlock = ({ start, end }: Window) =>
     ? { startTime: start, endTime: end }
     : { startTime: null, endTime: null };
 
-/** The window a time shown in the calendar comes from. */
-const windowAt = (windows: Window[], shown: Span) =>
-  windows.find(
+/** The windows a time shown in the calendar comes from. */
+const windowsAt = (windows: Window[], shown: Span) =>
+  windows.filter(
     (w) =>
       w.start === null ||
       w.end === null ||
       overlaps({ start: w.start, end: w.end }, shown),
   );
+
+/**
+ * Windows shown as one time (08–10 and 10–12) as one window, so a change or
+ * removal is of all that is shown.
+ */
+function joined(windows: Window[]): Window | undefined {
+  const times = windows.filter(
+    (w): w is Window & Span => w.start !== null && w.end !== null,
+  );
+  if (times.length < windows.length || times.length === 0) return windows[0];
+  return {
+    ...times[0],
+    start: times.map((w) => w.start).sort()[0],
+    end: times.map((w) => w.end).sort()[times.length - 1],
+  };
+}
 
 /**
  * A Zuweisung in the Schulbegleiter's own calendar: the admin picks the
@@ -75,8 +91,9 @@ export function SchoolAssistantAssignmentForm({
   }
 
   const child = children.find((c) => c.id === childId);
-  const edited =
-    editing && child ? windowAt(child.day.windows, editing.time) : undefined;
+  const shown =
+    editing && child ? windowsAt(child.day.windows, editing.time) : [];
+  const edited = joined(shown);
   if (editing && !edited) {
     return (
       <p className="text-xs text-muted-foreground">
@@ -84,7 +101,7 @@ export function SchoolAssistantAssignmentForm({
       </p>
     );
   }
-  const others = (child?.day.windows ?? []).filter((w) => w !== edited);
+  const others = (child?.day.windows ?? []).filter((w) => !shown.includes(w));
   const weekday = weekdayOfIso(isoDate);
   const lessons = child?.day.lessons ?? [];
 

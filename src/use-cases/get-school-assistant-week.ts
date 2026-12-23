@@ -21,9 +21,11 @@ export async function getSchoolAssistantWeek(profileId: string, from: Date) {
         new Date(to.getTime() + 24 * 60 * 60 * 1000),
       )
     : [];
-  // Work for a child they are not planned with that week shows too.
+  // Work and indirect services for a child they are not planned with that week shows too.
   const workedWith = events.flatMap((e) =>
-    e.type === "WORK" && e.childId ? [e.childId] : [],
+    (e.type === "WORK" || e.type === "INDIRECT") && e.childId
+      ? [e.childId]
+      : [],
   );
   const plan = await ChildrenFacade.getChildrenPlanForSchoolAssistant(
     profileId,

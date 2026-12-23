@@ -473,8 +473,8 @@ export async function insertIndirectEvent(
 }
 
 /**
- * Notes an entry for the admins' "Zu prüfen": another child has the name it
- * was typed with (src/lib/shared-name-check.ts). In the transaction that
+ * Notes an entry for the admins' list in Handlungsbedarf: another child has
+ * the name it was typed with (src/lib/shared-name-check.ts). In the transaction that
  * writes the entry.
  */
 export async function insertSharedNameCheck(eventId: string, db: Db) {

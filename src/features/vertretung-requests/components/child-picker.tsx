@@ -18,26 +18,33 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
+import type { ChildOption } from "../schemas";
 
-// The child picker of the admin's queues (Vertretungs-Anträge, Indirekte
-// Leistungen). Two children can share a name, so each child shows its school
-// and its regular Schulbegleiter (#400).
+export type { ChildOption };
 
-export type ChildOption = {
-  id: string;
-  firstName: string;
-  lastName: string;
-  schoolName: string | null;
-  // The Schulbegleiter assigned to the child, one per assignment.
-  assistantNames: string[];
-};
+// The child picker of the admin's lists in Handlungsbedarf (Vertretungs-
+// Anträge, Indirekte Leistungen). Two children can share a name, so each
+// child shows what tells it apart: its school, cost bearer, pool and
+// regular Schulbegleiter (#400, decided 2026-12-23). The lists show a
+// matched child the same way.
 
-/** The child's school and regular Schulbegleiter, e.g. "Schule am See · Sam Muster". */
+/**
+ * What tells the child apart from one of the same name, e.g. "Schule am See ·
+ * Kostenträger: Bezirk Nord · Schulbegleitung: Sam Muster". Leaves out what
+ * the child doesn't have.
+ */
 export function childDetails(child: ChildOption): string {
   const assistants = [...new Set(child.assistantNames)].sort((a, b) =>
     a.localeCompare(b, "de"),
   );
-  return [child.schoolName, assistants.join(", ")].filter(Boolean).join(" · ");
+  return [
+    child.schoolName,
+    child.kostentraegerName && `Kostenträger: ${child.kostentraegerName}`,
+    child.poolName && `Pool: ${child.poolName}`,
+    assistants.length > 0 && `Schulbegleitung: ${assistants.join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 // Each item's value is the child's id, so two children with the same name
@@ -119,7 +126,7 @@ export function ChildPicker({
                     <span className="min-w-0">
                       {c.firstName} {c.lastName}
                       {details && (
-                        <span className="block truncate text-xs text-muted-foreground">
+                        <span className="block text-xs text-muted-foreground">
                           {details}
                         </span>
                       )}

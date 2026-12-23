@@ -1,15 +1,26 @@
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { PendingVertretungStatus, Role, type Prisma } from "@/generated/prisma";
+import {
+  PendingRequestKind,
+  PendingVertretungStatus,
+  Role,
+  type Prisma,
+} from "@/generated/prisma";
 import LandingPage from "@/app/page";
 import type { SchoolAssistantApp } from "@/features/timesheet/components/timesheet-shell";
 import {
   createVertretungRequestAction,
   deleteOwnVertretungRequestAction,
   markRequestsCheckedAction,
+  reassignMatchedRequestAction,
+  rejectIndirectRequestAction,
+  rejectMatchedRequestAction,
+  rejectVertretungRequestAction,
+  resolveIndirectRequestAction,
   resolveVertretungRequestAction,
 } from "@/features/vertretung-requests/actions";
+import { deleteWorkEventAsAdminAction } from "@/features/children/actions";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import {
   createIndirectEventByNameAction,
@@ -24,7 +35,10 @@ import {
   assign,
   auditRecords,
   createChild,
+  createCostBearer,
+  createEntry,
   createHolidayPlan,
+  createPool,
   createSchedule,
   createSchool,
   createSchoolAssistant,
@@ -42,8 +56,9 @@ import {
 // 2026-12-18, refined 2026-12-23). A name that matches exactly one child is
 // still matched on submission and billed as before, but the Schulbegleiter
 // gets the same answer and sees the same start page as for a name that
-// matches no child, until an admin has checked the match ("Zu prüfen" in
-// Handlungsbedarf) or assigned the open request. Every name is made up.
+// matches no child, until an admin has dealt with it in Handlungsbedarf:
+// confirmed the match, chosen another child or declined it, as an admin
+// assigns or declines an open request. Every name is made up.
 
 // The page hands its data to client components; only the props matter here
 // (as in child-view-home.test.ts).
@@ -70,9 +85,15 @@ const UNKNOWN = "Mila Musterkind";
 const QUEUED = { ok: true, data: { status: "QUEUED" } };
 const ONE_OPEN =
   "Für diesen Monat ist noch 1 Antrag offen, den die Verwaltung zuordnen muss. Bitte warten Sie, bis er zugeordnet ist.";
+const MATCH_GONE = {
+  ok: false,
+  error:
+    "Diese Zuordnung wurde bereits bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",
+};
 const ALREADY_CHECKED = {
   ok: false,
-  error: "Diese Einträge wurden bereits geprüft oder zurückgezogen.",
+  error:
+    "Diese Zuordnungen wurden bereits bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",
 };
 const november = {
   year: 2026,
@@ -106,16 +127,27 @@ function indirect(childNameText: string) {
   };
 }
 
+/** Values that differ between any two records, whoever they belong to. */
+const PER_RECORD = new Set(["createdAt", "updatedAt", "signatureKey"]);
+
 /**
  * What the Schulbegleiter's start page hands to the browser, with the
- * Schulbegleiter, their requests and the name they typed replaced, so the
- * pages of two Schulbegleiter can be compared.
+ * Schulbegleiter, their requests, entries and blocks, and the name they typed
+ * replaced, and the values that differ between any two records (PER_RECORD)
+ * left out, so the pages of two Schulbegleiter can be compared.
  */
 async function startPage(user: TestUser, typedName: string) {
-  const requests = await prisma.pendingVertretungRequest.findMany({
-    where: { substituteUserId: user.id },
-    select: { id: true },
-  });
+  const [requests, entries, blocks] = await Promise.all([
+    prisma.pendingVertretungRequest.findMany({
+      where: { substituteUserId: user.id },
+      select: { id: true },
+    }),
+    prisma.event.findMany({ where: { userId: user.id }, select: { id: true } }),
+    prisma.childVertretung.findMany({
+      where: { substituteProfile: { userId: user.id } },
+      select: { id: true },
+    }),
+  ]);
   actAs(user);
   const { currentUser, ...view } = (await LandingPage()).props as View;
   expect(currentUser.id).toBe(user.id);
@@ -123,11 +155,15 @@ async function startPage(user: TestUser, typedName: string) {
   for (const [from, to] of [
     [user.id, "<sb>"],
     ...requests.map((r) => [r.id, "<request>"]),
+    ...entries.map((e) => [e.id, "<entry>"]),
+    ...blocks.map((b) => [b.id, "<block>"]),
     [typedName, "<typed>"],
   ]) {
     text = text.split(from).join(to);
   }
-  return JSON.parse(text) as Record<string, unknown>;
+  return JSON.parse(text, (key, value) =>
+    PER_RECORD.has(key) && value !== null ? "<per record>" : value,
+  ) as Record<string, unknown>;
 }
 
 describeDb(
@@ -530,60 +566,107 @@ describeDb(
       });
     });
 
-    describe("an admin checking matched requests (Zu prüfen)", () => {
-      it("lists the matched requests with the child they were matched to, its school and Schulbegleitung, and only those", async () => {
+    describe("an admin confirming matched requests", () => {
+      it("lists open and matched requests in one list by date, each match with the child, its school, cost bearer, pool and Schulbegleitung", async () => {
         const school = await createSchool({ name: "Grundschule am Hang" });
+        const costBearer = await createCostBearer({ name: "Bezirk Beispiel" });
+        const pool = await createPool({ name: "Pool Hang" });
         await prisma.child.update({
           where: { id: child.id },
-          data: { schoolId: school.id },
+          data: {
+            schoolId: school.id,
+            kostentraegerId: costBearer.id,
+            poolId: pool.id,
+          },
         });
         const regular = await createSchoolAssistant();
         await assign(child.id, regular.profile.id, 1);
+        actAs(other);
+        ok(
+          await createVertretungRequestAction({
+            ...vertretung(UNKNOWN),
+            date: "2026-11-03",
+          }),
+        );
         actAs(sb);
         ok(await createVertretungRequestAction(vertretung(MATCHING)));
         ok(await createIndirectEventByNameAction(indirect(MATCHING)));
-        actAs(other);
-        ok(await createVertretungRequestAction(vertretung(UNKNOWN)));
-
-        const toCheck = await VertretungRequestsFacade.listAwaitingCheck();
 
         const matchedChild = {
           id: child.id,
           firstName: "Lina",
           lastName: "Beispielkind",
           schoolName: "Grundschule am Hang",
+          kostentraegerName: "Bezirk Beispiel",
+          poolName: "Pool Hang",
           assistantNames: [regular.profile.name],
         };
-        expect(toCheck).toEqual([
+        const ids = Object.fromEntries(
+          (
+            await prisma.pendingVertretungRequest.findMany({
+              select: { id: true, kind: true, childNameText: true },
+            })
+          ).map((r) => [`${r.kind} ${r.childNameText}`, r.id]),
+        );
+        expect(await VertretungRequestsFacade.listQueue("VERTRETUNG")).toEqual([
           {
-            id: expect.any(String),
-            reason: "match",
-            kind: "VERTRETUNG",
-            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            id: ids[`VERTRETUNG ${MATCHING}`],
+            state: "match",
+            date: MONDAY,
             startTime: "08:00",
             endTime: "12:00",
-            note: null,
             substituteUserName: sb.name,
+            childNameText: MATCHING,
+            matchingChildCount: null,
+            note: null,
             child: matchedChild,
           },
           {
-            id: expect.any(String),
-            reason: "match",
-            kind: "INDIRECT",
-            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            id: ids[`VERTRETUNG ${UNKNOWN}`],
+            state: "open",
+            date: "2026-11-03",
+            startTime: "08:00",
+            endTime: "12:00",
+            substituteUserName: other.name,
+            childNameText: UNKNOWN,
+            matchingChildCount: 0,
+            note: null,
+            child: null,
+          },
+        ]);
+        expect(await VertretungRequestsFacade.listQueue("INDIRECT")).toEqual([
+          {
+            id: ids[`INDIRECT ${MATCHING}`],
+            state: "match",
+            date: MONDAY,
             startTime: "13:00",
             endTime: "14:00",
-            note: NOTE,
             substituteUserName: sb.name,
+            childNameText: MATCHING,
+            matchingChildCount: null,
+            note: NOTE,
             child: matchedChild,
           },
         ]);
-        // The open queue keeps only the name no child has.
-        expect(
-          (await VertretungRequestsFacade.listPending()).map(
-            (r) => r.childNameText,
-          ),
-        ).toEqual([UNKNOWN]);
+      });
+
+      it("offers every child in the picker with the same values, and nothing else of the child", async () => {
+        await prisma.child.update({
+          where: { id: child.id },
+          data: { bescheid: "Bescheid 2026", bemerkung: "Allergie" },
+        });
+
+        expect(await VertretungRequestsFacade.listChildOptions()).toEqual([
+          {
+            id: child.id,
+            firstName: "Lina",
+            lastName: "Beispielkind",
+            schoolName: null,
+            kostentraegerName: null,
+            poolName: null,
+            assistantNames: [],
+          },
+        ]);
       });
 
       it.each([Role.ADMIN, Role.OWNER])(
@@ -719,7 +802,7 @@ describeDb(
         expect(result).toEqual({
           ok: false,
           error:
-            "Diese Einträge wurden gerade geprüft oder zurückgezogen. Bitte laden Sie die Seite neu.",
+            "Diese Zuordnungen wurden gerade bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",
         });
         expect(
           await auditRecords({ action: "VERTRETUNG_REQUEST_CHECKED" }),
@@ -764,10 +847,446 @@ describeDb(
       });
     });
 
+    // "Anderes Kind" and "Ablehnen" on a match in Handlungsbedarf, and an
+    // admin deleting its entry elsewhere (decided 2026-12-23): the match's
+    // entry and a Vertretung's blocks go. The Schulbegleiter then sees what
+    // they see after an admin assigned or declined an open request, or,
+    // after the delete, still an open request.
+    describe.each([
+      {
+        kind: PendingRequestKind.VERTRETUNG,
+        send: (name: string) => createVertretungRequestAction(vertretung(name)),
+        resolve: resolveVertretungRequestAction,
+        reject: rejectVertretungRequestAction,
+        type: "WORK",
+      },
+      {
+        kind: PendingRequestKind.INDIRECT,
+        send: (name: string) => createIndirectEventByNameAction(indirect(name)),
+        resolve: resolveIndirectRequestAction,
+        reject: rejectIndirectRequestAction,
+        type: "INDIRECT",
+      },
+    ])(
+      "an admin taking back a match of $kind",
+      ({ kind, send, resolve, reject, type }) => {
+        let ella: Awaited<ReturnType<typeof createChild>>;
+
+        beforeEach(async () => {
+          ella = await createChild({ firstName: "Ella", lastName: "Beispiel" });
+          await createSchedule(ella.id, {
+            startTime: "09:00",
+            endTime: "11:00",
+          });
+        });
+
+        /** The Schulbegleiter's entries, matched or assigned. */
+        const entriesOf = (user: TestUser) =>
+          prisma.event.findMany({
+            where: { userId: user.id },
+            select: { type: true, childId: true, deleted: true },
+            orderBy: [{ deleted: "desc" }, { createdAt: "asc" }],
+          });
+        const blocksOf = (user: TestUser) =>
+          prisma.childVertretung.findMany({
+            where: { substituteProfile: { userId: user.id } },
+            select: { childId: true, startTime: true, endTime: true },
+          });
+
+        it.each([Role.ADMIN, Role.OWNER])(
+          "lets an %s choose another child: the match's entry and blocks go, and the Schulbegleiter sees the other child as after an assignment",
+          async (role) => {
+            const deciding = await createUser(role);
+            actAs(sb);
+            ok(await send(MATCHING));
+            actAs(other);
+            ok(await send(UNKNOWN));
+            const request = await requestOf(sb);
+
+            actAs(deciding);
+            expect(
+              await reassignMatchedRequestAction(request.id, {
+                childId: ella.id,
+              }),
+            ).toEqual({ ok: true, data: undefined });
+            ok(
+              await resolve((await requestOf(other)).id, { childId: ella.id }),
+            );
+
+            expect(await startPage(sb, MATCHING)).toEqual(
+              await startPage(other, UNKNOWN),
+            );
+            expect((await startPage(sb, MATCHING)).events).toEqual([
+              expect.objectContaining({ type, childId: ella.id }),
+            ]);
+            expect(await entriesOf(sb)).toEqual([
+              { type, childId: child.id, deleted: true },
+              { type, childId: ella.id, deleted: false },
+            ]);
+            expect(await blocksOf(sb)).toEqual(await blocksOf(other));
+            expect(await requestOf(sb)).toMatchObject({
+              status: PendingVertretungStatus.RESOLVED,
+              resolvedChildId: ella.id,
+              resolvedByUserId: deciding.id,
+              matchedChildId: null,
+              awaitingAdminCheck: false,
+            });
+            expect(await VertretungRequestsFacade.listQueue(kind)).toEqual([]);
+            // Recorded as a match taken back, then an assignment, with no
+            // typed name or note in the records.
+            const records = await auditRecords({ objectId: request.id });
+            expect(records.map((r) => r.action).slice(1)).toEqual([
+              `${kind}_REQUEST_UNMATCHED`,
+              `${kind}_REQUEST_RESOLVED`,
+            ]);
+            expect(records[1]).toMatchObject({
+              actorUserId: deciding.id,
+              childId: child.id,
+              subjectUserId: sb.id,
+              details: expect.objectContaining({ reason: "other-child" }),
+            });
+            expect(records[2]).toMatchObject({ childId: ella.id });
+            expect(
+              await auditRecords({
+                action: "ENTRY_DELETED",
+                childId: child.id,
+              }),
+            ).toEqual([
+              expect.objectContaining({
+                actorUserId: deciding.id,
+                details: expect.objectContaining({
+                  reason: "match-other-child",
+                  requestId: request.id,
+                }),
+              }),
+            ]);
+            const details = records.map((r) => r.details);
+            expect(JSON.stringify(details)).not.toContain(MATCHING);
+            expect(JSON.stringify(details)).not.toContain(NOTE);
+
+            actAs(sb);
+            ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
+          },
+        );
+
+        it.each([Role.ADMIN, Role.OWNER])(
+          "lets an %s decline it: the match's entry and blocks go, and the Schulbegleiter sees it as declined",
+          async (role) => {
+            const deciding = await createUser(role);
+            actAs(sb);
+            ok(await send(MATCHING));
+            actAs(other);
+            ok(await send(UNKNOWN));
+            const request = await requestOf(sb);
+
+            actAs(deciding);
+            expect(await rejectMatchedRequestAction(request.id)).toEqual({
+              ok: true,
+              data: undefined,
+            });
+            ok(await reject((await requestOf(other)).id));
+
+            expect(await startPage(sb, MATCHING)).toEqual(
+              await startPage(other, UNKNOWN),
+            );
+            expect(await entriesOf(sb)).toEqual([
+              { type, childId: child.id, deleted: true },
+            ]);
+            expect(await blocksOf(sb)).toEqual([]);
+            expect(await requestOf(sb)).toMatchObject({
+              status: PendingVertretungStatus.REJECTED,
+              resolvedChildId: null,
+              resolvedByUserId: deciding.id,
+              matchedChildId: null,
+              awaitingAdminCheck: false,
+            });
+            expect(await VertretungRequestsFacade.listQueue(kind)).toEqual([]);
+            const records = await auditRecords({ objectId: request.id });
+            expect(records.map((r) => r.action).slice(1)).toEqual([
+              `${kind}_REQUEST_UNMATCHED`,
+              `${kind}_REQUEST_REJECTED`,
+            ]);
+            expect(records[1]).toMatchObject({
+              actorUserId: deciding.id,
+              details: expect.objectContaining({ reason: "rejected" }),
+            });
+
+            actAs(sb);
+            ok(await submitMonthlyReportAction(await asShown(sb.id, november)));
+          },
+        );
+
+        it("refuses both to a Schulbegleiter and to anonymous callers, and nothing changes", async () => {
+          actAs(sb);
+          ok(await send(MATCHING));
+          const request = await requestOf(sb);
+          const before = await databaseSnapshot();
+
+          for (const caller of [sb, other]) {
+            actAs(caller);
+            await expect(
+              reassignMatchedRequestAction(request.id, { childId: ella.id }),
+            ).rejects.toThrow("not an admin");
+            await expect(
+              rejectMatchedRequestAction(request.id),
+            ).rejects.toThrow("not an admin");
+          }
+          actAs(null);
+          await expect(
+            reassignMatchedRequestAction(request.id, { childId: ella.id }),
+          ).rejects.toThrow("not signed in");
+          await expect(rejectMatchedRequestAction(request.id)).rejects.toThrow(
+            "not signed in",
+          );
+
+          expect(await databaseSnapshot()).toEqual(before);
+        });
+
+        it("refuses both for a request that waits for no confirmation: confirmed, withdrawn, open, declined or unknown, and nothing changes", async () => {
+          actAs(sb);
+          ok(await send(MATCHING));
+          ok(
+            await (kind === PendingRequestKind.VERTRETUNG
+              ? createVertretungRequestAction({
+                  ...vertretung(MATCHING),
+                  date: "2026-11-03",
+                })
+              : createIndirectEventByNameAction({
+                  ...indirect(MATCHING),
+                  date: "2026-11-03",
+                })),
+          );
+          actAs(other);
+          ok(await send(UNKNOWN));
+          ok(await send(UNKNOWN));
+          const [confirmed, withdrawn] =
+            await prisma.pendingVertretungRequest.findMany({
+              where: { substituteUserId: sb.id },
+              orderBy: { date: "asc" },
+            });
+          // Two alike: one stays open, the other is declined.
+          const [open, declined] =
+            await prisma.pendingVertretungRequest.findMany({
+              where: { substituteUserId: other.id },
+            });
+          actAs(admin);
+          ok(await reject(declined.id));
+          actAs(admin);
+          ok(await markRequestsCheckedAction({ ids: [confirmed.id] }));
+          actAs(sb);
+          ok(await deleteOwnVertretungRequestAction(withdrawn.id));
+          const before = await databaseSnapshot();
+
+          actAs(admin);
+          for (const id of [
+            confirmed.id,
+            withdrawn.id,
+            open.id,
+            declined.id,
+            "no-such-request",
+          ]) {
+            expect(
+              await reassignMatchedRequestAction(id, { childId: ella.id }),
+            ).toEqual(MATCH_GONE);
+            expect(await rejectMatchedRequestAction(id)).toEqual(MATCH_GONE);
+          }
+
+          expect(await databaseSnapshot()).toEqual(before);
+        });
+
+        it("refuses the child it is matched to as the other child, and nothing changes", async () => {
+          actAs(sb);
+          ok(await send(MATCHING));
+          const request = await requestOf(sb);
+          const before = await databaseSnapshot();
+
+          actAs(admin);
+          expect(
+            await reassignMatchedRequestAction(request.id, {
+              childId: child.id,
+            }),
+          ).toEqual({
+            ok: false,
+            error:
+              "Dieses Kind ist bereits zugeordnet. Bitte wählen Sie ein anderes Kind, oder bestätigen Sie die Zuordnung.",
+          });
+
+          expect(await databaseSnapshot()).toEqual(before);
+        });
+
+        it("keeps the match when the other child is refused, as an assignment is: the Schulbegleiter has an entry for it at that time", async () => {
+          actAs(sb);
+          ok(await send(MATCHING));
+          const request = await requestOf(sb);
+          await createEntry({
+            userId: sb.id,
+            childId: ella.id,
+            date: MONDAY,
+            startTime: "08:00",
+            endTime: "15:00",
+          });
+          const before = await databaseSnapshot();
+
+          actAs(admin);
+          expect(
+            await reassignMatchedRequestAction(request.id, {
+              childId: ella.id,
+            }),
+          ).toEqual({
+            ok: false,
+            error: expect.stringContaining("08:00–15:00"),
+          });
+
+          expect(await databaseSnapshot()).toEqual(before);
+          expect(
+            (await VertretungRequestsFacade.listQueue(kind)).map(
+              (r) => r.state,
+            ),
+          ).toEqual(["match"]);
+        });
+
+        it("waits for a confirmation of the same match by another admin, then refuses, and records nothing", async () => {
+          actAs(sb);
+          ok(await send(MATCHING));
+          const request = await requestOf(sb);
+          actAs(admin);
+
+          const { outcome, result } = await whileHeld(
+            // Another admin's confirmation of the match, not committed yet.
+            (tx: Prisma.TransactionClient) =>
+              tx.pendingVertretungRequest.update({
+                where: { id: request.id },
+                data: { awaitingAdminCheck: false },
+              }),
+            () => rejectMatchedRequestAction(request.id),
+          );
+
+          expect(outcome).toBe("waiting");
+          expect(result).toEqual(MATCH_GONE);
+          expect(await entriesOf(sb)).toEqual([
+            { type, childId: child.id, deleted: false },
+          ]);
+          expect(
+            await auditRecords({ action: `${kind}_REQUEST_UNMATCHED` }),
+          ).toEqual([]);
+        });
+
+        it("sends the request back to the list as open when an admin deletes the match's entry elsewhere, and the Schulbegleiter still sees it as open", async () => {
+          actAs(sb);
+          ok(await send(MATCHING));
+          actAs(other);
+          ok(await send(UNKNOWN));
+          const request = await requestOf(sb);
+          const entry = await prisma.event.findFirstOrThrow({
+            where: { requestId: request.id },
+          });
+          const otherPage = await startPage(other, UNKNOWN);
+
+          actAs(admin);
+          ok(await deleteWorkEventAsAdminAction(entry.id));
+
+          expect(await requestOf(sb)).toMatchObject({
+            status: PendingVertretungStatus.PENDING,
+            matchedChildId: null,
+            resolvedChildId: null,
+            awaitingAdminCheck: false,
+          });
+          expect(await entriesOf(sb)).toEqual([
+            { type, childId: child.id, deleted: true },
+          ]);
+          expect(await blocksOf(sb)).toEqual([]);
+          expect(
+            (await VertretungRequestsFacade.listQueue(kind)).map((r) => [
+              r.state,
+              r.childNameText,
+              r.matchingChildCount,
+            ]),
+          ).toEqual([
+            ["open", MATCHING, 1],
+            ["open", UNKNOWN, 0],
+          ]);
+          expect(await startPage(sb, MATCHING)).toEqual(otherPage);
+          expect(
+            (await auditRecords({ objectId: request.id }))
+              .slice(1)
+              .map((r) => [r.action, r.details]),
+          ).toEqual([
+            [
+              `${kind}_REQUEST_UNMATCHED`,
+              expect.objectContaining({ reason: "entry-deleted" }),
+            ],
+          ]);
+
+          // From there on as any open request: an admin assigns it.
+          actAs(admin);
+          ok(await resolve(request.id, { childId: ella.id }));
+          expect(await entriesOf(sb)).toEqual([
+            { type, childId: child.id, deleted: true },
+            { type, childId: ella.id, deleted: false },
+          ]);
+        });
+
+        it("leaves a confirmed match as it is when an admin deletes its entry", async () => {
+          actAs(sb);
+          ok(await send(MATCHING));
+          const request = await requestOf(sb);
+          actAs(admin);
+          ok(await markRequestsCheckedAction({ ids: [request.id] }));
+          const entry = await prisma.event.findFirstOrThrow({
+            where: { requestId: request.id },
+          });
+
+          ok(await deleteWorkEventAsAdminAction(entry.id));
+
+          expect(await requestOf(sb)).toMatchObject({
+            status: PendingVertretungStatus.RESOLVED,
+            matchedChildId: child.id,
+            awaitingAdminCheck: false,
+          });
+          expect(
+            await auditRecords({ action: `${kind}_REQUEST_UNMATCHED` }),
+          ).toEqual([]);
+        });
+      },
+    );
+
+    it("keeps the blocks another match of the day still relies on when an admin declines one", async () => {
+      actAs(sb);
+      ok(
+        await createVertretungRequestAction(
+          vertretung(MATCHING, "08:00", "10:00"),
+        ),
+      );
+      ok(
+        await createVertretungRequestAction(
+          vertretung(MATCHING, "10:30", "11:30"),
+        ),
+      );
+      const [first, second] = await prisma.pendingVertretungRequest.findMany({
+        orderBy: { startTime: "asc" },
+      });
+      const blocks = () =>
+        prisma.childVertretung.findMany({
+          select: { childId: true, startTime: true, endTime: true },
+        });
+      expect(await blocks()).toEqual([
+        { childId: child.id, startTime: "08:00", endTime: "12:00" },
+      ]);
+
+      actAs(admin);
+      ok(await rejectMatchedRequestAction(second.id));
+      expect(await blocks()).toEqual([
+        { childId: child.id, startTime: "08:00", endTime: "12:00" },
+      ]);
+
+      ok(await rejectMatchedRequestAction(first.id));
+      expect(await blocks()).toEqual([]);
+    });
+
     // A name of a child the Schulbegleiter supports that another child has
     // too: saved at once on their own child, exactly as a name no other child
-    // has; the admins get a note in "Zu prüfen" (decided 2026-12-23). Until
-    // then such a name went to the admins' queue.
+    // has; the admins get a note in Handlungsbedarf (decided 2026-12-23).
+    // Until then such a name went to the admins' queue.
     describe("a name of the Schulbegleiter's own child that another child has too", () => {
       const SHARED = { firstName: "Kian", lastName: "Zweifach" };
       const SINGLE = { firstName: "Lio", lastName: "Einzeln" };
@@ -879,24 +1398,27 @@ describeDb(
         },
       );
 
-      it('lists the note in "Zu prüfen" with the own child, its school and Schulbegleitung', async () => {
+      it("lists the note in the list of its kind with the own child and what tells it apart", async () => {
         actAs(sb);
         ok(await createIndirectEventByNameAction(indirect(nameOf(SHARED))));
 
-        expect(await VertretungRequestsFacade.listAwaitingCheck()).toEqual([
+        expect(await VertretungRequestsFacade.listQueue("INDIRECT")).toEqual([
           {
-            id: expect.any(String),
-            reason: "sharedName",
-            kind: "INDIRECT",
-            date: new Date(`${MONDAY}T00:00:00.000Z`),
+            id: (await prisma.sharedNameCheck.findFirstOrThrow()).id,
+            state: "sharedName",
+            date: MONDAY,
             startTime: "13:00",
             endTime: "14:00",
-            note: NOTE,
             substituteUserName: sb.name,
+            childNameText: null,
+            matchingChildCount: null,
+            note: NOTE,
             child: {
               id: ownShared.id,
               ...SHARED,
               schoolName: null,
+              kostentraegerName: null,
+              poolName: null,
               assistantNames: [
                 (
                   await prisma.schoolAssistantProfile.findUniqueOrThrow({
@@ -907,8 +1429,8 @@ describeDb(
             },
           },
         ]);
-        // The open queue stays empty.
-        expect(await VertretungRequestsFacade.listPendingIndirect()).toEqual(
+        // Not in the list of Vertretungen.
+        expect(await VertretungRequestsFacade.listQueue("VERTRETUNG")).toEqual(
           [],
         );
       });
@@ -919,7 +1441,9 @@ describeDb(
         ok(await createIndirectEventByNameAction(indirect(nameOf(SINGLE))));
 
         expect(await sharedNameChecks()).toEqual([]);
-        expect(await VertretungRequestsFacade.listAwaitingCheck()).toEqual([]);
+        for (const kind of ["VERTRETUNG", "INDIRECT"] as const) {
+          expect(await VertretungRequestsFacade.listQueue(kind)).toEqual([]);
+        }
       });
 
       it.each([Role.ADMIN, Role.OWNER])(
@@ -929,9 +1453,12 @@ describeDb(
           actAs(sb);
           ok(await createVertretungRequestAction(vertretung(nameOf(SHARED))));
           ok(await createIndirectEventByNameAction(indirect(MATCHING)));
-          const toCheck = await VertretungRequestsFacade.listAwaitingCheck();
-          const byReason = (reason: string) =>
-            toCheck.filter((r) => r.reason === reason).map((r) => r.id);
+          const toCheck = [
+            ...(await VertretungRequestsFacade.listQueue("VERTRETUNG")),
+            ...(await VertretungRequestsFacade.listQueue("INDIRECT")),
+          ];
+          const byReason = (state: string) =>
+            toCheck.filter((r) => r.state === state).map((r) => r.id);
           const entry = await prisma.event.findFirstOrThrow({
             where: { childId: ownShared.id },
           });
@@ -945,9 +1472,9 @@ describeDb(
           ).toEqual({ ok: true, data: { checked: 2 } });
 
           expect(await prisma.sharedNameCheck.count()).toBe(0);
-          expect(await VertretungRequestsFacade.listAwaitingCheck()).toEqual(
-            [],
-          );
+          for (const kind of ["VERTRETUNG", "INDIRECT"] as const) {
+            expect(await VertretungRequestsFacade.listQueue(kind)).toEqual([]);
+          }
           expect(
             await auditRecords({ action: "ENTRY_SHARED_NAME_CHECKED" }),
           ).toEqual([
@@ -997,7 +1524,9 @@ describeDb(
         ok(await markRequestsCheckedAction({ sharedNameIds: [checked.id] }));
         actAs(sb);
         ok(await deleteEventAction(withdrawn.event.id));
-        expect(await VertretungRequestsFacade.listAwaitingCheck()).toEqual([]);
+        expect(await VertretungRequestsFacade.listQueue("INDIRECT")).toEqual(
+          [],
+        );
         const before = await databaseSnapshot();
 
         actAs(admin);

@@ -13,6 +13,7 @@ import { UserError } from "@/lib/action-result";
 import {
   entryAudit,
   recordAudit,
+  requestAudit,
   type AuditActor,
   type AuditDetails,
 } from "@/lib/audit";
@@ -28,6 +29,12 @@ import {
   runInOwnEntryTransaction as runInOwnEntryLocks,
 } from "@/lib/month-handover";
 import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
+import {
+  deleteVertretungBlocksOfRequest as deleteBlocksOfRequest,
+  undoUncheckedMatch,
+  withdrawEntriesOfRequest,
+  type UnmatchReason,
+} from "@/lib/unchecked-match";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -57,21 +64,24 @@ export function runInHandOverTransaction<T>(
 }
 
 /**
- * Runs several of the writes below as one transaction that locks the child,
- * when there is one, as every write of a child's entries does (#412), and
- * then the Schulbegleiter's hand-over lock, under which the caller checks
- * that the month is not handed over (#526, src/lib/month-handover.ts): the
- * Schulbegleiter's own Vertretung, and its undo.
+ * Runs several of the writes below as one transaction that locks the
+ * children, when there are any, as every write of a child's entries does
+ * (#412), then the Schulbegleiter's profile and hand-over lock, under which
+ * the caller checks that the month is not handed over (#526,
+ * src/lib/month-handover.ts): the Schulbegleiter's own Vertretung, and its
+ * undo; and an admin's change of a match on submission, which changes the
+ * Schulbegleiter's existing entries (#587).
  */
 export function runInOwnEntryTransaction<T>(
   userId: string,
-  childId: string | null,
+  childIds: string | (string | null)[] | null,
   fn: (tx: Db) => Promise<T>,
 ): Promise<T> {
+  const ids = [childIds].flat().filter((id): id is string => Boolean(id));
   return runInOwnEntryLocks(
     prisma,
     userId,
-    childId ? { childIds: [childId] } : { nowhere: true },
+    ids.length > 0 ? { childIds: ids } : { nowhere: true },
     fn,
   );
 }
@@ -96,47 +106,16 @@ export async function findHolidayOfChild(
   return findChildHoliday(db, childId, date);
 }
 
-type RequestAuditAction =
-  | "CREATED"
-  | "RESOLVED"
-  | "REJECTED"
-  | "WITHDRAWN"
-  | "CHECKED";
-
-// The audit record of a request. The typed child name and the note are free
-// text and stay out of it; the record has the request's structured fields.
+// The audit record of a request (requestAudit): its structured fields, never
+// the typed child name or the note.
 async function recordRequestAudit(
   tx: Db,
-  what: RequestAuditAction,
+  what: Parameters<typeof requestAudit>[0],
   actor: AuditActor,
   request: PendingVertretungRequest,
   details: AuditDetails = {},
 ) {
-  const prefix =
-    request.kind === PendingRequestKind.INDIRECT
-      ? "INDIRECT_REQUEST"
-      : "VERTRETUNG_REQUEST";
-  await recordAudit(tx, {
-    actor,
-    action: `${prefix}_${what}`,
-    objectType: "PendingVertretungRequest",
-    objectId: request.id,
-    childId: request.resolvedChildId ?? request.matchedChildId,
-    subjectUserId: request.substituteUserId,
-    details: {
-      request: {
-        kind: request.kind,
-        status: request.status,
-        date: request.date.toISOString().slice(0, 10),
-        startTime: request.startTime,
-        endTime: request.endTime,
-        matchedChildId: request.matchedChildId,
-        resolvedChildId: request.resolvedChildId,
-        hasNote: Boolean(request.note && request.note.trim()),
-      },
-      ...details,
-    },
-  });
+  await recordAudit(tx, requestAudit(what, actor, request, details));
 }
 
 export async function createPendingVertretungRequest(
@@ -164,15 +143,34 @@ export async function createPendingVertretungRequest(
   });
 }
 
-export async function listPendingRequests(
-  kind: PendingRequestKind = PendingRequestKind.VERTRETUNG,
-) {
+/**
+ * What the admin's list of a kind shows, by date: every open request, and
+ * every request matched to a child on submission that waits for an admin's
+ * confirmation (with the child it was matched to). Only the fields the list
+ * shows.
+ */
+export async function listQueueRequests(kind: PendingRequestKind) {
   return prisma.pendingVertretungRequest.findMany({
-    where: { status: PendingVertretungStatus.PENDING, kind },
-    include: {
-      substituteUser: { select: { id: true, name: true, email: true } },
+    where: {
+      kind,
+      OR: [
+        { status: PendingVertretungStatus.PENDING },
+        { awaitingAdminCheck: true },
+      ],
     },
-    orderBy: { date: "asc" },
+    select: {
+      id: true,
+      status: true,
+      awaitingAdminCheck: true,
+      childNameText: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      note: true,
+      matchedChildId: true,
+      substituteUser: { select: { name: true } },
+    },
+    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
   });
 }
 
@@ -318,70 +316,55 @@ export async function listUncheckedMatchesForUser(
 }
 
 /**
- * What "Zu prüfen" shows of the child an entry was saved on, for the admin to
- * check it against: the name, the school and the regular Schulbegleiter (one
- * name per Zuweisung), as the child picker of the queues shows them.
+ * What tells two children apart in the admin's lists and in the child picker
+ * of Handlungsbedarf: the name, the school, the cost bearer, the pool (if
+ * any) and the regular Schulbegleiter (one name per Zuweisung). Nothing
+ * else of the child: no notes, no Bescheid.
  */
-const CHILD_TO_CHECK = {
+const CHILD_OPTION = {
   id: true,
   firstName: true,
   lastName: true,
   school: { select: { name: true } },
+  kostentraeger: { select: { name: true } },
+  pool: { select: { name: true } },
   assignments: { select: { profile: { select: { name: true } } } },
 } satisfies Prisma.ChildSelect;
 
-async function listChildrenToCheck(childIds: string[]) {
-  const children = await prisma.child.findMany({
-    where: { id: { in: [...new Set(childIds)] } },
-    select: CHILD_TO_CHECK,
+/**
+ * The children the ids name (every child without them), by last and first
+ * name, with what tells them apart (CHILD_OPTION).
+ */
+export async function listChildOptions(childIds?: string[]) {
+  return prisma.child.findMany({
+    where: childIds ? { id: { in: [...new Set(childIds)] } } : undefined,
+    select: CHILD_OPTION,
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
   });
-  return new Map(children.map((c) => [c.id, c]));
 }
 
 /**
- * Every request matched to a child on submission that waits for an admin's
- * check, by date, with who sent it and the child it was matched to (null
- * when the child was deleted since). Only what "Zu prüfen" shows.
+ * Every entry of the kind (WORK for a Vertretung, INDIRECT) with a
+ * shared-name note that waits for an admin's confirmation (SharedNameCheck),
+ * by date, with who saved it and the child it was saved on. An entry that is
+ * no longer live (withdrawn, deleted, or replaced by an admin's correction)
+ * is left out. Only the fields the list shows.
  */
-export async function listRequestsAwaitingCheck() {
-  const requests = await prisma.pendingVertretungRequest.findMany({
-    where: { awaitingAdminCheck: true },
-    select: {
-      id: true,
-      kind: true,
-      date: true,
-      startTime: true,
-      endTime: true,
-      note: true,
-      matchedChildId: true,
-      substituteUser: { select: { name: true } },
+export async function listSharedNameChecks(kind: PendingRequestKind) {
+  return prisma.sharedNameCheck.findMany({
+    where: {
+      event: {
+        deleted: false,
+        type:
+          kind === PendingRequestKind.INDIRECT
+            ? EventType.INDIRECT
+            : EventType.WORK,
+      },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
-  });
-  const children = await listChildrenToCheck(
-    requests.flatMap((r) => r.matchedChildId ?? []),
-  );
-  return requests.map((r) => ({
-    ...r,
-    matchedChild: (r.matchedChildId && children.get(r.matchedChildId)) || null,
-  }));
-}
-
-/**
- * Every entry with a shared-name note that waits for an admin's check
- * (SharedNameCheck), by date, with who saved it and the child it was saved
- * on (null when the child was deleted since). An entry that is no longer
- * live (withdrawn, deleted, or replaced by an admin's correction) is left
- * out. Only what "Zu prüfen" shows.
- */
-export async function listSharedNameChecks() {
-  const marks = await prisma.sharedNameCheck.findMany({
-    where: { event: { deleted: false } },
     select: {
       id: true,
       event: {
         select: {
-          type: true,
           date: true,
           startTime: true,
           endTime: true,
@@ -393,18 +376,11 @@ export async function listSharedNameChecks() {
     },
     orderBy: [{ event: { date: "asc" } }, { createdAt: "asc" }],
   });
-  const children = await listChildrenToCheck(
-    marks.flatMap((m) => m.event.childId ?? []),
-  );
-  return marks.map((m) => ({
-    ...m,
-    child: (m.event.childId && children.get(m.event.childId)) || null,
-  }));
 }
 
 /**
- * Notes an entry for "Zu prüfen": another child has the name it was typed
- * with (src/lib/shared-name-check.ts). In the caller's transaction, the one
+ * Notes an entry for the admins' list in Handlungsbedarf: another child has
+ * the name it was typed with (src/lib/shared-name-check.ts). In the caller's transaction, the one
  * that writes the entry.
  */
 export async function insertSharedNameCheck(eventId: string, db: Db) {
@@ -427,10 +403,10 @@ const AUDITED_EVENT = {
 } satisfies Prisma.EventSelect;
 
 /**
- * An admin's check in "Zu prüfen": each request matched on submission that
- * still waits is marked as checked, and each shared-name note of a live
- * entry is deleted; each is recorded. The others are left alone. Returns how
- * many were checked.
+ * An admin's confirmation in Handlungsbedarf: each request matched on
+ * submission that still waits is marked as checked, and each shared-name
+ * note of a live entry is deleted; each is recorded. The others are left
+ * alone. Returns how many were confirmed.
  *
  * The transaction first locks the hand-over row of every Schulbegleiter
  * involved (lockHandOver, by primary key, in a fixed order), whose ids are
@@ -489,7 +465,7 @@ export async function markChecked(
     // Another admin's check at the same moment: only one of them records it.
     if (checked !== requests.length || deleted !== marks.length) {
       throw new UserError(
-        "Diese Einträge wurden gerade geprüft oder zurückgezogen. Bitte laden Sie die Seite neu.",
+        "Diese Zuordnungen wurden gerade bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",
       );
     }
     for (const request of requests) {
@@ -580,34 +556,34 @@ export async function listPlannedVertretungBlocks(args: {
 }
 
 /**
- * Whether another Vertretung request of the Schulbegleiter, besides
- * `exceptId`, stands for the child on the day: assigned by an admin, or
- * matched on submission. Its entry relies on that day's blocks.
+ * Deletes the Schulbegleiter's Vertretung blocks for the child on the day,
+ * unless another of their Vertretung requests besides `exceptRequestId`
+ * still relies on them (src/lib/unchecked-match.ts).
  */
-export async function hasOtherVertretungRequestForChildDay(
+export async function deleteVertretungBlocksOfRequest(
   args: {
     childId: string;
     substituteUserId: string;
     date: Date;
-    exceptId: string;
+    exceptRequestId: string;
   },
-  db: Db = prisma,
+  db: Db,
 ) {
-  const other = await db.pendingVertretungRequest.findFirst({
-    where: {
-      id: { not: args.exceptId },
-      substituteUserId: args.substituteUserId,
-      kind: PendingRequestKind.VERTRETUNG,
-      status: PendingVertretungStatus.RESOLVED,
-      date: args.date,
-      OR: [
-        { resolvedChildId: args.childId },
-        { resolvedChildId: null, matchedChildId: args.childId },
-      ],
-    },
-    select: { id: true },
-  });
-  return other !== null;
+  await deleteBlocksOfRequest(db, args);
+}
+
+/**
+ * An admin takes back the match of a request that waits for a confirmation
+ * (src/lib/unchecked-match.ts): its entries and blocks go, and it is open
+ * again, without a child. Returns it, or null when it waits for none.
+ */
+export async function undoMatch(
+  requestId: string,
+  actor: AuditActor,
+  reason: UnmatchReason,
+  db: Db,
+) {
+  return undoUncheckedMatch(db, requestId, actor, reason);
 }
 
 /**
@@ -745,7 +721,7 @@ export async function findVertretungEntryVersions(
 }
 
 // Withdrawn entries are soft-deleted like every other withdrawn entry, so
-// they stay on record for the audit log.
+// they stay on record for the audit log (src/lib/unchecked-match.ts).
 export async function softDeleteVertretungWorkEvents(
   events: Event[],
   requestId: string,
@@ -754,23 +730,9 @@ export async function softDeleteVertretungWorkEvents(
   reason = "vertretung-withdrawn",
 ) {
   if (events.length === 0) return 0;
-  return withTransaction(db, async (tx) => {
-    await tx.event.updateMany({
-      where: { id: { in: events.map((e) => e.id) } },
-      data: { deleted: true },
-    });
-    await recordAudit(
-      tx,
-      events.map((event) =>
-        entryAudit("ENTRY_DELETED", actor, event, {
-          mode: "soft",
-          reason,
-          requestId,
-        }),
-      ),
-    );
-    return events.length;
-  });
+  return withTransaction(db, (tx) =>
+    withdrawEntriesOfRequest(tx, events, requestId, actor, reason),
+  );
 }
 
 // The given months that the Schulbegleiter has already handed over to the

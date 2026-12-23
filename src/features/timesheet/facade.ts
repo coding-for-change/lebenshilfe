@@ -320,8 +320,8 @@ export const TimesheetFacade = {
   /**
    * The Schulbegleiter's own entry. `sharedName`, for indirect service typed
    * by a child's name that another child has too (createIndirectEventByName),
-   * notes the entry for the admins' "Zu prüfen" in the same transaction; the
-   * entry is saved as any other.
+   * notes the entry for the admins' list in Handlungsbedarf in the same
+   * transaction; the entry is saved as any other.
    */
   async createEvent(
     actor: AuditActor,

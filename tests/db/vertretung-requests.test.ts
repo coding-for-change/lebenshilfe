@@ -559,7 +559,7 @@ describeDb("Vertretung and indirect-service requests", () => {
       // Whether another child has the name must not change what the
       // Schulbegleiter gets, so the name stands for the planned child at any
       // time (until 2026-12-23 a time outside the plan went to the queue).
-      // The admins get a note on the entry in "Zu prüfen" instead.
+      // The admins get a note on the entry in Handlungsbedarf instead.
       it("books a Vertretung at a time outside the planned one on the planned child too, with a note for the admins", async () => {
         actAs(sb);
 
@@ -659,20 +659,25 @@ describeDb("Vertretung and indirect-service requests", () => {
         });
       }
       const counts = (
-        requests: { childNameText: string; matchingChildCount: number }[],
+        requests: {
+          childNameText: string | null;
+          matchingChildCount: number | null;
+        }[],
       ) =>
         Object.fromEntries(
           requests.map((r) => [r.childNameText, r.matchingChildCount]),
         );
 
-      expect(counts(await VertretungRequestsFacade.listPending())).toEqual({
+      expect(
+        counts(await VertretungRequestsFacade.listQueue(VERTRETUNG)),
+      ).toEqual({
         [childName]: 2,
         "beispielkind  LINA": 2,
         "Ben Einzelkind": 1,
         "Lina B.": 0,
       });
       expect(
-        counts(await VertretungRequestsFacade.listPendingIndirect()),
+        counts(await VertretungRequestsFacade.listQueue(INDIRECT)),
       ).toEqual({ [childName]: 2, "Lina B.": 0 });
     });
   });
@@ -1819,8 +1824,8 @@ describeDb("Vertretung and indirect-service requests", () => {
         (r) => Object.entries(ids).find(([, id]) => id === r.id)?.[0],
       );
 
-    it("gives the admin every open Vertretung request, by date, with who sent it", async () => {
-      const requests = await VertretungRequestsFacade.listPending();
+    it("gives the admin every open Vertretung request, by date, with the name of who sent it", async () => {
+      const requests = await VertretungRequestsFacade.listQueue("VERTRETUNG");
 
       expect(labelsOf(requests)).toEqual([
         "open, day before",
@@ -1829,16 +1834,17 @@ describeDb("Vertretung and indirect-service requests", () => {
         "open, Friday",
         "open, day after",
       ]);
-      expect(requests[0].substituteUser).toEqual({
-        id: sb.id,
-        name: sb.name,
-        email: sb.email,
+      expect(requests[0]).toMatchObject({
+        state: "open",
+        date: "2026-11-01",
+        substituteUserName: sb.name,
+        child: null,
       });
     });
 
     it("gives the admin every open indirect-service request, by date", async () => {
       expect(
-        labelsOf(await VertretungRequestsFacade.listPendingIndirect()),
+        labelsOf(await VertretungRequestsFacade.listQueue("INDIRECT")),
       ).toEqual(["other's indirect", "indirect open", "indirect day after"]);
     });
 

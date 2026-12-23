@@ -15,7 +15,9 @@ import {
   MarkRequestsCheckedSchema,
   ResolveIndirectRequestSchema,
   ResolveVertretungRequestSchema,
+  type ChildOption,
   type CreateByNameResult,
+  type QueueRow,
   type MarkRequestsCheckedInput,
   type CreateIndirectPendingRequestInput,
   type CreateVertretungRequestInput,
@@ -23,6 +25,7 @@ import {
   type ResolveVertretungRequestInput,
 } from "./schemas";
 import { MONTHS_LONG, parseIsoDate, timeToMinutes } from "@/lib/dates";
+import { formatIsoDateUtc } from "@/lib/utils";
 import type { AuditActor } from "@/lib/audit";
 import {
   countPendingRequests,
@@ -30,24 +33,24 @@ import {
   deleteChildVertretungForSubstitute,
   deleteOwnRequest,
   deletePendingVertretungRequestById,
+  deleteVertretungBlocksOfRequest,
   findHandedOverMonths,
   findHolidayOfChild,
   findOverlappingEntries,
   findRequestById,
   findVertretungEntryVersions,
   getScheduleTimeBlocks,
-  hasOtherVertretungRequestForChildDay,
   hasVertretungBlocks,
   insertChildVertretungBlocks,
   insertIndirectWorkEvent,
   insertSharedNameCheck,
   insertVertretungWorkEvent,
   listAllRequestsForUserDataExport,
+  listChildOptions,
   listIndirectRequestsForUser,
   listOwnAssignedChildren,
-  listPendingRequests,
   listPlannedVertretungBlocks,
-  listRequestsAwaitingCheck,
+  listQueueRequests,
   listRequestsForChildDataExport,
   listRequestsForUser,
   listSharedNameChecks,
@@ -59,6 +62,7 @@ import {
   runInHandOverTransaction,
   runInOwnEntryTransaction,
   softDeleteVertretungWorkEvents,
+  undoMatch,
   type Db,
 } from "./services";
 import {
@@ -189,8 +193,8 @@ async function assertNoSchoolHoliday(childId: string, date: Date, db?: Db) {
  * `sharedName` says that another child has the name too, and no Vertretung
  * planned for the Schulbegleiter at the entered time decides which child is
  * meant. The entry is saved all the same, and the admins get a note on it in
- * "Zu prüfen" (SharedNameCheck); until 2026-12-23 such a name went to their
- * queue.
+ * Handlungsbedarf (SharedNameCheck); until 2026-12-23 such a name went to
+ * their queue.
  */
 async function knownVertretungChild(
   nameText: string,
@@ -472,21 +476,14 @@ async function withdrawRequestWithEntries(
     // The day's blocks go, unless another of the Schulbegleiter's
     // Vertretungen for the child that day still relies on them: two matched
     // on submission share the blocks the first one created.
-    if (
-      childId &&
-      !indirect &&
-      !(await hasOtherVertretungRequestForChildDay(
+    if (childId && !indirect) {
+      await deleteVertretungBlocksOfRequest(
         {
           childId,
           substituteUserId: userId,
           date: request.date,
-          exceptId: requestId,
+          exceptRequestId: requestId,
         },
-        tx,
-      ))
-    ) {
-      await deleteChildVertretungForSubstitute(
-        { childId, substituteUserId: userId, date: request.date },
         tx,
       );
     }
@@ -518,34 +515,153 @@ function asSeenBySchulbegleiter(request: PendingVertretungRequest) {
 }
 
 /**
- * The child an entry for "Zu prüfen" was saved on, as the child picker of
- * the queues shows a child: name, school, and the regular Schulbegleiter.
+ * A child as the admin's lists and the child picker of Handlungsbedarf show
+ * it: the name, and what tells it apart from a child of the same name (its
+ * school, cost bearer, pool and regular Schulbegleiter).
  */
-function childToCheck(child: {
-  id: string;
-  firstName: string;
-  lastName: string;
-  school: { name: string } | null;
-  assignments: { profile: { name: string } }[];
-}) {
+function childOption(
+  child: Awaited<ReturnType<typeof listChildOptions>>[number],
+): ChildOption {
   return {
     id: child.id,
     firstName: child.firstName,
     lastName: child.lastName,
     schoolName: child.school?.name ?? null,
+    kostentraegerName: child.kostentraeger?.name ?? null,
+    poolName: child.pool?.name ?? null,
     assistantNames: child.assignments.map((a) => a.profile.name),
   };
 }
 
 /**
- * Adds to each open request how many children its typed name matches
- * exactly. The admin's queue shows a hint when that is two or more (#400).
+ * Assigns the open Vertretung request to the child, as an admin's decision
+ * does: claims it (only a PENDING one), then writes the day's blocks and the
+ * signed work entry, linked to the request. Refused, and the claim rolled
+ * back, on a day the child's school is off (#424), at a time the
+ * Schulbegleiter has an entry for the child already (#412), or in a month
+ * they handed over. Run it in the transaction that holds the child's lock.
  */
-async function withMatchingChildCount<T extends { childNameText: string }>(
-  requests: T[],
+async function assignVertretung(
+  request: PendingVertretungRequest,
+  childId: string,
+  timeBlocks: { startTime: string; endTime: string }[],
+  actor: AuditActor,
+  tx: Db,
 ) {
-  const counts = await countExactMatches(requests.map((r) => r.childNameText));
-  return requests.map((r, i) => ({ ...r, matchingChildCount: counts[i] }));
+  const { id, date } = request;
+  // Resolving first claims the request (only a PENDING one), so a second,
+  // concurrent decision rolls back before it writes anything.
+  const resolved = await resolveRequest(id, childId, actor, tx);
+  await assertRequestMonthNotHandedOver(request, tx);
+  // The entry is direct work: not on a day the child's school is off
+  // (#424). Nor may it give the Schulbegleiter a second one for the
+  // child at that time (#412). Refusing rolls the claim back.
+  await assertNoSchoolHoliday(childId, date, tx);
+  await assertNoOverlappingEntry(
+    {
+      userId: request.substituteUserId,
+      childId,
+      date,
+      startTime: request.startTime,
+      endTime: request.endTime,
+    },
+    "admin",
+    tx,
+  );
+
+  await deleteChildVertretungForSubstitute(
+    { childId, substituteUserId: request.substituteUserId, date },
+    tx,
+  );
+  await insertChildVertretungBlocks(
+    {
+      childId,
+      substituteUserId: request.substituteUserId,
+      date,
+      blocks: timeBlocks,
+    },
+    tx,
+  );
+
+  // Create a signed work Event so the Einsatz appears in the child's calendar.
+  // The SB already signed the request — reuse the same signatureKey.
+  // The request's id links the entry to the request: undoing the
+  // Vertretung (deleteOwnVertretung) finds the entry by it, so an entry
+  // created without it would stay, and stay billed, after the undo.
+  await insertVertretungWorkEvent(
+    {
+      childId,
+      userId: request.substituteUserId,
+      date,
+      startTime: request.startTime,
+      endTime: request.endTime,
+      signatureKey: request.signatureKey,
+      requestId: id,
+    },
+    actor,
+    tx,
+  );
+
+  return resolved;
+}
+
+/**
+ * Assigns the open indirect-service request to the child, as an admin's
+ * decision does: claims it, then writes the signed indirect entry with the
+ * request's times and note, linked to the request. Refused, and the claim
+ * rolled back, at a time the Schulbegleiter has an entry for the child
+ * already (#412), or in a month they handed over. Run it in the transaction
+ * that holds the child's lock.
+ */
+async function assignIndirect(
+  request: PendingVertretungRequest,
+  childId: string,
+  actor: AuditActor,
+  tx: Db,
+) {
+  if (!request.note) throw new UserError("Antrag enthält keine Notiz.");
+  const resolved = await resolveRequest(request.id, childId, actor, tx);
+  await assertRequestMonthNotHandedOver(request, tx);
+  // As for a Vertretung: refusing rolls the claim back (#412).
+  await assertNoOverlappingEntry(
+    {
+      userId: request.substituteUserId,
+      childId,
+      date: request.date,
+      startTime: request.startTime,
+      endTime: request.endTime,
+    },
+    "admin",
+    tx,
+  );
+  await insertIndirectWorkEvent(
+    {
+      childId,
+      userId: request.substituteUserId,
+      date: request.date,
+      startTime: request.startTime,
+      endTime: request.endTime,
+      signatureKey: request.signatureKey,
+      note: request.note,
+      requestId: request.id,
+    },
+    actor,
+    tx,
+  );
+  return resolved;
+}
+
+/** The refusal when a match was confirmed or taken back meanwhile. */
+const MATCH_GONE =
+  "Diese Zuordnung wurde bereits bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.";
+
+/** A request matched on submission that an admin may still take back. */
+async function findUncheckedMatch(id: string) {
+  const request = await findRequestById(id);
+  if (!request?.awaitingAdminCheck) {
+    throw new UserError(MATCH_GONE);
+  }
+  return request;
 }
 
 // Every write records who did it (the actor, passed down from the action) in
@@ -661,10 +777,6 @@ export const VertretungRequestsFacade = {
     return { status: "QUEUED" };
   },
 
-  async listPending() {
-    return withMatchingChildCount(await listPendingRequests());
-  },
-
   async countPending() {
     return countPendingRequests();
   },
@@ -691,66 +803,9 @@ export const VertretungRequestsFacade = {
     const date = request.date;
     const timeBlocks = await vertretungBlocks(parsed.childId, date, request);
 
-    return runInChildTransaction(parsed.childId, async (tx) => {
-      // Resolving first claims the request (only a PENDING one), so a second,
-      // concurrent decision rolls back before it writes anything.
-      const resolved = await resolveRequest(id, parsed.childId, actor, tx);
-      await assertRequestMonthNotHandedOver(request, tx);
-      // The entry is direct work: not on a day the child's school is off
-      // (#424). Nor may it give the Schulbegleiter a second one for the
-      // child at that time (#412). Refusing rolls the claim back.
-      await assertNoSchoolHoliday(parsed.childId, date, tx);
-      await assertNoOverlappingEntry(
-        {
-          userId: request.substituteUserId,
-          childId: parsed.childId,
-          date,
-          startTime: request.startTime,
-          endTime: request.endTime,
-        },
-        "admin",
-        tx,
-      );
-
-      await deleteChildVertretungForSubstitute(
-        {
-          childId: parsed.childId,
-          substituteUserId: request.substituteUserId,
-          date,
-        },
-        tx,
-      );
-      await insertChildVertretungBlocks(
-        {
-          childId: parsed.childId,
-          substituteUserId: request.substituteUserId,
-          date,
-          blocks: timeBlocks,
-        },
-        tx,
-      );
-
-      // Create a signed work Event so the Einsatz appears in the child's calendar.
-      // The SB already signed the request — reuse the same signatureKey.
-      // The request's id links the entry to the request: undoing the
-      // Vertretung (deleteOwnVertretung) finds the entry by it, so an entry
-      // created without it would stay, and stay billed, after the undo.
-      await insertVertretungWorkEvent(
-        {
-          childId: parsed.childId,
-          userId: request.substituteUserId,
-          date,
-          startTime: request.startTime,
-          endTime: request.endTime,
-          signatureKey: request.signatureKey,
-          requestId: id,
-        },
-        actor,
-        tx,
-      );
-
-      return resolved;
-    });
+    return runInChildTransaction(parsed.childId, (tx) =>
+      assignVertretung(request, parsed.childId, timeBlocks, actor, tx),
+    );
   },
 
   /**
@@ -876,63 +931,150 @@ export const VertretungRequestsFacade = {
   },
 
   /**
-   * What waits for an admin's check in "Zu prüfen" (Handlungsbedarf), by
-   * date: each request matched to a child on submission (`reason: "match"`),
-   * and each entry saved at once on a child the Schulbegleiter sees while
-   * another child has the same name (`reason: "sharedName"`, a note only).
-   * Each with who sent it, Vertretung or indirect service, the day, the
-   * times, the note, and the child with its school and regular
-   * Schulbegleiter, to check it against.
+   * The admin's list of Vertretung or indirect-service requests in
+   * Handlungsbedarf, by date (decided 2026-12-23): the open requests, the
+   * requests matched to a child on submission that wait for the admin's
+   * confirmation, and the entries with a shared-name note (QueueRow). A
+   * match and a note come with the child and what tells it apart from a
+   * child of the same name.
    */
-  async listAwaitingCheck() {
-    const [requests, sharedNames] = await Promise.all([
-      listRequestsAwaitingCheck(),
-      listSharedNameChecks(),
+  async listQueue(kind: PendingRequestKind): Promise<QueueRow[]> {
+    const [requests, notes] = await Promise.all([
+      listQueueRequests(kind),
+      listSharedNameChecks(kind),
     ]);
-    return [
+    const open = requests.filter((r) => !r.awaitingAdminCheck);
+    const counts = await countExactMatches(open.map((r) => r.childNameText));
+    const matchingChildCount = new Map(open.map((r, i) => [r.id, counts[i]]));
+    const children = new Map(
+      (
+        await listChildOptions([
+          ...requests.flatMap((r) => r.matchedChildId ?? []),
+          ...notes.flatMap((n) => n.event.childId ?? []),
+        ])
+      ).map((c) => [c.id, childOption(c)]),
+    );
+    const childOf = (childId: string | null) =>
+      (childId && children.get(childId)) || null;
+    const indirect = kind === PendingRequestKind.INDIRECT;
+    const rows: QueueRow[] = [
       ...requests.map((r) => ({
         id: r.id,
-        reason: "match" as const,
-        kind: r.kind,
-        date: r.date,
+        state: r.awaitingAdminCheck ? ("match" as const) : ("open" as const),
+        date: formatIsoDateUtc(r.date),
         startTime: r.startTime,
         endTime: r.endTime,
-        note: r.note,
         substituteUserName: r.substituteUser.name,
-        child: r.matchedChild && childToCheck(r.matchedChild),
+        childNameText: r.childNameText,
+        matchingChildCount: matchingChildCount.get(r.id) ?? null,
+        note: indirect ? r.note : null,
+        child: r.awaitingAdminCheck ? childOf(r.matchedChildId) : null,
       })),
-      ...sharedNames.map(({ id, event, child }) => ({
+      ...notes.map(({ id, event }) => ({
         id,
-        reason: "sharedName" as const,
-        kind:
-          event.type === EventType.INDIRECT
-            ? PendingRequestKind.INDIRECT
-            : PendingRequestKind.VERTRETUNG,
-        date: event.date,
+        state: "sharedName" as const,
+        date: formatIsoDateUtc(event.date),
         startTime: event.startTime ?? "",
         endTime: event.endTime ?? "",
-        note: event.note,
         substituteUserName: event.user.name,
-        child: child && childToCheck(child),
+        childNameText: null,
+        matchingChildCount: null,
+        note: indirect ? event.note : null,
+        child: childOf(event.childId),
       })),
-    ].sort((a, b) => a.date.getTime() - b.date.getTime());
+    ];
+    // By date. The sort is stable: on one day the requests in the order
+    // they were sent, then the notes in theirs.
+    return rows.sort((a, b) => a.date.localeCompare(b.date));
+  },
+
+  /**
+   * Every child for the child picker of Handlungsbedarf, with what tells it
+   * apart from a child of the same name (childOption).
+   */
+  async listChildOptions() {
+    return (await listChildOptions()).map(childOption);
+  },
+
+  /**
+   * "Anderes Kind": an admin takes back the match of a request that waits
+   * for their confirmation, and assigns another child, as for an open
+   * request (decided 2026-12-23). In one transaction: the match's entry and
+   * a Vertretung's blocks go (src/lib/unchecked-match.ts), and the request is
+   * assigned to the child with the checks of every assignment (resolve,
+   * resolveIndirect). A refusal changes nothing: the match stays as it was.
+   * It changes the Schulbegleiter's existing entries, so it takes the locks
+   * of such a change first (#587): both children, then the Schulbegleiter's
+   * profile and user row.
+   */
+  async reassignMatch(
+    id: string,
+    actor: AuditActor,
+    input: ResolveVertretungRequestInput,
+  ) {
+    const { childId } = ResolveVertretungRequestSchema.parse(input);
+    const request = await findUncheckedMatch(id);
+    if (childId === request.matchedChildId) {
+      throw new UserError(
+        "Dieses Kind ist bereits zugeordnet. Bitte wählen Sie ein anderes Kind, oder bestätigen Sie die Zuordnung.",
+      );
+    }
+    const indirect = request.kind === PendingRequestKind.INDIRECT;
+    const timeBlocks = indirect
+      ? []
+      : await vertretungBlocks(childId, request.date, request);
+    return runInOwnEntryTransaction(
+      request.substituteUserId,
+      [request.matchedChildId, childId],
+      async (tx) => {
+        const open = await undoMatch(id, actor, "other-child", tx);
+        if (!open) {
+          throw new UserError(MATCH_GONE);
+        }
+        return indirect
+          ? assignIndirect(open, childId, actor, tx)
+          : assignVertretung(open, childId, timeBlocks, actor, tx);
+      },
+    );
+  },
+
+  /**
+   * "Ablehnen" on a request matched on submission: an admin takes back the
+   * match and declines the request, as an open one (decided 2026-12-23). In
+   * one transaction, under the locks of a change of the Schulbegleiter's
+   * entries (#587): the match's entry and a Vertretung's blocks go
+   * (src/lib/unchecked-match.ts), and the request is declined.
+   */
+  async rejectMatch(id: string, actor: AuditActor) {
+    const request = await findUncheckedMatch(id);
+    return runInOwnEntryTransaction(
+      request.substituteUserId,
+      [request.matchedChildId],
+      async (tx) => {
+        const open = await undoMatch(id, actor, "rejected", tx);
+        if (!open) {
+          throw new UserError(MATCH_GONE);
+        }
+        return rejectRequest(id, actor, tx);
+      },
+    );
   },
 
   /**
    * Whether a child other than `childId` has the typed name: indirect
    * service by that name, saved at once on `childId`, then gets a note for
-   * the admins in "Zu prüfen" (createIndirectEventByName).
+   * the admins in Handlungsbedarf (createIndirectEventByName).
    */
   async isNameShared(nameText: string, childId: string) {
     return (await childIdsNamed(nameText)).some((id) => id !== childId);
   },
 
   /**
-   * An admin checks what waits in "Zu prüfen": requests matched on
+   * "Bestätigen" in Handlungsbedarf: an admin confirms requests matched on
    * submission, which the Schulbegleiter then sees as assigned to the
    * child, and shared-name notes, which go. Refused when none of them waits
-   * any more (checked by another admin, or withdrawn by the
-   * Schulbegleiter). Returns how many were checked.
+   * any more (confirmed or taken back by another admin, or withdrawn by the
+   * Schulbegleiter). Returns how many were confirmed.
    */
   async markChecked(actor: AuditActor, input: MarkRequestsCheckedInput) {
     const { ids, sharedNameIds } = MarkRequestsCheckedSchema.parse(input);
@@ -942,16 +1084,10 @@ export const VertretungRequestsFacade = {
     );
     if (checked === 0) {
       throw new UserError(
-        "Diese Einträge wurden bereits geprüft oder zurückgezogen.",
+        "Diese Zuordnungen wurden bereits bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",
       );
     }
     return { checked };
-  },
-
-  async listPendingIndirect() {
-    return withMatchingChildCount(
-      await listPendingRequests(PendingRequestKind.INDIRECT),
-    );
   },
 
   async countPendingIndirect() {
@@ -982,37 +1118,8 @@ export const VertretungRequestsFacade = {
       throw new UserError("Antrag enthält keine Notiz.");
     }
 
-    const note = request.note;
-    return runInChildTransaction(parsed.childId, async (tx) => {
-      const resolved = await resolveRequest(id, parsed.childId, actor, tx);
-      await assertRequestMonthNotHandedOver(request, tx);
-      // As in resolve(): refusing rolls the claim back (#412).
-      await assertNoOverlappingEntry(
-        {
-          userId: request.substituteUserId,
-          childId: parsed.childId,
-          date: request.date,
-          startTime: request.startTime,
-          endTime: request.endTime,
-        },
-        "admin",
-        tx,
-      );
-      await insertIndirectWorkEvent(
-        {
-          childId: parsed.childId,
-          userId: request.substituteUserId,
-          date: request.date,
-          startTime: request.startTime,
-          endTime: request.endTime,
-          signatureKey: request.signatureKey,
-          note,
-          requestId: id,
-        },
-        actor,
-        tx,
-      );
-      return resolved;
-    });
+    return runInChildTransaction(parsed.childId, (tx) =>
+      assignIndirect(request, parsed.childId, actor, tx),
+    );
   },
 };

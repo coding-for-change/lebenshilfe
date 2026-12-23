@@ -413,8 +413,8 @@ model Event {
 
 /// An entry a Schulbegleiter saved at once by a typed child name, on a child
 /// they support or cover, while another child has the same name (decided
-/// 2026-12-23). Admins see it in "Zu prüfen" in Handlungsbedarf until one of
-/// them marks it as checked, which deletes the row. Only the admins' views
+/// 2026-12-23). Admins see it in their list in Handlungsbedarf until one of
+/// them confirms it, which deletes the row. Only the admins' views
 /// read it: the Schulbegleiter's entry and hand-over are the same as for a
 /// name no other child has. Written in the transaction that writes the
 /// entry.
@@ -512,11 +512,12 @@ model PendingVertretungRequest {
   resolvedAt         DateTime?
   resolvedByUserId   String?
   /// True while a request whose typed name was matched to a child on
-  /// submission waits for an admin's check ("Zu prüfen" in Handlungsbedarf).
-  /// The match's records exist and are billed, but until the check the
-  /// Schulbegleiter sees the request as open, exactly like one whose name
-  /// matched no child (decided 2026-12-23). False for every other request,
-  /// also for those matched on submission before that.
+  /// submission waits for an admin in Handlungsbedarf: to confirm the child,
+  /// choose another one, or decline the request. The match's records exist
+  /// and are billed, but until then the Schulbegleiter sees the request as
+  /// open, exactly like one whose name matched no child (decided
+  /// 2026-12-23). False for every other request, also for those matched on
+  /// submission before that.
   awaitingAdminCheck Boolean                 @default(false)
   createdAt          DateTime                @default(now())
   substituteUser     User                    @relation("PendingVertretungSubstitute", fields: [substituteUserId], references: [id], onDelete: Cascade)

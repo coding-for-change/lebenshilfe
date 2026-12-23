@@ -1,6 +1,10 @@
 import "server-only";
 
-import type { Event, Prisma } from "@/generated/prisma";
+import type {
+  Event,
+  PendingVertretungRequest,
+  Prisma,
+} from "@/generated/prisma";
 
 /**
  * Audit log (issue #81): who signed in, and who created, changed, deleted,
@@ -68,21 +72,26 @@ export const AUDIT_ACTIONS = [
   "ENTRY_DELETED",
   "ENTRY_RESTORED",
   "ENTRY_SIGNED",
-  // An admin checked an entry saved by a typed name that another child has
-  // too ("Zu prüfen", decided 2026-12-23).
+  // An admin confirmed an entry saved by a typed name that another child has
+  // too ("Gleicher Name" in Handlungsbedarf, decided 2026-12-23).
   "ENTRY_SHARED_NAME_CHECKED",
   "VERTRETUNG_REQUEST_CREATED",
   "VERTRETUNG_REQUEST_RESOLVED",
   "VERTRETUNG_REQUEST_REJECTED",
   "VERTRETUNG_REQUEST_WITHDRAWN",
-  // An admin checked a request whose typed name was matched to a child on
-  // submission ("Zu prüfen", decided 2026-12-23).
+  // An admin confirmed a request whose typed name was matched to a child on
+  // submission (decided 2026-12-23).
   "VERTRETUNG_REQUEST_CHECKED",
+  // An admin took such a match back before confirming it: chose another
+  // child, declined the request, or deleted its entry (decided 2026-12-23).
+  // The request is open again, without a child.
+  "VERTRETUNG_REQUEST_UNMATCHED",
   "INDIRECT_REQUEST_CREATED",
   "INDIRECT_REQUEST_RESOLVED",
   "INDIRECT_REQUEST_REJECTED",
   "INDIRECT_REQUEST_WITHDRAWN",
   "INDIRECT_REQUEST_CHECKED",
+  "INDIRECT_REQUEST_UNMATCHED",
   "MONTHLY_REPORT_SUBMITTED",
   // Exports
   "COST_BEARER_EXPORT_GENERATED",
@@ -312,5 +321,65 @@ export function entryAudit(
       action === "ENTRY_UPDATED"
         ? details
         : { entry: entrySnapshot(event), ...details },
+  };
+}
+
+// ----- Requests (PendingVertretungRequest) ---------------------------------
+
+/** The fields of a Vertretung or indirect-service request its record holds. */
+export type AuditedRequest = Pick<
+  PendingVertretungRequest,
+  | "id"
+  | "kind"
+  | "status"
+  | "date"
+  | "startTime"
+  | "endTime"
+  | "matchedChildId"
+  | "resolvedChildId"
+  | "substituteUserId"
+  | "note"
+>;
+
+/**
+ * An audit record about a request, `VERTRETUNG_REQUEST_<step>` or
+ * `INDIRECT_REQUEST_<step>` by its kind, with its structured fields in
+ * `details.request`. The typed child name and the note are free text and stay
+ * out of it (see the rules above).
+ */
+export function requestAudit(
+  step:
+    | "CREATED"
+    | "RESOLVED"
+    | "REJECTED"
+    | "WITHDRAWN"
+    | "CHECKED"
+    | "UNMATCHED",
+  actor: AuditActor,
+  request: AuditedRequest,
+  details: AuditDetails = {},
+): AuditEntry {
+  const prefix =
+    request.kind === "INDIRECT" ? "INDIRECT_REQUEST" : "VERTRETUNG_REQUEST";
+  return {
+    actor,
+    action: `${prefix}_${step}`,
+    objectType: "PendingVertretungRequest",
+    objectId: request.id,
+    childId: request.resolvedChildId ?? request.matchedChildId,
+    subjectUserId: request.substituteUserId,
+    details: {
+      request: {
+        kind: request.kind,
+        status: request.status,
+        date: isoDate(request.date),
+        startTime: request.startTime,
+        endTime: request.endTime,
+        matchedChildId: request.matchedChildId,
+        resolvedChildId: request.resolvedChildId,
+        hasNote: Boolean(request.note && request.note.trim()),
+      },
+      ...details,
+    },
   };
 }

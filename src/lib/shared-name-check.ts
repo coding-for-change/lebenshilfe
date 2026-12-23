@@ -5,7 +5,7 @@ import type { Prisma } from "@/generated/prisma";
 type Db = Prisma.TransactionClient;
 
 /**
- * Marks the entry `eventId` for the admins' "Zu prüfen" in Handlungsbedarf:
+ * Marks the entry `eventId` for the admins' list in Handlungsbedarf:
  * the Schulbegleiter saved it at once by a typed name, on a child they
  * support or cover, and another child has the same name (decided
  * 2026-12-23). The Schulbegleiter's own views never read the mark. Write it

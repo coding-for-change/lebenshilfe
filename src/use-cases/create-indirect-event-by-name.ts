@@ -7,13 +7,13 @@
  *    with a Zuweisung, or with a Vertretung planned for them on the day
  *    (getAssignedChildrenForUser) → the INDIRECT event is created at once
  *    (createTimesheetEvent), as it always was. When another child has the
- *    name too, the admins get a note on the entry in "Zu prüfen"
+ *    name too, the admins get a note on the entry in Handlungsbedarf
  *    (VertretungRequestsFacade.isNameShared); the Schulbegleiter gets the
  *    same answer and sees the same entry either way.
  *  - Any other name → VertretungRequestsFacade.createIndirectRequest: the
  *    request goes to the admin's queue, or, when the name matches exactly one
  *    child, the INDIRECT event is created for it at once and the request
- *    waits for an admin's check ("Zu prüfen").
+ *    waits for an admin's confirmation in Handlungsbedarf.
  *
  * The Schulbegleiter gets "QUEUED" for every name of the second kind, and
  * sees the request as open until an admin has dealt with it, whether or not

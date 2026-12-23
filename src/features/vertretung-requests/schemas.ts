@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isoDateSchema } from "@/lib/iso-date-schema";
+import type { IsoDate } from "@/lib/dates";
 import {
   END_NOT_AFTER_START_ERROR,
   endTimeSchema,
@@ -78,14 +79,64 @@ export type ResolveIndirectRequestInput = z.infer<
   typeof ResolveIndirectRequestSchema
 >;
 
+/**
+ * A child as the admin's lists and the child picker in Handlungsbedarf show
+ * it: the name, and what tells it apart from a child of the same name (#400,
+ * decided 2026-12-23). Nothing else of the child.
+ */
+export type ChildOption = {
+  id: string;
+  firstName: string;
+  lastName: string;
+  schoolName: string | null;
+  kostentraegerName: string | null;
+  /** The pool the child is in, if any. */
+  poolName: string | null;
+  /** The Schulbegleiter assigned to the child, one per Zuweisung. */
+  assistantNames: string[];
+};
+
+/**
+ * A row of the admin's list of Vertretung or indirect-service requests in
+ * Handlungsbedarf (decided 2026-12-23):
+ * - "open": the typed name matched no child, or several; the admin assigns
+ *   a child or declines the request.
+ * - "match": the typed name matched one child on submission; the entry is
+ *   saved and billed, and waits for the admin to confirm the child, choose
+ *   another one, or decline the request. Until then the Schulbegleiter sees
+ *   it as an open request.
+ * - "sharedName": the Schulbegleiter saved the entry at once on a child they
+ *   support or cover, and another child has the same name; a note to
+ *   confirm. The Schulbegleiter sees the entry already.
+ */
+export type QueueRow = {
+  id: string;
+  state: "open" | "match" | "sharedName";
+  date: IsoDate;
+  startTime: string;
+  endTime: string;
+  substituteUserName: string;
+  /** The name as typed; null for a note, whose entry keeps no typed name. */
+  childNameText: string | null;
+  /** How many children an open request's typed name matches exactly. */
+  matchingChildCount: number | null;
+  /** The note of indirect service. */
+  note: string | null;
+  /**
+   * The child of a match or a note, with what tells it apart; null for an
+   * open request, and when the child was deleted since.
+   */
+  child: ChildOption | null;
+};
+
 const idsToCheck = z
   .array(z.string().min(1))
   .max(500, "Bitte höchstens 500 Einträge auf einmal prüfen.")
   .default([]);
 
 /**
- * What an admin marks as checked in "Zu prüfen": requests matched on
- * submission (`ids`) and shared-name notes (`sharedNameIds`), at least one.
+ * What an admin confirms in Handlungsbedarf: requests matched on submission
+ * (`ids`) and shared-name notes (`sharedNameIds`), at least one.
  */
 export const MarkRequestsCheckedSchema = z
   .object({ ids: idsToCheck, sharedNameIds: idsToCheck })

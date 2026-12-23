@@ -102,7 +102,9 @@
     "deleteOwnVertretungAction": "requireAuth",
     "deleteOwnVertretungRequestAction": "requireAuth",
     "markRequestsCheckedAction": "requireAdmin",
+    "reassignMatchedRequestAction": "requireAdmin",
     "rejectIndirectRequestAction": "requireAdmin",
+    "rejectMatchedRequestAction": "requireAdmin",
     "rejectVertretungRequestAction": "requireAdmin",
     "resolveIndirectRequestAction": "requireAdmin",
     "resolveVertretungRequestAction": "requireAdmin"

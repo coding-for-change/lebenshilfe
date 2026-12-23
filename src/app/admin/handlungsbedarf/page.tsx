@@ -1,17 +1,13 @@
 import { requireAdmin } from "@/lib/auth-guards";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
-import { ChildrenFacade } from "@/features/children/facade";
 import { SchoolAssistantsFacade } from "@/features/school-assistants/facade";
 import { HandlungsbedarfFacade } from "@/features/handlungsbedarf/facade";
-import { PendingRequestsTable } from "@/features/vertretung-requests/components/pending-requests-table";
-import { PendingIndirectRequestsTable } from "@/features/vertretung-requests/components/pending-indirect-requests-table";
-import { RequestsToCheck } from "@/features/vertretung-requests/components/requests-to-check";
+import { RequestQueue } from "@/features/vertretung-requests/components/request-queue";
 import { SickFlagsList } from "@/features/handlungsbedarf/components/sick-flags-list";
 import { OtherFlagsList } from "@/features/handlungsbedarf/components/other-flags-list";
 import { PeriodPicker } from "@/features/handlungsbedarf/components/period-picker";
 import { parsePeriodParams } from "@/features/handlungsbedarf";
 import { PageSection } from "@/components/page-section";
-import { formatIsoDateUtc } from "@/lib/utils";
 
 export default async function HandlungsbedarfPage({
   searchParams,
@@ -26,59 +22,25 @@ export default async function HandlungsbedarfPage({
     parsePeriodParams(await searchParams),
   );
 
+  // One list per kind: open requests, matches on submission and shared-name
+  // notes (decided 2026-12-23). The child picker tells children with the
+  // same name apart by their school, cost bearer, pool and regular
+  // Schulbegleiter.
   const [
-    rawRequests,
-    rawIndirectRequests,
-    rawToCheck,
-    children,
+    vertretungen,
+    indirect,
+    childOptions,
     schoolAssistants,
     krankheitFlags,
     otherFlags,
   ] = await Promise.all([
-    VertretungRequestsFacade.listPending(),
-    VertretungRequestsFacade.listPendingIndirect(),
-    VertretungRequestsFacade.listAwaitingCheck(),
-    ChildrenFacade.list(),
+    VertretungRequestsFacade.listQueue("VERTRETUNG"),
+    VertretungRequestsFacade.listQueue("INDIRECT"),
+    VertretungRequestsFacade.listChildOptions(),
     SchoolAssistantsFacade.list(),
     HandlungsbedarfFacade.listKrankheitFlags(period),
     HandlungsbedarfFacade.listOtherFlags(period),
   ]);
-
-  const requests = rawRequests.map((r) => ({
-    id: r.id,
-    childNameText: r.childNameText,
-    date: r.date.toISOString().slice(0, 10),
-    startTime: r.startTime,
-    endTime: r.endTime,
-    substituteUser: r.substituteUser,
-    matchingChildCount: r.matchingChildCount,
-  }));
-
-  const indirectRequests = rawIndirectRequests.map((r) => ({
-    id: r.id,
-    childNameText: r.childNameText,
-    date: r.date.toISOString().slice(0, 10),
-    startTime: r.startTime,
-    endTime: r.endTime,
-    note: r.note,
-    substituteUser: r.substituteUser,
-    matchingChildCount: r.matchingChildCount,
-  }));
-
-  const toCheck = rawToCheck.map((r) => ({
-    ...r,
-    date: formatIsoDateUtc(r.date),
-  }));
-
-  // The picker tells children with the same name apart by their school and
-  // their regular Schulbegleiter.
-  const childOptions = children.map((c) => ({
-    id: c.id,
-    firstName: c.firstName,
-    lastName: c.lastName,
-    schoolName: c.school?.name ?? null,
-    assistantNames: c.assignments.map((a) => a.profile.name),
-  }));
 
   // Vertretung is keyed by SchoolAssistantProfile, so the substitute picker
   // offers profile ids (every assistant, incl. not-yet-accepted ones).
@@ -160,20 +122,18 @@ export default async function HandlungsbedarfPage({
         />
       </PageSection>
 
-      <PageSection title={`Zu prüfen (${toCheck.length})`}>
-        <RequestsToCheck requests={toCheck} />
-      </PageSection>
-
-      <PageSection title={`Vertretungs-Anträge (${requests.length})`}>
-        <PendingRequestsTable
-          requests={requests}
+      <PageSection title={`Vertretungs-Anträge (${vertretungen.length})`}>
+        <RequestQueue
+          kind="VERTRETUNG"
+          rows={vertretungen}
           childOptions={childOptions}
         />
       </PageSection>
 
-      <PageSection title={`Indirekte Leistungen (${indirectRequests.length})`}>
-        <PendingIndirectRequestsTable
-          requests={indirectRequests}
+      <PageSection title={`Indirekte Leistungen (${indirect.length})`}>
+        <RequestQueue
+          kind="INDIRECT"
+          rows={indirect}
           childOptions={childOptions}
         />
       </PageSection>

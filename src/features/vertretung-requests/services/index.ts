@@ -36,6 +36,7 @@ import {
   type UnmatchReason,
 } from "@/lib/unchecked-match";
 import { CHILD_NAME_ORDER, ENTRY_ORDER } from "@/lib/list-order";
+import { byQueueOrder } from "../queue-order";
 
 /** The transaction client the facade hands back to these services. */
 export type { Db };
@@ -145,10 +146,10 @@ export async function createPendingVertretungRequest(
 }
 
 /**
- * What the admin's list of a kind shows, by date: every open request, and
- * every request matched to a child on submission that waits for an admin's
- * confirmation (with the child it was matched to). Only the fields the list
- * shows.
+ * What the admin's list of a kind shows, in its order (byQueueOrder): every
+ * open request, and every request matched to a child on submission that
+ * waits for an admin's confirmation (with the child it was matched to). Only
+ * the fields the list shows, and when each was sent.
  */
 export async function listQueueRequests(kind: PendingRequestKind) {
   return prisma.pendingVertretungRequest.findMany({
@@ -169,9 +170,15 @@ export async function listQueueRequests(kind: PendingRequestKind) {
       endTime: true,
       note: true,
       matchedChildId: true,
+      createdAt: true,
       substituteUser: { select: { name: true } },
     },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }],
+    orderBy: [
+      { date: "asc" },
+      { startTime: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 
@@ -358,9 +365,10 @@ export async function listChildOptions(childIds?: string[]) {
 /**
  * Every entry of the kind (WORK for a Vertretung, INDIRECT) with a
  * shared-name note that waits for an admin's confirmation (SharedNameCheck),
- * by date, with who saved it and the child it was saved on. An entry that is
- * no longer live (withdrawn, deleted, or replaced by an admin's correction)
- * is left out. Only the fields the list shows.
+ * in the order of the admin's list (byQueueOrder), with who saved it and the
+ * child it was saved on. An entry that is no longer live (withdrawn,
+ * deleted, or replaced by an admin's correction) is left out. Only the
+ * fields the list shows, and when the note was made.
  */
 export async function listSharedNameChecks(kind: PendingRequestKind) {
   return prisma.sharedNameCheck.findMany({
@@ -375,6 +383,7 @@ export async function listSharedNameChecks(kind: PendingRequestKind) {
     },
     select: {
       id: true,
+      createdAt: true,
       event: {
         select: {
           date: true,
@@ -386,7 +395,12 @@ export async function listSharedNameChecks(kind: PendingRequestKind) {
         },
       },
     },
-    orderBy: [{ event: { date: "asc" } }, { createdAt: "asc" }],
+    orderBy: [
+      { event: { date: "asc" } },
+      { event: { startTime: "asc" } },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ],
   });
 }
 
@@ -449,19 +463,12 @@ export async function markChecked(
   ].sort();
   return prisma.$transaction(async (tx) => {
     for (const userId of userIds) await lockHandOver(tx, userId);
-    // Recorded in the order of the admin's list.
     const requests = await tx.pendingVertretungRequest.findMany({
       where: { id: { in: requestIds }, awaitingAdminCheck: true },
-      orderBy: [{ date: "asc" }, { startTime: "asc" }, { createdAt: "asc" }],
     });
     const marks = await tx.sharedNameCheck.findMany({
       where: { id: { in: sharedNameIds }, event: { deleted: false } },
-      select: { id: true, event: { select: AUDITED_EVENT } },
-      orderBy: [
-        { event: { date: "asc" } },
-        { event: { startTime: "asc" } },
-        { createdAt: "asc" },
-      ],
+      select: { id: true, createdAt: true, event: { select: AUDITED_EVENT } },
     });
     if (requests.length + marks.length === 0) return 0;
     const { count: checked } = await tx.pendingVertretungRequest.updateMany({
@@ -480,15 +487,20 @@ export async function markChecked(
         "Diese Zuordnungen wurden gerade bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",
       );
     }
-    for (const request of requests) {
-      await recordRequestAudit(tx, "CHECKED", actor, {
-        ...request,
-        awaitingAdminCheck: false,
-      });
-    }
+    // Recorded in the order of the admin's list, requests and notes alike.
+    const checks = [
+      ...requests.map((request) => ({
+        key: request,
+        audit: requestAudit("CHECKED", actor, request),
+      })),
+      ...marks.map((mark) => ({
+        key: { ...mark.event, createdAt: mark.createdAt, id: mark.id },
+        audit: entryAudit("ENTRY_SHARED_NAME_CHECKED", actor, mark.event),
+      })),
+    ].sort((a, b) => byQueueOrder(a.key, b.key));
     await recordAudit(
       tx,
-      marks.map((m) => entryAudit("ENTRY_SHARED_NAME_CHECKED", actor, m.event)),
+      checks.map((check) => check.audit),
     );
     return requests.length + marks.length;
   });

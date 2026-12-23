@@ -72,6 +72,7 @@ import {
   type PendingVertretungRequest,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
+import { byQueueOrder, type QueueOrderKey } from "./queue-order";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
@@ -932,8 +933,9 @@ export const VertretungRequestsFacade = {
 
   /**
    * The admin's list of Vertretung or indirect-service requests in
-   * Handlungsbedarf, by date (decided 2026-12-23): the open requests, the
-   * requests matched to a child on submission that wait for the admin's
+   * Handlungsbedarf, by date (decided 2026-12-23), then time, then in the
+   * order they were sent (byQueueOrder): the open requests, the requests
+   * matched to a child on submission that wait for the admin's
    * confirmation, and the entries with a shared-name note (QueueRow). A
    * match and a note come with the child and what tells it apart from a
    * child of the same name.
@@ -957,35 +959,41 @@ export const VertretungRequestsFacade = {
     const childOf = (childId: string | null) =>
       (childId && children.get(childId)) || null;
     const indirect = kind === PendingRequestKind.INDIRECT;
-    const rows: QueueRow[] = [
+    const rows: { key: QueueOrderKey; row: QueueRow }[] = [
       ...requests.map((r) => ({
-        id: r.id,
-        state: r.awaitingAdminCheck ? ("match" as const) : ("open" as const),
-        date: formatIsoDateUtc(r.date),
-        startTime: r.startTime,
-        endTime: r.endTime,
-        substituteUserName: r.substituteUser.name,
-        childNameText: r.childNameText,
-        matchingChildCount: matchingChildCount.get(r.id) ?? null,
-        note: indirect ? r.note : null,
-        child: r.awaitingAdminCheck ? childOf(r.matchedChildId) : null,
+        key: r,
+        row: {
+          id: r.id,
+          state: r.awaitingAdminCheck ? ("match" as const) : ("open" as const),
+          date: formatIsoDateUtc(r.date),
+          startTime: r.startTime,
+          endTime: r.endTime,
+          substituteUserName: r.substituteUser.name,
+          childNameText: r.childNameText,
+          matchingChildCount: matchingChildCount.get(r.id) ?? null,
+          note: indirect ? r.note : null,
+          child: r.awaitingAdminCheck ? childOf(r.matchedChildId) : null,
+        },
       })),
-      ...notes.map(({ id, event }) => ({
-        id,
-        state: "sharedName" as const,
-        date: formatIsoDateUtc(event.date),
-        startTime: event.startTime ?? "",
-        endTime: event.endTime ?? "",
-        substituteUserName: event.user.name,
-        childNameText: null,
-        matchingChildCount: null,
-        note: indirect ? event.note : null,
-        child: childOf(event.childId),
+      ...notes.map(({ id, createdAt, event }) => ({
+        key: { ...event, createdAt, id },
+        row: {
+          id,
+          state: "sharedName" as const,
+          date: formatIsoDateUtc(event.date),
+          startTime: event.startTime ?? "",
+          endTime: event.endTime ?? "",
+          substituteUserName: event.user.name,
+          childNameText: null,
+          matchingChildCount: null,
+          note: indirect ? event.note : null,
+          child: childOf(event.childId),
+        },
       })),
     ];
-    // By date. The sort is stable: on one day the requests in the order
-    // they were sent, then the notes in theirs.
-    return rows.sort((a, b) => a.date.localeCompare(b.date));
+    return rows
+      .sort((a, b) => byQueueOrder(a.key, b.key))
+      .map(({ row }) => row);
   },
 
   /**

@@ -1522,6 +1522,53 @@ describeDb(
         },
       );
 
+      it("lists the notes and requests of a day by time, then in the order they were sent, and confirms them all in that order", async () => {
+        const sent: [TestUser, string, string, string][] = [
+          [sb, MATCHING, "10:00", "12:00"],
+          [sb, nameOf(SHARED), "08:00", "10:00"],
+          [other, MATCHING, "08:00", "10:00"],
+        ];
+        for (const [user, name, start, end] of sent) {
+          actAs(user);
+          ok(await createVertretungRequestAction(vertretung(name, start, end)));
+          // The next one is sent in a later millisecond: when each was sent
+          // is stored to the millisecond, by a clock the fake timers don't
+          // move.
+          await new Promise((resolve) => setTimeout(resolve, 2));
+        }
+
+        const listed = await VertretungRequestsFacade.listQueue("VERTRETUNG");
+        expect(
+          listed.map((r) => [r.state, r.substituteUserName, r.startTime]),
+        ).toEqual([
+          ["sharedName", sb.name, "08:00"],
+          ["match", other.name, "08:00"],
+          ["match", sb.name, "10:00"],
+        ]);
+
+        // "Alle Zuordnungen bestätigen" sends the ids by state.
+        actAs(admin);
+        expect(
+          await markRequestsCheckedAction({
+            ids: listed.filter((r) => r.state === "match").map((r) => r.id),
+            sharedNameIds: listed
+              .filter((r) => r.state === "sharedName")
+              .map((r) => r.id),
+          }),
+        ).toEqual({ ok: true, data: { checked: 3 } });
+
+        const records = await auditRecords({
+          action: {
+            in: ["VERTRETUNG_REQUEST_CHECKED", "ENTRY_SHARED_NAME_CHECKED"],
+          },
+        });
+        expect(records.map((r) => [r.action, r.subjectUserId])).toEqual([
+          ["ENTRY_SHARED_NAME_CHECKED", sb.id],
+          ["VERTRETUNG_REQUEST_CHECKED", other.id],
+          ["VERTRETUNG_REQUEST_CHECKED", sb.id],
+        ]);
+      });
+
       it("refuses a Schulbegleiter and anonymous callers, and nothing changes", async () => {
         actAs(sb);
         ok(await createVertretungRequestAction(vertretung(nameOf(SHARED))));

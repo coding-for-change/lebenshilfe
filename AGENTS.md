@@ -132,7 +132,7 @@ Setup and the dev server are in the [README](README.md#local-setup): `npm ci`, `
 - `node scripts/check-action-calls.mjs`: client code calls every Server Action through `runAction()`.
 - `node scripts/check-admin-page-guards.mjs`: every page under `src/app/admin` checks admin access itself.
 - `node scripts/generate-dependency-graph.mjs --check`: the dependency diagram is up to date.
-- `node scripts/check-image-scan.mjs --image-report <file> --base-report <file> --upstream-report <file>`: no finding in the container image is past its deadline. It reads Trivy's JSON reports; `.github/workflows/image.yml` shows how to make them, and also starts the image the way production does.
+- `node scripts/check-image-scan.mjs --image-report <file> --base-report <file> --upstream-report <file>`: no finding in the container image is past its deadline (on a push to main it only reports). It reads Trivy's JSON reports; `.github/actions/image-check/action.yml` shows how to make them, and also starts the image the way production does.
 - `node scripts/check-end-of-life.mjs --node <version> --database <version>`: Node.js and the database are not past their end of life (in the weekly run only).
 
 ## 5. Tests: what every change needs
@@ -210,7 +210,7 @@ When the audit fails, upgrade, replace or remove the package. `dependency-guard.
 
 - Ask before you add or change an npm override or its record in `.github/dependency-overrides.json`.
 - Ask before you run `npm audit fix --force` or change npm's audit settings.
-- Ask before you add or change an accepted finding of the container image (under `"image"` in `.github/accepted-advisories.json`, see `scripts/check-image-scan.mjs`). A finding of the base image waits for the Node image until its deadline; then the developer decides.
+- Ask before you add or change an accepted finding of the container image (under `"image"` in `.github/accepted-advisories.json`, see `scripts/check-image-scan.mjs`). Every build installs Alpine's current fixes, so a finding that waits for Alpine or a Node image never fails a pull request; once its deadline passes, the developer decides.
 - Never add an `.npmrc` or `npm-shrinkwrap.json`, in any folder, not even with a yes.
 
 ### TEST COVERAGE AND THE TEST GATES

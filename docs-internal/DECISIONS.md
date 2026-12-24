@@ -184,14 +184,14 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Date:** 2026-12-24
 - **Decision:** The Schulbegleiter's own indirect hours that name the child by its id (`createEventAction`) are saved only for a child they see that day: one they support with a Zuweisung, on any weekday, or one with a Vertretung planned for them that day that they see (not one whose typed name was matched and still waits for an admin's check). These are the children whose typed name is saved at once too (see "A typed name looks the same to the Schulbegleiter whether it matches or not"). Any other child, and an id that is no child's, gets the message for a child that isn't theirs ("Ein Kind ist diesem Konto nicht zugewiesen."), before the signature is uploaded, and nothing is saved. Indirect hours for any other child are recorded by the child's name, as the entry form always does, and an admin checks them. Unlike direct work, which needs a Zuweisung on that weekday, a Zuweisung on any weekday counts, as it always did for indirect hours by name. Until 2026-12-24, indirect hours by id followed "Indirect hours for any child stay allowed".
 - **Why:** Both ways in follow one rule: a child the entry form would send to the admins by name isn't saved without their check by its id.
-- **Status:** Built.
+- **Status:** Built (#645).
 
 ### Direct work and a child's sick report by a child's id don't count a Vertretung whose typed-name match awaits the admin's check
 
 - **Date:** 2026-12-24 (decided by the developer)
 - **Decision:** The Schulbegleiter's direct work by a child's id (`createEventAction`) and their sick report for a child (`reportChildSickAction`) accept a child they cover by a Vertretung that day, except one written by a typed name's match that an admin has not checked yet. Such a Vertretung counts once an admin confirms the match ("Bestätigen"). Until then the child gets the message for a child that isn't theirs ("Ein Kind ist diesem Konto nicht zugewiesen."), and nothing is saved. Every other Vertretung counts as before: one an admin planned or assigned, and one the Schulbegleiter's own save wrote at once for a child they see (for example Ben on a Wednesday, when his Zuweisung is on Mondays). While such a match waits, a Vertretung an admin plans for the same child and day doesn't count either, as in the day view. A Zuweisung on that weekday counts as before. The entry form offers neither for a Vertretung child: it records a Vertretung by the child's name.
 - **Why:** The same rule for every way in by id: until an admin has checked a match, the Schulbegleiter doesn't see that Vertretung (see "A typed name looks the same to the Schulbegleiter whether it matches or not"), so it doesn't make the child theirs either.
-- **Status:** Built.
+- **Status:** Built (#645).
 
 ### Dates from 1900 on
 

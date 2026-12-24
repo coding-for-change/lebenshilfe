@@ -29,6 +29,7 @@ import {
 } from "@/features/timesheet/actions";
 import { generateCostBearerExportAction } from "@/features/kostentraeger-export/actions";
 import { actAs, type TestUser } from "../session";
+import { describeInEachTimeZone } from "../time-zone";
 import {
   SIGNATURE,
   asShown,
@@ -1587,39 +1588,43 @@ describeDb(
         },
       );
 
-      it("checks a child planned for the Schulbegleiter against that day: on another day it isn't theirs", async () => {
-        const planned = await createChild({
-          firstName: "Ole",
-          lastName: "Geplant",
-        });
-        await createVertretung(planned.id, sbProfileId, {
-          date: MONDAY,
-          startTime: "08:00",
-          endTime: "12:00",
-        });
-        actAs(sb);
-        const before = await databaseSnapshot();
+      // The day decides which planned children are theirs, on a server in
+      // any time zone.
+      describeInEachTimeZone("the day of a planned child", () => {
+        it("checks a child planned for the Schulbegleiter against that day: on another day it isn't theirs", async () => {
+          const planned = await createChild({
+            firstName: "Ole",
+            lastName: "Geplant",
+          });
+          await createVertretung(planned.id, sbProfileId, {
+            date: MONDAY,
+            startTime: "08:00",
+            endTime: "12:00",
+          });
+          actAs(sb);
+          const before = await databaseSnapshot();
 
-        expect(
-          await createVertretungRequestAction({
-            ...vertretung(nameOf(planned)),
-            date: "2026-11-03",
-            ...yesFor(planned.id),
-          }),
-        ).toEqual(OUT_OF_DATE);
-        expect(await databaseSnapshot()).toEqual(before);
+          expect(
+            await createVertretungRequestAction({
+              ...vertretung(nameOf(planned)),
+              date: "2026-11-03",
+              ...yesFor(planned.id),
+            }),
+          ).toEqual(OUT_OF_DATE);
+          expect(await databaseSnapshot()).toEqual(before);
 
-        expect(
-          await createVertretungRequestAction({
-            ...vertretung(nameOf(planned)),
-            ...yesFor(planned.id),
-          }),
-        ).toEqual({ ok: true, data: { status: "CREATED" } });
-        expect(
-          await prisma.event.findMany({
-            select: { childId: true, date: true },
-          }),
-        ).toEqual([{ childId: planned.id, date: new Date(MONDAY) }]);
+          expect(
+            await createVertretungRequestAction({
+              ...vertretung(nameOf(planned)),
+              ...yesFor(planned.id),
+            }),
+          ).toEqual({ ok: true, data: { status: "CREATED" } });
+          expect(
+            await prisma.event.findMany({
+              select: { childId: true, date: true },
+            }),
+          ).toEqual([{ childId: planned.id, date: new Date(MONDAY) }]);
+        });
       });
 
       it("saves for the child picked when two of the Schulbegleiter's own children share the name", async () => {

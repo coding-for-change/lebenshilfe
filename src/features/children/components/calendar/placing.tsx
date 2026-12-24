@@ -137,11 +137,15 @@ export function PlacingAnnouncer() {
 /**
  * Whether a dialog is open on top of `banner`: one that doesn't contain it,
  * such as the card of a tapped section or a question. The calendars' own
- * detail sheet contains the banner, so it doesn't count.
+ * detail sheet contains the banner, so it doesn't count, and neither does a
+ * dialog already closing (Radix keeps it, data-state="closed", while it
+ * fades out), such as the "+" menu right after "Weiter".
  */
 function dialogOnTop(banner: HTMLElement | null): boolean {
   return [
-    ...document.querySelectorAll("[role=dialog], [role=alertdialog]"),
+    ...document.querySelectorAll(
+      ":is([role=dialog], [role=alertdialog]):not([data-state=closed])",
+    ),
   ].some((dialog) => !banner || !dialog.contains(banner));
 }
 

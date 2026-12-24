@@ -996,6 +996,30 @@ describe("the banner", () => {
     });
   });
 
+  // Found by the browser test: an Esc right after "Weiter" met the "+"
+  // menu still fading out (Radix keeps it, data-state="closed", until its
+  // animation ends), counted it as a dialog on top and left the placing on.
+  it("ends the placing on Esc while a closed menu is still fading out", async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    render(
+      <>
+        <div
+          role="dialog"
+          aria-label="Hinzufügen"
+          data-state="closed"
+        />
+        <PlacementBanner
+          text="x"
+          onCancel={onCancel}
+        />
+      </>,
+    );
+
+    await user.keyboard("{Escape}");
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
   it("moves the focus to the first tappable section and back when it ends", () => {
     const before = document.createElement("button");
     document.body.appendChild(before);

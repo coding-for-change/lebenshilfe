@@ -26,6 +26,7 @@
 import { ChildrenFacade } from "@/features/children/facade";
 import { TimesheetFacade } from "@/features/timesheet/facade";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
+import { addDays } from "@/lib/dates";
 
 type AssignedChild = {
   id: string;
@@ -96,4 +97,23 @@ export async function getAssignedChildrenForUser(
   }
 
   return { children, vertretungen, substituteOnlyDays };
+}
+
+/**
+ * The children a Schulbegleiter sees on a day (UTC midnight): those they
+ * support with a Zuweisung, on any weekday, and those with a Vertretung
+ * planned for them that day that they see (visibleVertretungen). Indirect
+ * service for one of them is saved at once, by the child's id or name
+ * (createTimesheetEvent, createIndirectEventByName); for any other child it
+ * goes by name to the admins (decided 2026-12-24). The Vertretung route
+ * works out the same set on its own (knownVertretungChild in the
+ * vertretung-requests facade).
+ */
+export async function childrenSeenOnDay(userId: string, day: Date) {
+  const { children } = await getAssignedChildrenForUser(
+    userId,
+    day,
+    addDays(day, 1),
+  );
+  return children;
 }

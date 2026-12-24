@@ -31,6 +31,7 @@ import {
 import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
 import {
   deleteVertretungBlocksOfRequest as deleteBlocksOfRequest,
+  uncheckedVertretungMatchChildIds,
   undoUncheckedMatch,
   withdrawEntriesOfRequest,
   type UnmatchReason,
@@ -579,18 +580,9 @@ export async function listPlannedVertretungBlocks(args: {
         child: { select: { firstName: true, lastName: true } },
       },
     }),
-    prisma.pendingVertretungRequest.findMany({
-      where: {
-        substituteUserId: args.substituteUserId,
-        date: args.date,
-        kind: PendingRequestKind.VERTRETUNG,
-        awaitingAdminCheck: true,
-      },
-      select: { matchedChildId: true },
-    }),
+    uncheckedVertretungMatchChildIds(prisma, args.substituteUserId, args.date),
   ]);
-  const hidden = new Set(unchecked.map((r) => r.matchedChildId));
-  return blocks.filter((b) => !hidden.has(b.childId));
+  return blocks.filter((b) => !unchecked.has(b.childId));
 }
 
 /**

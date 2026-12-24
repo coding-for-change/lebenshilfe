@@ -31,6 +31,7 @@ import {
   type SickDayInput,
   type UpdateSickDayInput,
   CHILD_DELETION_CONFIRMATION_MISMATCH,
+  CHILD_NOT_ASSIGNED,
   CHILD_NOT_FOUND,
   DeleteChildSchema,
   matchesChildDeletionConfirmation,
@@ -707,12 +708,6 @@ export const ChildrenFacade = {
     return findChildById(id);
   },
 
-  async assertChildExists(childId: string) {
-    if (!(await childExists(childId))) {
-      throw new UserError("Kind nicht gefunden.");
-    }
-  },
-
   /**
    * A new child. Its school and cost bearer must still exist: one deleted
    * since the form was opened, or at that moment, is refused with a message
@@ -1110,7 +1105,7 @@ export const ChildrenFacade = {
       (id) => !coveredByVertretung.has(id),
     );
     if (stillUncovered.length > 0) {
-      throw new UserError("Ein Kind ist diesem Konto nicht zugewiesen.");
+      throw new UserError(CHILD_NOT_ASSIGNED);
     }
   },
 

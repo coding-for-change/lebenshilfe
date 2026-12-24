@@ -404,6 +404,24 @@ describeDb("the Schulbegleiter's home page", () => {
       expect(ids(children)).toEqual([anna.id, child.id]);
     });
 
+    // AGENTS.md section 3: the query loads each child's id, name and quarter
+    // hour settings, the fields its caller uses, and nothing else.
+    it("loads each assigned child's id, name and quarter-hour settings only", async () => {
+      const children = await TimesheetFacade.listAssignedChildren(sb.id);
+
+      expect(children).toEqual([
+        {
+          id: child.id,
+          firstName: "Ben",
+          lastName: "Beispiel",
+          vorviertelstunde: true,
+          nachviertelstunde: false,
+        },
+      ]);
+      expect(asText(children)).not.toContain(BESCHEID);
+      expect(asText(children)).not.toContain(BEMERKUNG);
+    });
+
     it("returns the Stundenplan of the given children only, by weekday and start time", async () => {
       const tuesday = await createSchedule(child.id, {
         weekday: 1,

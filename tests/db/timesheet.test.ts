@@ -209,6 +209,8 @@ describeDb("timesheet entries", () => {
       expect(asText(record)).not.toContain("Klassenlehrerin");
     });
 
+    // The same message as for a child that isn't the Schulbegleiter's
+    // (tests/db/timesheet-entry-rules.test.ts).
     it("is refused for a child that does not exist", async () => {
       actAs(sb);
 
@@ -222,7 +224,10 @@ describeDb("timesheet entries", () => {
           note: NOTE,
           signaturePngBase64: SIGNATURE,
         }),
-      ).toEqual({ ok: false, error: "Kind nicht gefunden." });
+      ).toEqual({
+        ok: false,
+        error: "Ein Kind ist diesem Konto nicht zugewiesen.",
+      });
       expect(await prisma.event.count()).toBe(0);
       expect(await auditRecords()).toEqual([]);
     });

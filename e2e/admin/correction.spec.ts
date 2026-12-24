@@ -50,7 +50,9 @@ async function correctEnd(page: Page, child: Locator, endTime: string) {
   const correction = child
     .getByRole("listitem")
     .filter({ hasText: `${SCHOOL_DAY.startTime} – ${endTime}` });
-  await expect(correction).toContainText("Admin");
+  await expect(correction).toContainText(
+    "Von der VerwaltungUnterschrift ausstehend",
+  );
 }
 
 /**
@@ -216,7 +218,9 @@ test("the admin takes the correction back after asking, and the export bills the
   );
   await question.getByRole("button", { name: "Abbrechen" }).click();
   await expect(question).toBeHidden();
-  await expect(correction).toContainText("Admin");
+  await expect(correction).toContainText(
+    "Von der VerwaltungUnterschrift ausstehend",
+  );
   await expect(correction).not.toContainText("Gelöscht/Bearbeitet");
 
   await takeBack.click();

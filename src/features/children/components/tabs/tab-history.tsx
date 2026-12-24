@@ -70,7 +70,7 @@ import {
 } from "../calendar/school-assistant-combobox";
 import { isBilledEntryType } from "../../billed-entries";
 import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
-import { SIGNED_LABEL } from "@/lib/signature-status";
+import { SIGNATURE_PENDING_LABEL, SIGNED_LABEL } from "@/lib/signature-status";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
@@ -195,6 +195,9 @@ function canTakeBack(e: WorkEvent) {
 }
 
 const TAKE_BACK_LABEL = "Korrektur zurücknehmen";
+
+/** The tag of a version an admin made, next to its signature status. */
+const BY_ADMIN_LABEL = "Von der Verwaltung";
 
 /**
  * The question before a delete. It names whose entry it is, the day and the
@@ -773,9 +776,22 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                 )}
                               </>
                             ) : (
-                              <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">
-                                Admin
-                              </span>
+                              <>
+                                {/* Who made this version: an entry is
+                                    unsigned only because an admin created,
+                                    corrected or restored it (a
+                                    Schulbegleiter signs on saving). */}
+                                <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">
+                                  {BY_ADMIN_LABEL}
+                                </span>
+                                {/* The status, as everywhere; a deleted
+                                    version waits for nothing. */}
+                                {!r.deleted && (
+                                  <span className="rounded bg-amber-500/10 px-1 py-0.5 text-[10px] text-amber-700">
+                                    {SIGNATURE_PENDING_LABEL}
+                                  </span>
+                                )}
+                              </>
                             )}
                             {r.deleted && (
                               <span className="rounded bg-destructive/10 px-1 py-0.5 text-[10px] text-destructive">

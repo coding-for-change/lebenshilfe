@@ -182,6 +182,48 @@ describe("TabHistory: the month's hours", () => {
   });
 });
 
+// The signature status reads as everywhere ("Unterschrieben" or
+// "Unterschrift ausstehend", decided 2026-12-24). An unsigned row also says
+// that the Verwaltung made it: a Schulbegleiter signs on saving, so only an
+// admin's new entry, correction or restore is unsigned.
+describe("TabHistory: each row's signature status", () => {
+  const row = async (time: string) =>
+    (await screen.findByText(time)).closest("li") as HTMLElement;
+
+  it("shows a signed row as signed, and an unsigned one as made by the Verwaltung with its signature outstanding", async () => {
+    showHistory([
+      liveEntry({ id: "signed", signed: true }),
+      liveEntry({
+        id: "unsigned",
+        date: "2026-11-03",
+        startTime: "13:00",
+        endTime: "15:00",
+      }),
+      deletedEntry({
+        id: "gone",
+        date: "2026-11-04",
+        startTime: "09:00",
+        endTime: "10:00",
+      }),
+    ]);
+
+    const signed = await row("08:00 – 12:00");
+    expect(signed).toHaveTextContent("Unterschrieben");
+    expect(signed).not.toHaveTextContent("Von der Verwaltung");
+    expect(signed).not.toHaveTextContent("Unterschrift ausstehend");
+
+    const unsigned = await row("13:00 – 15:00");
+    expect(unsigned).toHaveTextContent("Von der Verwaltung");
+    expect(unsigned).toHaveTextContent("Unterschrift ausstehend");
+    expect(unsigned).not.toHaveTextContent("Admin");
+
+    // A deleted version waits for nothing.
+    const gone = await row("09:00 – 10:00");
+    expect(gone).toHaveTextContent("Von der VerwaltungGelöscht/Bearbeitet");
+    expect(gone).not.toHaveTextContent("Unterschrift ausstehend");
+  });
+});
+
 // An entry's note may hold line breaks: the Schulbegleiter writes it in a
 // textarea, and notes stored before #401 may be longer than an admin's change
 // may make them. The dialog shows the note in a textarea and sends it back as

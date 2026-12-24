@@ -349,10 +349,12 @@ function desktopBlock(desktop: View, times: string) {
 
 /**
  * The handle ⋮⋮ that moves a block: the rest of the block opens its panel
- * (decided by the developer 2026-12-24).
+ * (decided by the developer 2026-12-24). Its name says what Enter does.
  */
 function desktopGrip(desktop: View, times: string) {
-  return desktop.getByRole("button", { name: `Block ${times} verschieben` });
+  return desktop.getByRole("button", {
+    name: `Block ${times}: Zeiten ändern (Ziehen verschiebt)`,
+  });
 }
 
 /** The drawn block around one of its buttons. */

@@ -255,7 +255,10 @@ export function PlanBlockBox({
           >
             <button
               type="button"
-              aria-label={`Block ${blockStart}–${blockEnd} verschieben`}
+              // Named after what Enter does: the times, where the block also
+              // moves from the keyboard (WCAG 2.1.1) and without dragging
+              // (2.5.7).
+              aria-label={`Block ${blockStart}–${blockEnd}: Zeiten ändern (Ziehen verschiebt)`}
               title="Ziehen zum Verschieben, Enter für die Zeiten"
               // While placing, only the sections can be tapped.
               disabled={placingHere}

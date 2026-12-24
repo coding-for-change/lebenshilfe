@@ -21,7 +21,7 @@
  */
 
 import { isChildNamed } from "@/lib/child-name";
-import { addDays, parseIsoDate } from "@/lib/dates";
+import { parseIsoDate } from "@/lib/dates";
 import {
   CreateIndirectByNameSchema,
   type CreateIndirectByNameInput,
@@ -29,7 +29,7 @@ import {
 import type { CreateByNameResult } from "@/features/vertretung-requests/schemas";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { createTimesheetEvent } from "./create-timesheet-event";
-import { getAssignedChildrenForUser } from "./get-assigned-children";
+import { childrenSeenOnDay } from "./get-assigned-children";
 import type { AuditActor } from "@/lib/audit";
 
 export type CreateIndirectByNameResult = CreateByNameResult;
@@ -41,12 +41,7 @@ export type CreateIndirectByNameResult = CreateByNameResult;
  * the Schulbegleiter doesn't see it yet.
  */
 async function ownChildNamed(userId: string, isoDate: string, name: string) {
-  const day = parseIsoDate(isoDate);
-  const { children } = await getAssignedChildrenForUser(
-    userId,
-    day,
-    addDays(day, 1),
-  );
+  const children = await childrenSeenOnDay(userId, parseIsoDate(isoDate));
   const named = children.filter((child) => isChildNamed(child, name));
   return named.length === 1 ? named[0] : null;
 }

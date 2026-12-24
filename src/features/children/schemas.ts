@@ -486,6 +486,12 @@ export const CHILD_DELETION_CONFIRMATION_MISMATCH =
 /** The refusal when the child is gone, e.g. another admin deleted it. */
 export const CHILD_NOT_FOUND = "Kind nicht gefunden.";
 
+/**
+ * The refusal of a Schulbegleiter's own entry for a child that isn't theirs
+ * that day, or that doesn't exist: the same message for both.
+ */
+export const CHILD_NOT_ASSIGNED = "Ein Kind ist diesem Konto nicht zugewiesen.";
+
 /** True when `typed` is the confirmation sentence, give or take case, umlauts and spaces. */
 export function matchesChildDeletionConfirmation(
   typed: string | null | undefined,

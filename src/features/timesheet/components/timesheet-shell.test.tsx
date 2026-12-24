@@ -17,6 +17,11 @@ import { emptyAssignmentsByWeekday } from "../weekday";
 import type { ChildAbsenceItem } from "./timesheet-shell";
 import { SchoolAssistantApp } from "./timesheet-shell";
 import { drawSignature } from "../../../../tests/setup-dom";
+import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../tests/confirm-dialog";
 
 /** The first day the page loads for `today` (YYYY-MM-DD), as the page does. */
 function loadedFromFor(today: string) {
@@ -727,9 +732,12 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
 
   const today = () => todayIsoBerlin();
 
+  // "Ablehnen" asks in the app's own dialog, never in the browser's box
+  // (decided 2026-12-24).
+  const QUESTION = "Korrektur ablehnen?";
+
   it("offers Ablehnen for a correction in the dialog, and rejects it after asking", async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     entries.rejectCorrection.mockResolvedValue({
       ok: true,
       data: undefined,
@@ -757,9 +765,12 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
 
     await user.click(reject[0]);
 
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining("Korrektur ablehnen?"),
+    const question = await findQuestion(QUESTION);
+    expect(questionText(question)).toBe(
+      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
     );
+    expect(entries.rejectCorrection).not.toHaveBeenCalled();
+    await answer(user, question, "Ablehnen");
     expect(entries.rejectCorrection).toHaveBeenCalledExactlyOnceWith(
       "corrected",
     );
@@ -767,7 +778,6 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
 
   it("shows the server's reason when the rejection is refused", async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const reason =
       "Die Korrektur kann nicht abgelehnt werden: Für die Zeit des ursprünglichen Eintrags gibt es bereits einen anderen Eintrag. Bitte wenden Sie sich an die Verwaltung.";
     entries.rejectCorrection.mockResolvedValue({ ok: false, error: reason });
@@ -777,6 +787,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+    await answer(user, await findQuestion(QUESTION), "Ablehnen");
 
     expect(await screen.findByText(reason)).toBeInTheDocument();
     // The page is loaded again, so the stale correction shows its state.
@@ -785,7 +796,6 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
 
   it("loads the day again when the rejection in the day view is refused", async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const reason =
       "Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen.";
     entries.rejectCorrection.mockResolvedValue({ ok: false, error: reason });
@@ -795,22 +805,32 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     });
 
     await user.click(await screen.findByRole("button", { name: "Ablehnen" }));
+    const question = await findQuestion(QUESTION);
+    await answer(user, question, "Ablehnen");
 
     expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(routerRefresh).toHaveBeenCalledTimes(1);
+    // The question closes: the day shows the correction's current state.
+    expect(question).not.toBeInTheDocument();
   });
 
   it("rejects nothing when the Schulbegleiter does not confirm the question", async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     renderApp({
       events: [],
       awaitingConfirmation: [openCorrection("corrected", today())],
     });
 
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+    const question = await findQuestion(QUESTION);
+    await answer(user, question, "Abbrechen");
 
+    expect(question).not.toBeInTheDocument();
     expect(entries.rejectCorrection).not.toHaveBeenCalled();
+    // Back to the list of changes to confirm.
+    expect(
+      screen.getByRole("dialog", { name: "Änderungen bestätigen" }),
+    ).toBeVisible();
   });
 
   it("shows no Ablehnen in the dialog when no entry is a correction", () => {
@@ -835,7 +855,6 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
     "offers Ablehnen instead of Löschen for a correction in the day view, in $what",
     async ({ locked }) => {
       const user = userEvent.setup();
-      vi.spyOn(window, "confirm").mockReturnValue(true);
       entries.rejectCorrection.mockResolvedValue({
         ok: true,
         data: undefined,
@@ -865,6 +884,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
         screen.queryByRole("button", { name: "Löschen" }),
       ).not.toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+      await answer(user, await findQuestion(QUESTION), "Ablehnen");
 
       expect(entries.rejectCorrection).toHaveBeenCalledExactlyOnceWith(
         "corrected",

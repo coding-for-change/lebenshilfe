@@ -78,9 +78,9 @@ test("a Schulbegleiter records the day's work and signs it", async ({
     `${SCHOOL_DAY.startTime}–${SCHOOL_DAY.endTime}`,
   );
   await expect(entry).toContainText("4h 30m");
-  await expect(entry).toContainText("Signiert");
+  await expect(entry).toContainText("Unterschrieben");
 
-  // "Signiert" only says the entry has a signature key. The drawing itself
+  // "Unterschrieben" only says the entry has a signature key. The drawing itself
   // must be in S3 under that key: a PNG of the field's size, with more in it
   // than an empty field.
   const saved = await prisma.event.findMany({

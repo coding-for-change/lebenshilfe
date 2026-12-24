@@ -179,6 +179,20 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** Work is recorded after it happened. Sick reports are announcements, and admins plan Vertretungen from them.
 - **Status:** Built in [#362] ([#391]).
 
+### Indirect hours by a child's id only for a child the Schulbegleiter sees
+
+- **Date:** 2026-12-24
+- **Decision:** The Schulbegleiter's own indirect hours that name the child by its id (`createEventAction`) are saved only for a child they see that day: one they support with a Zuweisung, on any weekday, or one with a Vertretung planned for them that day that they see (not one whose typed name was matched and still waits for an admin's check). These are the children the entry form asks about when their name is typed; after "Ja", such an entry by name is saved at once too (see "A typed name looks the same to the Schulbegleiter whether it matches or not"); the server checks both ways in against the same list of the day's children. Any other child, and an id that is no child's, gets the message for a child that isn't theirs ("Ein Kind ist diesem Konto nicht zugewiesen."), before the signature is uploaded, and nothing is saved. Indirect hours for any other child are recorded by the child's name, as the entry form always does, and an admin checks them. Unlike direct work, which needs a Zuweisung on that weekday, a Zuweisung on any weekday counts, as it always did for indirect hours by name. Until 2026-12-24, indirect hours by id followed "Indirect hours for any child stay allowed".
+- **Why:** Both ways in follow one rule: a child the entry form would send to the admins by name isn't saved without their check by its id.
+- **Status:** Built (#645).
+
+### Direct work and a child's sick report by a child's id don't count a Vertretung whose typed-name match awaits the admin's check
+
+- **Date:** 2026-12-24 (decided by the developer)
+- **Decision:** The Schulbegleiter's direct work by a child's id (`createEventAction`) and their sick report for a child (`reportChildSickAction`) accept a child they cover by a Vertretung that day, except one written by a typed name's match that an admin has not checked yet. Such a Vertretung counts once an admin confirms the match ("Bestätigen"). Until then the child gets the message for a child that isn't theirs ("Ein Kind ist diesem Konto nicht zugewiesen."), and nothing is saved. Every other Vertretung counts as before: one an admin planned or assigned, and one the Schulbegleiter's own save wrote at once for a child they see (for example Ben on a Wednesday, when his Zuweisung is on Mondays). While such a match waits, a Vertretung an admin plans for the same child and day doesn't count either, as in the day view. A Zuweisung on that weekday counts as before. The entry form offers neither for a Vertretung child: it records a Vertretung by the child's name.
+- **Why:** The same rule for every way in by id: until an admin has checked a match, the Schulbegleiter doesn't see that Vertretung (see "A typed name looks the same to the Schulbegleiter whether it matches or not"), so it doesn't make the child theirs either.
+- **Status:** Built (#645).
+
 ### Dates from 1900 on
 
 - **Date:** 2026-12-19 (changed the same day: was 2020)
@@ -654,7 +668,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-18
 - **Decision:** A Schulbegleiter may record indirect hours for any child (E5). Hours for a child they neither support nor cover by a Vertretung show in Handlungsbedarf.
 - **Why:** Vertretungen often run through the Schulbegleiter themselves, and restricting it would add friction.
-- **Status:** Kept as is. Since 2026-12-23 such hours, typed by name, wait in the lists of Handlungsbedarf for the admin (see "A typed name looks the same to the Schulbegleiter whether it matches or not"); the Handlungsbedarf item for the rest is planned in [#423].
+- **Status:** Kept as is. Since 2026-12-23 such hours, typed by name, wait in the lists of Handlungsbedarf for the admin (see "A typed name looks the same to the Schulbegleiter whether it matches or not"); the Handlungsbedarf item for the rest is planned in [#423]. Since 2026-12-24 they are recorded by name only: by the child's id, indirect hours are saved only for a child the Schulbegleiter sees that day (see "Indirect hours by a child's id only for a child the Schulbegleiter sees").
 
 ### Email notifications go only to the admin involved
 
@@ -816,6 +830,20 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Decision:** Every text addresses users with "Sie", Schulbegleiter and admins alike: messages, dialogs, hints, emails and help. Impersonal admin messages ("Bitte die Ansicht neu laden.") stay impersonal.
 - **Why:** One form throughout. The help, the emails and the legal texts already used "Sie"; about 50 app texts still used "du".
 - **Status:** Built in [#509].
+
+### Questions before deleting or rejecting use the app's own dialog, never the browser's box
+
+- **Date:** 2026-12-24 (decided by the developer)
+- **Decision:** Every question the app asks before a change, such as deleting, rejecting, restoring or taking back, opens the app's own dialog (`ConfirmDialog` in `src/components/confirm-dialog.tsx`): a short title, the question below it, "Abbrechen" and a button that names the action ("Löschen", "Ablehnen", "Wiederherstellen", "Zurücknehmen"), red for deleting, rejecting and taking back. The browser's `alert()`, `confirm()` and `prompt()` are not used. The eight questions that still used the browser's box kept their German text: in a child's Historie (delete, restore, take back a correction), "Arbeitszeit löschen" in Handlungsbedarf, a Schulbegleiter's sick days (delete, take back) and the Schulbegleiter's "Ablehnen" (day view and "Änderungen bestätigen"). Apart from "signiert" becoming "unterschrieben" (see "A signature status is "Unterschrieben" or "Unterschrift ausstehend"" below), only the Historie's "Eintrag wirklich löschen?" changed: like "Arbeitszeit löschen" in Handlungsbedarf, it names whose entry it is, the day with its weekday and the time ("Eintrag von Sam Beispiel am Mo 14.12.2026, 08:00–12:00 löschen? Er lässt sich hier wiederherstellen."), so the admin sees which of two similar rows goes; both use `formatEntryDayAndTime` in `src/lib/utils.ts`. The second sentence says what a restore brings back: a signed entry "lässt sich hier wiederherstellen, kommt dann aber ohne Unterschrift zurück und muss erneut unterschrieben werden". An open correction asks "Korrektur löschen?" and says that the original stays withdrawn and that restoring it brings it back without a signature, and, where "Korrektur zurücknehmen" is offered, that taking the correction back instead brings the original back signed (as the admin's list of a Schulbegleiter's sick days warns). The question stays short; the help adds the way back after the delete (restore the correction, then take it back). Deleting asks first, also in the Schulbegleiter app: in the day view, "Löschen" on an own entry, a sick day, a request by a typed name and an own Vertretung asks "Eintrag löschen?", "Indirekte Leistung löschen?", "Krankheitstag löschen?" or "Vertretung löschen?" and names the child (a typed name in quotes), the day and the time, for example "Eintrag bei Mia Beispiel am Mo 14.12.2026, 08:00–12:00 löschen?"; before, these buttons deleted without asking. "Zurücknehmen" on a child's sick report the Schulbegleiter made asks too: "Krankmeldung zurücknehmen?", with the child and the day ("Mia Beispiel, Mi 16.12.2026"), a red "Zurücknehmen" and "Abbrechen"; it deletes the report with its note. A refused change shows its message as before; the question stays open, except after a refused "Ablehnen", which loads the page again and closes the question, as the correction may be gone. Lint refuses the browser's boxes in `src/` (`eslint.config.mjs`, proved by `tests/lint/native-dialogs.test.ts`).
+- **Why:** The browser's box speaks the browser's language (often "OK"/"Cancel" in English), looks different on every device and shows the app's host name; most questions already used the app's own dialog.
+- **Status:** Built (#644).
+
+### A signature status is "Unterschrieben" or "Unterschrift ausstehend"
+
+- **Date:** 2026-12-24 (decided by the developer)
+- **Decision:** An entry or a sick day with the Schulbegleiter's signature is "Unterschrieben"; one still waiting for it is "Unterschrift ausstehend" (an admin's correction: "Korrektur · Unterschrift ausstehend"). Texts that describe that state say "unterschrieben" too ("Ihr ursprünglicher, unterschriebener Eintrag gilt wieder", "die von Sam Beispiel bereits unterschriebene Korrektur"). "Signiert", "bestätigt" and "Bestätigung ausstehend" no longer name the status, in the app or the help. Actions keep their names ("Änderungen bestätigen", "Signieren", "Speichern & signieren"), as do sentences about what someone does ("sobald die Schulbegleitung ihn bestätigt hat"). The two labels are in `src/lib/signature-status.ts`. In a child's Historie, an unsigned row said only "Admin", standing in for the status: it now shows "Unterschrift ausstehend" (on live rows; a deleted version waits for nothing) next to "Von der Verwaltung", which keeps saying who made that version (an admin's new entry, correction or restore: a Schulbegleiter signs on saving).
+- **Why:** Say what the status really means: a signature is there or not. The same state had three names: "Signiert" in the Schulbegleiter's day view, "Unterschrieben" in the admin's views, and "Bestätigung ausstehend" for the open state.
+- **Status:** Built (#644).
 
 ### No `it.fails`: a bug's test ships with its fix
 

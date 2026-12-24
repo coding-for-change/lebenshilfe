@@ -1,5 +1,6 @@
 import { MONTHS_LONG, parseIsoDate } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
+import { formatEntryDayAndTime } from "@/lib/utils";
 import { HANDOVER_OUTDATED } from "@/features/timesheet/handover-as-shown";
 import {
   expect,
@@ -109,14 +110,20 @@ test("the month is handed over once the correction is signed, and is locked then
     .getByRole("list", { name: "Arbeitseinträge" })
     .getByRole("listitem");
   await expect(entry).toContainText(corrected);
-  await expect(entry).toContainText("Signiert");
+  await expect(entry).toContainText("Unterschrieben");
   await expect(entry.getByRole("button", { name: "Löschen" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Neuer Eintrag" })).toHaveCount(
     0,
   );
 
-  // The tab from before tries the delete: the server refuses it.
+  // The tab from before tries the delete. The app asks first and names the
+  // entry; then the server refuses it.
   await staleEntry.getByRole("button", { name: "Löschen" }).click();
+  const question = earlier.getByRole("dialog", { name: "Eintrag löschen?" });
+  await expect(question).toHaveAccessibleDescription(
+    `Eintrag bei ${CHILD_NAME} am ${formatEntryDayAndTime(date, SCHOOL_DAY.startTime, "13:00")} löschen?`,
+  );
+  await question.getByRole("button", { name: "Löschen" }).click();
   await expect(earlier.getByText(MONTH_LOCKED)).toBeVisible();
 
   // A new entry for another day of the month, from today's form: refused.

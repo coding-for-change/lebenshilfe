@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { weekdayIndex } from "@/lib/dates";
+import { uncheckedVertretungMatchChildIds } from "@/lib/unchecked-match";
 import { lockProfileForPlan } from "./assignments";
 
 export async function listVertretungenForChild(childId: string) {
@@ -164,15 +165,23 @@ export async function replaceVertretungBlocksOnWeekday(
   });
 }
 
+/**
+ * The given children with a Vertretung for userId on the date, except those
+ * whose Vertretung that day comes from a typed name's match an admin has
+ * not checked yet (uncheckedVertretungMatchChildIds).
+ */
 export async function getVertretungCoverage(
   userId: string,
   childIds: string[],
   date: Date,
 ): Promise<Set<string>> {
   if (childIds.length === 0) return new Set();
-  const rows = await prisma.childVertretung.findMany({
-    where: { substituteProfile: { userId }, childId: { in: childIds }, date },
-    select: { childId: true },
-  });
-  return new Set(rows.map((r) => r.childId));
+  const [rows, unchecked] = await Promise.all([
+    prisma.childVertretung.findMany({
+      where: { substituteProfile: { userId }, childId: { in: childIds }, date },
+      select: { childId: true },
+    }),
+    uncheckedVertretungMatchChildIds(prisma, userId, date),
+  ]);
+  return new Set(rows.map((r) => r.childId).filter((id) => !unchecked.has(id)));
 }

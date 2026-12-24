@@ -59,7 +59,7 @@ import { formatIsoDateUtc } from "@/lib/utils";
 import { UserError } from "@/lib/action-result";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
-import { isOpenCorrection } from "./open-correction";
+import { isOpenCorrection } from "@/lib/open-correction";
 import {
   CONFIRMATION_OUTDATED,
   entriesAwaitingConfirmationMessage,

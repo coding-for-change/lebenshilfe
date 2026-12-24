@@ -37,7 +37,7 @@ import { TabWoche } from "./tab-woche";
 import { TabMonat } from "./tab-monat";
 import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
-import { isOpenCorrection } from "../open-correction";
+import { isOpenCorrection } from "@/lib/open-correction";
 import { entryVersion } from "@/lib/entry-version";
 import {
   hourInBerlin,

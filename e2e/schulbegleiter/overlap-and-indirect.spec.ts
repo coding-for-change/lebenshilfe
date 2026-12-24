@@ -74,7 +74,7 @@ test("an overlapping Direkt entry is refused, and an indirect service with a not
     .getByRole("listitem")
     .filter({ hasText: `Indirekt — ${CHILD_NAME}` });
   await expect(indirect).toContainText("13:00–14:00");
-  await expect(indirect).toContainText("Signiert");
+  await expect(indirect).toContainText("Unterschrieben");
   await expect(indirect).toContainText("Gespräch mit der Klassenlehrerin");
   await expect(
     entries

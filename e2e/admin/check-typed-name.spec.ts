@@ -56,7 +56,7 @@ async function expectAssigned(phone: Page, workDay: string, childName: string) {
     .getByRole("listitem")
     .filter({ hasText: childName });
   await expect(entry).toContainText("13:00–14:00");
-  await expect(entry).toContainText("Signiert");
+  await expect(entry).toContainText("Unterschrieben");
 }
 
 /** The matched row in Handlungsbedarf, with what tells the child apart. */

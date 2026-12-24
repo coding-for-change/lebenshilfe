@@ -1,7 +1,12 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProblemFlag } from "../schemas";
+import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../tests/confirm-dialog";
 
 // The Krankheitsfälle and Weitere Fälle of /admin/handlungsbedarf, since the
 // page also shows days before today (decided 2026-12-21): what happened on
@@ -193,10 +198,6 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
     vi.mocked(toast.error).mockClear();
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   /** Cem Demir's work for Mia on her sick day, with times or without. */
   function workOnSickDay(
     date: string,
@@ -256,9 +257,12 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
     expect(document.body.textContent).not.toMatch(/WORK/);
   });
 
+  // The question is the app's own dialog, never the browser's box (decided
+  // 2026-12-24).
+  const QUESTION = "Arbeitszeit löschen?";
+
   it("deletes the entry after asking, and says so", async () => {
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(
       <SickFlagsList
         flags={[workOnSickDay(TODAY, { workStart: "08:00", workEnd: "12:00" })]}
@@ -271,14 +275,18 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
       screen.getByRole("button", { name: "Arbeitszeit löschen" }),
     );
 
-    expect(ask).toHaveBeenCalledWith(
+    const question = await findQuestion(QUESTION);
+    expect(questionText(question)).toBe(
       "Arbeitszeit von Cem Demir bei Mia Beispiel am Mo 21.12.2026, 08:00–12:00 wirklich löschen?",
     );
+    expect(remove).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Arbeitszeit gelöscht."),
     );
     expect(remove).toHaveBeenCalledWith("e1");
     expect(toast.error).not.toHaveBeenCalled();
+    await waitFor(() => expect(question).not.toBeInTheDocument());
   });
 
   // Decided 2026-12-22: the question names whose entry it is, the child, the
@@ -286,7 +294,6 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
   // delete. The items themselves stay as they are.
   it("asks about the entry of the item clicked: Schulbegleiter, child, day and time", async () => {
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
     const friday = "2026-12-18";
     render(
       <SickFlagsList
@@ -311,11 +318,14 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
       within(second).getByRole("button", { name: "Arbeitszeit löschen" }),
     );
 
-    expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask).toHaveBeenCalledWith(
+    const question = await findQuestion(QUESTION);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(questionText(question)).toBe(
       "Arbeitszeit von Dora Engel bei Leo Probe am Fr 18.12.2026, 13:00–15:30 wirklich löschen?",
     );
-    expect(remove).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("e2"));
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -325,7 +335,6 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
     "asks without times for an entry with %s, as its item says Arbeitszeit",
     async (_, times) => {
       const user = userEvent.setup();
-      const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
       render(
         <SickFlagsList
           flags={[workOnSickDay(TODAY, times)]}
@@ -338,16 +347,15 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
         screen.getByRole("button", { name: "Arbeitszeit löschen" }),
       );
 
-      expect(ask).toHaveBeenCalledWith(
+      expect(questionText(await findQuestion(QUESTION))).toBe(
         "Arbeitszeit von Cem Demir bei Mia Beispiel am Mo 21.12.2026 wirklich löschen?",
       );
       expect(remove).not.toHaveBeenCalled();
     },
   );
 
-  it("deletes nothing when the admin says no, and shows a refusal", async () => {
+  it("deletes nothing when the admin cancels, and shows a refusal with the question still open", async () => {
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(
       <SickFlagsList
         flags={[workOnSickDay(TODAY, { workStart: "08:00", workEnd: "12:00" })]}
@@ -358,13 +366,18 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
     const button = screen.getByRole("button", { name: "Arbeitszeit löschen" });
 
     await user.click(button);
+    const cancelled = await findQuestion(QUESTION);
+    await answer(user, cancelled, "Abbrechen");
+    await waitFor(() => expect(cancelled).not.toBeInTheDocument());
     expect(remove).not.toHaveBeenCalled();
 
-    ask.mockReturnValue(true);
     remove.mockResolvedValue({ ok: false, error: "Nein." });
     await user.click(button);
+    const refused = await findQuestion(QUESTION);
+    await answer(user, refused, "Löschen");
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Nein."));
     expect(toast.success).not.toHaveBeenCalled();
+    expect(refused).toBeInTheDocument();
   });
 });
 

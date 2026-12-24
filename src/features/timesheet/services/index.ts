@@ -39,7 +39,18 @@ export async function getAssignedChildren(userId: string) {
   // first.
   const rows = await prisma.childAssignment.findMany({
     where: { profile: { userId } },
-    include: { child: true },
+    // Only the fields its callers use, by name (AGENTS.md section 3).
+    select: {
+      child: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          vorviertelstunde: true,
+          nachviertelstunde: true,
+        },
+      },
+    },
     orderBy: [
       { child: { firstName: "asc" } },
       { child: { lastName: "asc" } },

@@ -3,10 +3,12 @@
  *
  * The Schulbegleiter types the child's name, prefilled with the child they
  * support that day. When the name is that of a child they already see that
- * day (one with a Zuweisung, or with a Vertretung planned for them on the
- * day), the form asks whether that child is meant (src/lib/own-child-answer.ts,
- * decided 2026-12-24). VertretungRequestsFacade.decideTypedName reads the
- * answer against their own children of the day:
+ * day (childrenSeenOnDay: one with a Zuweisung, on any weekday, or with a
+ * Vertretung planned for them on the day that they see), the form asks
+ * whether that child is meant (src/lib/own-child-answer.ts, decided
+ * 2026-12-24). VertretungRequestsFacade.decideTypedName reads the answer
+ * against those children, the same ones indirect service by a child's id is
+ * saved for (createTimesheetEvent, decided 2026-12-24):
  *  - "Ja" for one of them → the INDIRECT event is created at once for it
  *    (createTimesheetEvent), as it always was. An answer for a child they
  *    don't see under that name is refused, and nothing is stored.
@@ -23,6 +25,7 @@
  * name is that of a child (decided 2026-12-23).
  */
 
+import { parseIsoDate } from "@/lib/dates";
 import {
   CreateIndirectByNameSchema,
   type CreateIndirectByNameInput,
@@ -30,6 +33,7 @@ import {
 import type { CreateByNameResult } from "@/features/vertretung-requests/schemas";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { createTimesheetEvent } from "./create-timesheet-event";
+import { childrenSeenOnDay } from "./get-assigned-children";
 import type { AuditActor } from "@/lib/audit";
 
 export type CreateIndirectByNameResult = CreateByNameResult;
@@ -40,9 +44,8 @@ export async function createIndirectEventByName(
 ): Promise<CreateIndirectByNameResult> {
   const parsed = CreateIndirectByNameSchema.parse(input);
 
-  const decision = await VertretungRequestsFacade.decideTypedName(
-    actor.userId,
-    parsed.date,
+  const decision = VertretungRequestsFacade.decideTypedName(
+    await childrenSeenOnDay(actor.userId, parseIsoDate(parsed.date)),
     parsed.childNameText,
     parsed.ownChildAnswer,
   );

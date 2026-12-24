@@ -31,6 +31,7 @@ import {
   type SickDayInput,
   type UpdateSickDayInput,
   CHILD_DELETION_CONFIRMATION_MISMATCH,
+  CHILD_NOT_ASSIGNED,
   CHILD_NOT_FOUND,
   DeleteChildSchema,
   matchesChildDeletionConfirmation,
@@ -123,6 +124,7 @@ import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { updatedAtOf } from "@/lib/entry-version";
+import { isOpenCorrection } from "@/lib/open-correction";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
@@ -706,12 +708,6 @@ export const ChildrenFacade = {
     return findChildById(id);
   },
 
-  async assertChildExists(childId: string) {
-    if (!(await childExists(childId))) {
-      throw new UserError("Kind nicht gefunden.");
-    }
-  },
-
   /**
    * A new child. Its school and cost bearer must still exist: one deleted
    * since the form was opened, or at that moment, is refused with a message
@@ -1109,7 +1105,7 @@ export const ChildrenFacade = {
       (id) => !coveredByVertretung.has(id),
     );
     if (stillUncovered.length > 0) {
-      throw new UserError("Ein Kind ist diesem Konto nicht zugewiesen.");
+      throw new UserError(CHILD_NOT_ASSIGNED);
     }
   },
 
@@ -1471,7 +1467,7 @@ export const ChildrenFacade = {
   async findCorrectionsToTakeBack(events: Event[]) {
     const candidates = new Map<string, Event>();
     for (const event of events) {
-      if (!event.deleted && !event.signatureKey && event.replacesEventId) {
+      if (isOpenCorrection(event)) {
         candidates.set(event.id, event);
       }
     }

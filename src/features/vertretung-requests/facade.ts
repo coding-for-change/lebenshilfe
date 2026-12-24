@@ -175,12 +175,14 @@ async function assertNoSchoolHoliday(childId: string, date: Date, db?: Db) {
 
 /**
  * The children the Schulbegleiter sees anyway whose name the typed one is:
- * those with a Vertretung planned for them that day (`planned`), and those
- * they support with a Zuweisung, on any weekday. The entry form asks about
- * these children, from what the start page holds (src/lib/own-child-answer.ts),
- * and only these count, so whether the typed name is also that of another
- * child never changes what the Schulbegleiter is asked or gets back (decided
- * 2026-12-23 and 2026-12-24).
+ * those with a Vertretung planned for them that day that they see
+ * (`planned`), and those they support with a Zuweisung, on any weekday. The
+ * entry form asks about these children, from what the start page holds
+ * (src/lib/own-child-answer.ts), and only these count, so whether the typed
+ * name is also that of another child never changes what the Schulbegleiter
+ * is asked or gets back (decided 2026-12-23 and 2026-12-24). The Vertretung
+ * route works these out itself; indirect service gets the same set from its
+ * caller (childrenSeenOnDay, see the facade's decideTypedName).
  */
 async function ownChildrenNamed(
   nameText: string,
@@ -212,10 +214,14 @@ async function ownChildrenNamed(
 const ANSWER_OUT_OF_DATE =
   "Die Auswahl des Kindes passt nicht mehr. Bitte laden Sie die Seite neu und versuchen Sie es erneut.";
 
+/** One of the Schulbegleiter's children of the day with the typed name. */
+type OwnChild = { childId: string };
+
 /**
  * What a submission by a typed name does (decided 2026-12-24):
  * - "own": "Ja" for one of the Schulbegleiter's children of that day with
- *   the name (ownChildrenNamed). The entry is saved for it, as it always was.
+ *   the name (ownChildrenNamed for a Vertretung, childrenSeenOnDay for
+ *   indirect service). The entry is saved for it, as it always was.
  *   An answer for any other child is refused before anything is stored.
  * - "open": "Nein, ein anderes Kind", or no answer for a name of one of
  *   their children (the page was out of date, or the date lies outside
@@ -226,18 +232,17 @@ const ANSWER_OUT_OF_DATE =
  *   before.
  * The Schulbegleiter gets the same answer for "open" and "byName".
  */
-export type TypedNameDecision =
-  | { kind: "own"; childId: string; planned: boolean }
-  | { kind: "open" }
-  | { kind: "byName" };
+export type TypedNameDecision<C extends OwnChild = OwnChild> =
+  ({ kind: "own" } & C) | { kind: "open" } | { kind: "byName" };
 
-async function decideTypedName(
-  substituteUserId: string,
-  date: Date,
-  nameText: string,
+/**
+ * The decision (TypedNameDecision) from the answer and `own`, the
+ * Schulbegleiter's children of that day with the typed name.
+ */
+function decideFromAnswer<C extends OwnChild>(
+  own: C[],
   answer: OwnChildAnswer | undefined,
-): Promise<TypedNameDecision> {
-  const own = await ownChildrenNamed(nameText, substituteUserId, date);
+): TypedNameDecision<C> {
   if (answer?.answer === "yes") {
     const chosen = own.find((c) => c.childId === answer.childId);
     if (!chosen) throw new UserError(ANSWER_OUT_OF_DATE);
@@ -702,10 +707,8 @@ export const VertretungRequestsFacade = {
     // (school-assistants signatureFolderPrefixes).
     const signatureKey = `signatures/vertretung-requests/${substituteUserId}/${randomUUID()}.png`;
 
-    const decision = await decideTypedName(
-      substituteUserId,
-      date,
-      parsed.childNameText,
+    const decision = decideFromAnswer(
+      await ownChildrenNamed(parsed.childNameText, substituteUserId, date),
       parsed.ownChildAnswer,
     );
     if (decision.kind === "own") {
@@ -913,22 +916,24 @@ export const VertretungRequestsFacade = {
   },
 
   /**
-   * What a submission by a typed name does, from the Schulbegleiter's answer
-   * to the form's question and their own children of that day with the name
-   * (TypedNameDecision). Refuses an answer for a child they don't see under
-   * that name that day. The indirect service by name asks it
-   * (createIndirectEventByName); create() asks it itself.
+   * What indirect service by a typed name does (TypedNameDecision), from the
+   * Schulbegleiter's answer to the form's question and `childrenOfDay`, the
+   * children they see that day. The caller, createIndirectEventByName, takes
+   * these from childrenSeenOnDay, the list indirect service by a child's id
+   * is checked against too, so both routes save at once for the same
+   * children (decided 2026-12-24). Refuses an answer for a child that isn't
+   * among them under the name. create() decides a Vertretung's name itself,
+   * from the same children (ownChildrenNamed).
    */
-  async decideTypedName(
-    substituteUserId: string,
-    isoDate: string,
+  decideTypedName(
+    childrenOfDay: { id: string; firstName: string; lastName: string }[],
     nameText: string,
     answer: OwnChildAnswer | undefined,
-  ) {
-    return decideTypedName(
-      substituteUserId,
-      parseIsoDate(isoDate),
-      nameText,
+  ): TypedNameDecision {
+    return decideFromAnswer(
+      childrenOfDay
+        .filter((child) => isChildNamed(child, nameText))
+        .map((child) => ({ childId: child.id })),
       answer,
     );
   },

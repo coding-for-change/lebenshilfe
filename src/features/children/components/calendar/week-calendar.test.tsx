@@ -2751,6 +2751,46 @@ describe("choose, then tap", () => {
     expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
   });
 
+  // "Zeit eingeben" stays where a day has blocks but nothing to tap: here
+  // a Vertretung covers all of Monday's Stundenplan.
+  it("offers “Zeit eingeben” on a day whose blocks have nothing to tap, and saves the time typed", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00")],
+      assignments: [MONDAY_ZUWEISUNG],
+      vertretungen: [vertretung("2026-10-19")],
+    });
+
+    await user.click(
+      desktopDay(desktop, "Mo").getByRole("button", { name: ADD }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Zuweisung" }));
+    await user.click(screen.getByRole("combobox"));
+    await user.click(
+      await screen.findByRole("option", { name: "Testperson Zwei" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Zuweisung für Testperson Zwei: An diesem Tag gibt es keinen Abschnitt zum Antippen.",
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: "Stundenplan für diesen Tag anlegen",
+      }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Zeit eingeben" }));
+    await user.click(await screen.findByRole("button", { name: "Anlegen" }));
+    await waitFor(() =>
+      expect(actions.changeAssignmentAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          childId: CHILD_ID,
+          profileId: "profile-2",
+          date: "2026-10-19",
+        }),
+      ),
+    );
+  });
+
   it("assigns the person chosen to the section tapped, for that Monday, and ends the banner", async () => {
     const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, DATA);
 

@@ -1099,6 +1099,34 @@ describe("SchoolAssistantCalendar", () => {
       ).not.toBeInTheDocument();
     });
 
+    // The child's day as loaded has no block (its Stundenplan changed
+    // since the list was loaded): a Zuweisung has nothing to attach to, so
+    // the banner says so, with the link, and offers no "Zeit eingeben".
+    it("says in the banner that the child has no Stundenplan that day when the day loads without a block", async () => {
+      planning.getChildDayAction.mockResolvedValue({
+        ok: true,
+        data: childDay("lena", "Lena Fischer", { blocks: [] }),
+      });
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+
+      await add(user, desktop, "Montag", "Zuweisung", "Lena Fischer");
+      await waitFor(() =>
+        expect(screen.getByRole("status")).toHaveTextContent(
+          "Zuweisung für Anna Schmidt: An diesem Tag hat Lena Fischer keinen Stundenplan.",
+        ),
+      );
+      expect(
+        screen.getByText("Eine Zuweisung braucht einen Stundenplan."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Stundenplan von Lena Fischer" }),
+      ).toHaveAttribute("href", "/admin/children?childId=lena&tab=calendar");
+      expect(
+        screen.queryByRole("button", { name: "Zeit eingeben" }),
+      ).toBeNull();
+    });
+
     // Lena is sick on Tuesday: nothing is planned, so nothing to tap; "Zeit
     // eingeben" opens the times, and "ja" for that day only would be
     // refused on save, so the form says so up front.

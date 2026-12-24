@@ -373,6 +373,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describeInEachTimeZone("KinderWeekCalendar", () => {
@@ -657,8 +658,14 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       { substituteProfileId: "profile-2", startTime: null, endTime: null },
     );
 
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
     await user.click(chip);
-    await user.click(await screen.findByRole("button", { name: "Löschen" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Vertretung löschen" }),
+    );
     expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
       "vertretung-2026-10-26",
     );

@@ -526,8 +526,9 @@ function VertretungChip({
 }
 
 /**
- * "Vertretung bearbeiten": who stands in and when, or delete it; below, the
- * substitute's entries of the day, each with "Löschen". Used by the
+ * "Vertretung bearbeiten": who stands in and when, or "Vertretung löschen"
+ * (after a question); below, "Einträge an diesem Tag": the substitute's
+ * entries, each with "Löschen", as in "Zuweisung bearbeiten". Used by the
  * Vertretung's section in a block and by its chip.
  */
 export function VertretungForm({
@@ -588,6 +589,14 @@ export function VertretungForm({
   }
 
   async function handleDelete() {
+    // Asks first, like deleting an entry below it.
+    if (
+      !confirm(
+        `Vertretung von ${vertretung.substituteUserName} für ${vertretung.replacedUserName} löschen?`,
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       await runAction(deleteVertretungAction(vertretung.id));
@@ -639,7 +648,7 @@ export function VertretungForm({
           onClick={handleDelete}
           disabled={busy}
         >
-          Löschen
+          Vertretung löschen
         </Button>
         <Button
           type="button"
@@ -653,6 +662,9 @@ export function VertretungForm({
 
       {entries.length > 0 ? (
         <div className="border-t pt-2">
+          <div className="mb-1 text-xs text-muted-foreground">
+            Einträge an diesem Tag
+          </div>
           <EntryList
             entries={entries}
             onDelete={deleteEntry}

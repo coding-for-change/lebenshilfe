@@ -381,6 +381,33 @@ describe("a Vertretung's section", () => {
     );
   });
 
+  it("lists the substitute's entries under their own heading, apart from “Vertretung löschen”", async () => {
+    const { user } = renderButton(
+      section({
+        kind: "substitute",
+        name: "Mira Albers",
+        profileId: "profile-mira",
+        userId: "user-mira",
+        assignmentId: null,
+        vertretungId: VERTRETUNG.id,
+      }),
+      context({
+        entries: [{ ...ENTRY, userId: "user-mira", userName: "Mira Albers" }],
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Vertretung Mira Albers 08:00–10:00",
+      }),
+    );
+    const panel = within(await screen.findByRole("dialog"));
+    expect(
+      panel.getByRole("button", { name: "Vertretung löschen" }),
+    ).toBeInTheDocument();
+    expect(panel.getByText("Einträge an diesem Tag")).toBeInTheDocument();
+  });
+
   it("asks to reload when the Vertretung is gone meanwhile", async () => {
     const { user } = renderButton(
       section({

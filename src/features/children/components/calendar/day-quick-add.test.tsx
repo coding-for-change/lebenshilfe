@@ -259,6 +259,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 /** A Zuweisung window of the day. */
@@ -1365,14 +1366,21 @@ describe("DayQuickAddSection", () => {
       expect(onChanged).not.toHaveBeenCalled();
     });
 
-    it("deletes a Vertretung from its popover", async () => {
+    it("deletes a Vertretung from its popover once the admin confirms", async () => {
+      const confirm = vi.fn(() => true);
+      vi.stubGlobal("confirm", confirm);
       const { user, onChanged } = renderDay({
         vertretungen: [vertretungBlock()],
       });
 
       await user.click(vertretungChip("Testperson Eins"));
-      await user.click(await screen.findByRole("button", { name: "Löschen" }));
+      await user.click(
+        await screen.findByRole("button", { name: "Vertretung löschen" }),
+      );
 
+      expect(confirm).toHaveBeenCalledWith(
+        "Vertretung von Testperson Zwei für Testperson Eins löschen?",
+      );
       expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
         "vertretung-profile-1-whole",
       );
@@ -1380,6 +1388,25 @@ describe("DayQuickAddSection", () => {
       expect(toast.success).toHaveBeenCalledWith("Vertretung entfernt.");
       expect(actions.updateVertretungAction).not.toHaveBeenCalled();
     });
+  });
+
+  // A "Löschen" for the Vertretung right above the entries' own (review of
+  // the calendar feedback): it is named for what it deletes, and asks.
+  it("deletes no Vertretung when the question is cancelled", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    const { user, onChanged } = renderDay({
+      vertretungen: [vertretungBlock()],
+    });
+
+    await user.click(vertretungChip("Testperson Eins"));
+    await user.click(
+      await screen.findByRole("button", { name: "Vertretung löschen" }),
+    );
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(actions.deleteVertretungAction).not.toHaveBeenCalled();
+    expect(onChanged).not.toHaveBeenCalled();
   });
 
   describe("sick day", () => {

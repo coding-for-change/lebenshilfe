@@ -203,10 +203,12 @@ const BY_ADMIN_LABEL = "Von der Verwaltung";
  * The question before a delete. It names whose entry it is, the day and the
  * time, so the admin sees which of two similar rows goes, and what a restore
  * would bring back: a signed work or indirect entry comes back without its
- * signature. Deleting an open correction leaves the signed entry it replaced
- * withdrawn, which then comes back only without its signature too; where
- * "Korrektur zurücknehmen" would bring it back signed, the question says so,
- * like the admin's list of a Schulbegleiter's sick days.
+ * signature. Deleting an open correction leaves the entry it replaced
+ * withdrawn, and a restore of that entry brings it back without a signature
+ * too; where "Korrektur zurücknehmen" would bring it back signed, the question
+ * says so, like the admin's list of a Schulbegleiter's sick days. (Restoring
+ * the deleted correction and then taking it back also does that; the help
+ * explains it, the question stays short.)
  */
 function deleteQuestion(e: WorkEvent): RestoreQuestion {
   const when = formatEntryDayAndTime(e.date, e.startTime, e.endTime);
@@ -216,7 +218,7 @@ function deleteQuestion(e: WorkEvent): RestoreQuestion {
       : "";
     return {
       title: "Korrektur löschen?",
-      description: `Korrektur von ${e.userName} am ${when} löschen? Der ursprüngliche, unterschriebene Eintrag bleibt dabei zurückgezogen und lässt sich danach nur ohne Unterschrift wiederherstellen.${takeBack}`,
+      description: `Korrektur von ${e.userName} am ${when} löschen? Der ursprüngliche Eintrag bleibt dabei zurückgezogen. Stellen Sie ihn wieder her, kommt er ohne Unterschrift zurück.${takeBack}`,
     };
   }
   const restore = losesSignatureOnRestore(e)

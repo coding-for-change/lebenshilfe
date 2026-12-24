@@ -347,7 +347,7 @@ describe("TabHistory: deleting an entry", () => {
     await waitFor(() => expect(deleteEntry).toHaveBeenCalledWith("tuesday"));
   });
 
-  it("says that deleting an open correction leaves the signed original withdrawn, and points to the take-back", async () => {
+  it("says that deleting an open correction leaves the original withdrawn, and points to the take-back", async () => {
     showHistory([
       liveEntry({
         id: "correction",
@@ -362,7 +362,7 @@ describe("TabHistory: deleting an entry", () => {
     const question = await findQuestion("Korrektur löschen?");
 
     expect(questionText(question)).toBe(
-      "Korrektur von Sam Muster am Mo 02.11.2026, 08:00–13:00 löschen? Der ursprüngliche, unterschriebene Eintrag bleibt dabei zurückgezogen und lässt sich danach nur ohne Unterschrift wiederherstellen. Soll er mit seiner Unterschrift wieder gelten, nehmen Sie die Korrektur stattdessen zurück („Korrektur zurücknehmen“).",
+      "Korrektur von Sam Muster am Mo 02.11.2026, 08:00–13:00 löschen? Der ursprüngliche Eintrag bleibt dabei zurückgezogen. Stellen Sie ihn wieder her, kommt er ohne Unterschrift zurück. Soll er mit seiner Unterschrift wieder gelten, nehmen Sie die Korrektur stattdessen zurück („Korrektur zurücknehmen“).",
     );
     await answer(userEvent, question, "Löschen");
     await waitFor(() => expect(deleteEntry).toHaveBeenCalledWith("correction"));
@@ -381,7 +381,7 @@ describe("TabHistory: deleting an entry", () => {
     );
 
     expect(questionText(await findQuestion("Korrektur löschen?"))).toBe(
-      "Korrektur von Sam Muster am Mo 02.11.2026, 08:00–13:00 löschen? Der ursprüngliche, unterschriebene Eintrag bleibt dabei zurückgezogen und lässt sich danach nur ohne Unterschrift wiederherstellen.",
+      "Korrektur von Sam Muster am Mo 02.11.2026, 08:00–13:00 löschen? Der ursprüngliche Eintrag bleibt dabei zurückgezogen. Stellen Sie ihn wieder her, kommt er ohne Unterschrift zurück.",
     );
   });
 

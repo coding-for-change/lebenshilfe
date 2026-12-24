@@ -400,6 +400,72 @@ describeDb("school assistants: calendar week", () => {
     expect(week.children.flatMap((c) => c.days)).toEqual([]);
   });
 
+  // Decided 2026-12-24: the Schulbegleiter's calendar shows the child's
+  // Stundenplan faint behind, and their weekly Zuweisung where a change for
+  // that day took it away, to add back.
+  it("sends the child's lessons, and the weekly time a change for the day took away, also for a day taken away entirely", async () => {
+    const { profile } = await createSchoolAssistant();
+    const lena = await createChild({ firstName: "Lena", lastName: "Fischer" });
+    for (const weekday of [0, 1, 3]) {
+      await createSchedule(lena.id, {
+        weekday,
+        startTime: "08:00",
+        endTime: "12:00",
+      });
+      await assign(lena.id, profile.id, weekday);
+    }
+    // Tuesday 09–10 for that day only; Thursday taken away for that day.
+    await prisma.assignmentDay.create({
+      data: {
+        childId: lena.id,
+        profileId: profile.id,
+        date: new Date("2026-11-17T00:00:00.000Z"),
+        blocks: { create: { startTime: "09:00", endTime: "10:00" } },
+      },
+    });
+    await prisma.assignmentDay.create({
+      data: {
+        childId: lena.id,
+        profileId: profile.id,
+        date: new Date("2026-11-19T00:00:00.000Z"),
+      },
+    });
+    actAs(admin);
+
+    const week = ok(await getSchoolAssistantWeekAction(profile.id, MONDAY));
+
+    const lessons = [{ start: "08:00", end: "12:00" }];
+    expect(week.children[0].days).toEqual([
+      {
+        date: MONDAY,
+        planned: [{ start: "08:00", end: "12:00", vertretung: false }],
+        replaced: false,
+        timeUnknown: false,
+        lessons,
+        regular: [],
+      },
+      {
+        date: "2026-11-17",
+        planned: [{ start: "09:00", end: "10:00", vertretung: false }],
+        replaced: false,
+        timeUnknown: false,
+        lessons,
+        regular: [
+          { start: "08:00", end: "09:00" },
+          { start: "10:00", end: "12:00" },
+        ],
+      },
+      {
+        date: "2026-11-19",
+        planned: [],
+        replaced: false,
+        timeUnknown: false,
+        lessons,
+        regular: [{ start: "08:00", end: "12:00" }],
+      },
+    ]);
+  });
+
   it("refuses an unknown Schulbegleiter and an impossible date", async () => {
     const { profile } = await createSchoolAssistant();
     actAs(admin);

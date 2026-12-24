@@ -64,6 +64,13 @@ export type SerializedSchoolAssistantWeek = {
       replaced: boolean;
       /** The child has no Stundenplan that says when. */
       timeUnknown: boolean;
+      /** The child's Stundenplan that date (drawn faint behind). */
+      lessons: { start: string; end: string }[];
+      /**
+       * Time of their weekly Zuweisung that a change for that day took away
+       * (a ghost with "Wieder hinzufügen").
+       */
+      regular: { start: string; end: string }[];
     }[];
     /** Times someone else reported a Vertretung for (their entry). */
     reported: { date: string; startTime: string; endTime: string }[];

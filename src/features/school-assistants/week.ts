@@ -9,18 +9,24 @@ import {
 import { pastUntilFor } from "@/lib/calendar-fill";
 import { TIME_UNKNOWN } from "@/lib/assignments";
 import { weekdayOfIso } from "@/lib/schedule";
+import { holidayTitle } from "@/components/calendar/holiday-title";
 import type { SerializedSchoolAssistantWeek } from "./serialize";
 
 /**
  * Week model of the admin's calendar of one Schulbegleiter,
  * with the same look as the child calendar (`@/lib/calendar-fill`):
- * - planned: the time the shared cover rules (`@/lib/assignments`) give this
- *   Schulbegleiter with each child, as assigned or as substitute;
- * - entries outside the planned time are separate red boxes.
+ * - planned: one block per Zuweisung (or Vertretung) and Stundenplan block,
+ *   the time the shared cover rules (`@/lib/assignments`) give this
+ *   Schulbegleiter with each child, with the child's name;
+ * - the child's Stundenplan of the day, faint behind (`lessons`);
+ * - their weekly Zuweisung where a change for that day took it away, as a
+ *   ghost to add back (`ghosts`, decided 2026-12-24);
+ * - entries outside the planned time are separate violet boxes (Überstunden).
  * Nothing is planned for a child on its holidays or sick days, or when
- * someone else covers it; those show as notes in the day header. When the
- * Schulbegleiter is sick, the day is red and their blocks stay, greyed out;
- * time they recorded all the same keeps its colour.
+ * someone else covers it; those show as chips in the day header (icon and
+ * the child's name). When the Schulbegleiter is sick, the day is warm grey
+ * and their blocks stay, greyed out; time they recorded all the same keeps
+ * its colour.
  */
 
 export type SbEntry = Span & {
@@ -49,9 +55,21 @@ export type SbExtraBox = Span & {
   entries: SbEntry[];
 };
 
+/** A chip of the day head: short `text`, the full wording in `title`. */
 export type SbNote = {
   kind: "holiday" | "sick" | "replaced" | "self-sick" | "time-unknown";
   text: string;
+  title: string;
+};
+
+/** A child's Stundenplan block, faint behind the day's blocks. */
+export type SbLesson = Span & { key: string; childName: string };
+
+/** Their weekly Zuweisung time a change for that day took away. */
+export type SbGhost = Span & {
+  key: string;
+  childId: string;
+  childName: string;
 };
 
 export type SbDay = {
@@ -59,12 +77,15 @@ export type SbDay = {
   weekday: number;
   planBoxes: SbPlanBox[];
   extraBoxes: SbExtraBox[];
+  lessons: SbLesson[];
+  ghosts: SbGhost[];
   notes: SbNote[];
   /**
-   * Column tint: the Schulbegleiter is sick, or every child of the day has
-   * holidays. A sick child is only a note: there may be others that day.
+   * Column tint: the Schulbegleiter is sick ("sbSick", warm grey), or every
+   * child of the day has holidays. A sick child is only a chip: there may be
+   * others that day.
    */
-  tint: "holiday" | "sick" | null;
+  tint: "holiday" | "sbSick" | null;
 };
 
 function addDaysIso(iso: string, n: number): string {
@@ -96,7 +117,17 @@ export function buildSchoolAssistantWeek(
       weekday,
       planBoxes: [],
       extraBoxes: [],
-      notes: selfSick ? [{ kind: "self-sick", text: "Krank" }] : [],
+      lessons: [],
+      ghosts: [],
+      notes: selfSick
+        ? [
+            {
+              kind: "self-sick",
+              text: "Schulbegleiter krank",
+              title: "Schulbegleiter krank",
+            },
+          ]
+        : [],
       tint: null,
     };
     // Why each child of the day has nothing planned (for the column tint).
@@ -110,20 +141,32 @@ export function buildSchoolAssistantWeek(
         (h) => date >= h.startDate && date <= h.endDate,
       );
       const absent = child.absenceDates.includes(date);
-      if (planDay) {
+      // Only their weekly time, taken away for this day: nothing planned.
+      const onlyGhost =
+        planDay !== undefined &&
+        planDay.planned.length === 0 &&
+        !planDay.replaced &&
+        !planDay.timeUnknown;
+      if (planDay && !onlyGhost) {
         if (absent) {
-          day.notes.push({ kind: "sick", text: `${child.name} krank` });
+          day.notes.push({
+            kind: "sick",
+            text: child.name,
+            title: `Kind krank: ${child.name}`,
+          });
           reasons.push("sick");
         } else if (holiday) {
           day.notes.push({
             kind: "holiday",
-            text: `Ferien · ${child.name}`,
+            text: child.name,
+            title: `${holidayTitle(holiday)}: ${child.name}`,
           });
           reasons.push("holiday");
         } else if (planDay.replaced) {
           day.notes.push({
             kind: "replaced",
             text: `${child.name}: vertreten`,
+            title: `${child.name}: vertreten`,
           });
           reasons.push("replaced");
         } else {
@@ -132,8 +175,28 @@ export function buildSchoolAssistantWeek(
             day.notes.push({
               kind: "time-unknown",
               text: `${child.name}: ${TIME_UNKNOWN}`,
+              title: `${child.name}: ${TIME_UNKNOWN}`,
             });
           }
+        }
+      }
+      if (planDay && !absent && !holiday) {
+        for (const l of planDay.lessons) {
+          day.lessons.push({
+            key: `${child.id}:lesson:${l.start}`,
+            start: l.start,
+            end: l.end,
+            childName: child.name,
+          });
+        }
+        for (const g of planDay.regular) {
+          day.ghosts.push({
+            key: `${child.id}:ghost:${g.start}`,
+            start: g.start,
+            end: g.end,
+            childId: child.id,
+            childName: child.name,
+          });
         }
       }
 
@@ -155,7 +218,11 @@ export function buildSchoolAssistantWeek(
         ),
       );
       if (planned.length > 0 && stillPlanned.length === 0) {
-        day.notes.push({ kind: "replaced", text: `${child.name}: vertreten` });
+        day.notes.push({
+          kind: "replaced",
+          text: `${child.name}: vertreten`,
+          title: `${child.name}: vertreten`,
+        });
       }
 
       const entries: SbEntry[] = data.entries
@@ -219,7 +286,7 @@ export function buildSchoolAssistantWeek(
     }
 
     if (selfSick) {
-      day.tint = "sick";
+      day.tint = "sbSick";
     } else if (reasons.length > 0 && reasons.every((r) => r === "holiday")) {
       day.tint = "holiday";
     }

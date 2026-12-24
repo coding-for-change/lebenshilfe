@@ -5,7 +5,7 @@
  * support that day:
  *  - The name is that of exactly one child they already see that day: one
  *    with a Zuweisung, or with a Vertretung planned for them on the day
- *    (getAssignedChildrenForUser) → the INDIRECT event is created at once
+ *    (childrenSeenOnDay) → the INDIRECT event is created at once
  *    (createTimesheetEvent), as it always was. When another child has the
  *    name too, the admins get a note on the entry in Handlungsbedarf
  *    (VertretungRequestsFacade.isNameShared); the Schulbegleiter gets the

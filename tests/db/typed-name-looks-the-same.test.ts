@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { uploadSignaturePng } from "@/lib/storage";
+import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import {
   PendingRequestKind,
   PendingVertretungStatus,
@@ -1561,6 +1562,95 @@ describeDb(
           ]);
           expect(await prisma.event.count()).toBe(0);
           expect(await prisma.childVertretung.count()).toBe(0);
+        },
+      );
+
+      // "Nein" decides on its own, also when the server no longer counts the
+      // child as theirs: say an admin removed the Zuweisung while the page
+      // that asked was open. The name is then one exactly one child has, a
+      // name the server would otherwise match to that child.
+      it.each(KINDS)(
+        'sends $kind with "Nein, ein anderes Kind" by a name exactly one other child has to the queue as open, and never matches it',
+        async ({ send, queue }) => {
+          actAs(sb);
+
+          expect(await send(MATCHING, NOT_MY_CHILD)).toEqual(QUEUED);
+
+          expect(
+            await prisma.pendingVertretungRequest.findMany({
+              select: {
+                childNameText: true,
+                status: true,
+                matchedChildId: true,
+                awaitingAdminCheck: true,
+              },
+            }),
+          ).toEqual([
+            {
+              childNameText: MATCHING,
+              status: PendingVertretungStatus.PENDING,
+              matchedChildId: null,
+              awaitingAdminCheck: false,
+            },
+          ]);
+          // Nothing for any child: no entry, no Vertretung.
+          expect(await prisma.event.count()).toBe(0);
+          expect(await prisma.childVertretung.count()).toBe(0);
+          // For the admin: open, the name matching one child, none assigned.
+          expect(
+            (await VertretungRequestsFacade.listQueue(queue)).map((r) => [
+              r.state,
+              r.childNameText,
+              r.matchingChildCount,
+              r.child,
+            ]),
+          ).toEqual([["open", MATCHING, 1, null]]);
+        },
+      );
+
+      // An answer the form never sends: refused by the input check, with
+      // Zod's own German message (as for any input the form never sends),
+      // before the server looks at the answer or stores anything.
+      describe.each(KINDS)(
+        "an answer of another shape for $kind",
+        ({ send }) => {
+          it.each([
+            {
+              what: "yes without a child",
+              answer: { answer: "yes" },
+              error: "Ungültige Eingabe: erwartet string, erhalten undefined",
+            },
+            {
+              what: "an unknown answer",
+              answer: { answer: "vielleicht", childId: "child" },
+              error: "Ungültige Eingabe",
+            },
+            {
+              what: "yes with an empty child id",
+              answer: { answer: "yes", childId: "" },
+              error: "Zu klein: erwartet, dass string >=1 Zeichen hat",
+            },
+            {
+              what: "yes with a child id longer than any id",
+              answer: {
+                answer: "yes",
+                childId: "x".repeat(SHORT_TEXT_MAX_LENGTH + 1),
+              },
+              error: "Zu groß: erwartet, dass string <=191 Zeichen hat",
+            },
+          ])("refuses $what and stores nothing", async ({ answer, error }) => {
+            const before = await databaseSnapshot();
+            actAs(sb);
+
+            // Their own child's name, which an answer the server took for "no"
+            // would send to the queue, and one for "yes" save on the child.
+            expect(
+              await send(nameOf(SHARED), { ownChildAnswer: answer }),
+            ).toEqual({ ok: false, error });
+
+            expect(await databaseSnapshot()).toEqual(before);
+            expect(uploadSignaturePng).not.toHaveBeenCalled();
+          });
         },
       );
 

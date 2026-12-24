@@ -782,7 +782,6 @@ export function KinderWeekCalendar({
                           label={[
                             ...new Set(extra.entries.map((e) => e.userName)),
                           ].join(", ")}
-                          alert
                           onDelete={deleteEntry}
                         />
                       </div>

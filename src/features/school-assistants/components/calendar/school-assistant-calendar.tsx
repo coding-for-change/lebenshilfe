@@ -42,6 +42,7 @@ import {
   type CalendarEvent,
 } from "@/components/calendar/week-utils";
 import {
+  Badges,
   CalendarLegend,
   DayChip,
   DayNumber,
@@ -55,14 +56,15 @@ import {
   FillLayer,
   GHOST_FRAME,
   GREYED_OUT_FRAME,
-  OutlinedMark,
   PARTLY_OUTSIDE,
   PartlyOutsideLines,
   PLAN_FRAME,
   TINT_COLUMN,
   TINT_HEADER,
   VERTRETUNG_MARK,
+  badgeWords,
   slotStyle,
+  type BadgeKind,
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import {
@@ -100,6 +102,20 @@ const HOURS = Array.from(
 /** The Schulbegleiter is sick that day and recorded none of the block. */
 const isGreyedOut = (box: SbPlanBox) =>
   box.fills.every((f) => f.kind === "greyedOut");
+
+/**
+ * A block's marks, in its top-right corner (decided by the developer
+ * 2026-12-24, as in the child calendar).
+ */
+function sbBadges(box: SbPlanBox): BadgeKind[] {
+  const kinds: BadgeKind[] = [];
+  if (box.fills.some((f) => f.kind === "planMissing")) kinds.push("minus");
+  if (box.fills.some((f) => f.kind === "entryOnly")) kinds.push("plus");
+  if (box.vertretung) kinds.push("vertretung");
+  if (box.sbSick) kinds.push("sbSick");
+  if (box.partlyOutside.length > 0) kinds.push("partlyOutside");
+  return kinds;
+}
 
 /** The day-head chip of a note: the same kinds as the child calendar. */
 const NOTE_CHIPS = {
@@ -591,9 +607,9 @@ function PlanDetails({
   );
 }
 
-/** What screen readers and the tooltip say about a block. */
+/** What screen readers and the tooltip say about a block, marks included. */
 const blockLabel = (box: SbPlanBox) =>
-  `${box.vertretung ? "Vertretung" : "Zuweisung"} ${box.childName} ${box.start}–${box.end}${box.partlyOutside.length > 0 ? `, ${PARTLY_OUTSIDE}` : ""}`;
+  `${box.vertretung ? "Vertretung" : "Zuweisung"} ${box.childName} ${box.start}–${box.end}${badgeWords(sbBadges(box).filter((k) => k !== "vertretung" && k !== "partlyOutside"))}${box.partlyOutside.length > 0 ? `, ${PARTLY_OUTSIDE}` : ""}`;
 
 function SbPlanBlock({
   box,
@@ -633,22 +649,20 @@ function SbPlanBlock({
             end={box.end}
             fills={box.fills}
           />
-          <span className="relative flex flex-col items-start gap-0.5 px-1.5 py-1">
+          <Badges
+            kinds={sbBadges(box)}
+            className="absolute top-0.5 right-0.5 z-10"
+          />
+          <span
+            className="relative flex flex-col items-start gap-0.5 px-1.5 py-1"
+            style={{ paddingRight: sbBadges(box).length * 17 + 4 }}
+          >
             {/* The child's name is cut short in a narrow block rather
                 than hidden; the time and school go first. */}
             <span
               {...FIT_PART}
               className="flex max-w-full min-w-0 items-center gap-0.5 rounded bg-background/85 px-1 font-medium"
             >
-              {/* A Zuweisung partly outside the Stundenplan: nothing is
-                  cut without a mark (its words are in the label). */}
-              {box.partlyOutside.length > 0 ? <OutlinedMark /> : null}
-              {box.vertretung ? (
-                <ArrowLeftRight
-                  aria-hidden
-                  className="size-3 shrink-0"
-                />
-              ) : null}
               <span className="min-w-0 truncate">{box.childName}</span>
             </span>
             <span
@@ -1097,13 +1111,17 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
                 // With the date: a form left open must not move to another day.
                 key={`${day.date}:${box.key}`}
                 className={cn(
-                  "flex gap-2 rounded-md p-2",
+                  "relative flex gap-2 rounded-md p-2",
                   isGreyedOut(box)
                     ? cn(GREYED_OUT_FRAME, "text-muted-foreground")
                     : PLAN_FRAME,
                   box.vertretung && VERTRETUNG_MARK,
                 )}
               >
+                <Badges
+                  kinds={sbBadges(box)}
+                  className="absolute top-1.5 right-1.5"
+                />
                 <span
                   aria-hidden
                   className="relative w-3 shrink-0 overflow-hidden rounded-sm border"

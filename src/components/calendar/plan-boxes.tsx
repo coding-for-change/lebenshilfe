@@ -5,6 +5,8 @@ import {
   Bed,
   CheckCircle2,
   Clock3,
+  RotateCcw,
+  Scissors,
   Thermometer,
   TreePalm,
   type LucideIcon,
@@ -44,8 +46,8 @@ import { FIT_PART, useHideClipped } from "./fit-content";
 // Colours and marks (decided 2026-12-24, always on): blue is the plan;
 // Überstunden violet with "+", Minusstunden violet hatched with "−"; a sick
 // child pink, a sick Schulbegleiter warm grey (stone); holidays green,
-// Vertretungen orange. Each day kind has an icon too, and time without
-// Zuweisung a "!", so nothing rests on colour alone.
+// Vertretungen orange. Each mark is a solid circle with a white glyph (see
+// BADGES), so nothing rests on colour alone; one mark per meaning.
 
 // ---------------------------------------------------------------------------
 // Look
@@ -59,12 +61,6 @@ export const FILL_CLASSES: Record<FillKind, string> = {
   planUnassigned: "bg-sky-500/15",
   entryOnly: "bg-violet-500/35",
   greyedOut: "bg-stone-400/50",
-};
-
-/** The mark of a deviation's fill: "+" Überstunden, "−" Minusstunden. */
-export const FILL_MARKS: Partial<Record<FillKind, string>> = {
-  planMissing: "−",
-  entryOnly: "+",
 };
 
 /** Frame of a Stundenplan block / an entry-only box. */
@@ -123,6 +119,137 @@ export const DAY_CHIPS = {
 
 export type DayChipKind = keyof typeof DAY_CHIPS;
 
+type BadgeLook = {
+  label: string;
+  className: string;
+  glyph?: string;
+  icon?: LucideIcon;
+};
+
+/**
+ * The marks in calendar blocks and the legend (decided by the developer
+ * 2026-12-24): a solid circle with a white glyph, never red, each colour at
+ * least 4.5:1 against white (in brackets). One mark per meaning.
+ */
+export const BADGES = {
+  /** violet-600 (5.9:1) */
+  minus: { label: "Minusstunden", glyph: "−", className: "bg-violet-600" },
+  plus: { label: "Überstunden", glyph: "+", className: "bg-violet-600" },
+  /** sky-700 (5.9:1) */
+  unassigned: { label: "ohne Zuweisung", glyph: "!", className: "bg-sky-700" },
+  ghost: {
+    label: "normalerweise eingeteilt",
+    icon: RotateCcw,
+    className: "bg-sky-700",
+  },
+  partlyOutside: {
+    label: "teilweise außerhalb des Stundenplans",
+    icon: Scissors,
+    className: "bg-sky-700",
+  },
+  /** orange-700 (5.2:1) */
+  vertretung: {
+    label: "Vertretung",
+    icon: ArrowLeftRight,
+    className: "bg-orange-700",
+  },
+  /** stone-600 (7.6:1) */
+  sbSick: {
+    label: "Schulbegleiter krank",
+    icon: Bed,
+    className: "bg-stone-600",
+  },
+  /** pink-700 (5.9:1) */
+  childSick: {
+    label: "Kind krank",
+    icon: Thermometer,
+    className: "bg-pink-700",
+  },
+  /** emerald-700 (5.4:1) */
+  holiday: { label: "Ferien", icon: TreePalm, className: "bg-emerald-700" },
+} satisfies Record<string, BadgeLook>;
+
+export type BadgeKind = keyof typeof BADGES;
+
+/** The size of every mark, in the blocks and in the legend (16 px). */
+export const BADGE_SIZE = "size-4";
+
+/**
+ * A mark (see BADGES). Inside a labelled button it is only seen: the
+ * button's label names it, its tooltip (`title`) too. With `labelled` it is
+ * an image with a name of its own.
+ */
+export function Badge({
+  kind,
+  title,
+  labelled = false,
+  className,
+}: {
+  kind: BadgeKind;
+  /** The tooltip; the mark's meaning by default. */
+  title?: string;
+  /** Named for screen readers (role img), when no label around names it. */
+  labelled?: boolean;
+  className?: string;
+}) {
+  const badge: BadgeLook = BADGES[kind];
+  const Icon = badge.icon;
+  return (
+    <span
+      {...(labelled
+        ? { role: "img", "aria-label": title ?? badge.label }
+        : { "aria-hidden": true })}
+      title={title ?? badge.label}
+      data-badge={kind}
+      className={cn(
+        "grid shrink-0 place-items-center rounded-full text-[11px] leading-none font-bold text-white",
+        BADGE_SIZE,
+        badge.className,
+        className,
+      )}
+    >
+      {Icon ? (
+        <Icon
+          aria-hidden
+          className="size-2.5"
+          strokeWidth={2.75}
+        />
+      ) : (
+        badge.glyph
+      )}
+    </span>
+  );
+}
+
+/** Marks side by side, e.g. in a section's top-right corner. */
+export function Badges({
+  kinds,
+  titles,
+  className,
+}: {
+  kinds: BadgeKind[];
+  /** A tooltip per kind, where it says more than the meaning. */
+  titles?: Partial<Record<BadgeKind, string>>;
+  className?: string;
+}) {
+  if (kinds.length === 0) return null;
+  return (
+    <span className={cn("flex shrink-0 items-center gap-0.5", className)}>
+      {kinds.map((k) => (
+        <Badge
+          key={k}
+          kind={k}
+          title={titles?.[k]}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** What a label adds for marks: ", Minusstunden, Vertretung". */
+export const badgeWords = (kinds: BadgeKind[]) =>
+  kinds.map((k) => `, ${BADGES[k].label}`).join("");
+
 /**
  * A chip of a day head: its icon and a short text (`text`, e.g. a child's
  * name); the full wording goes to the tooltip and screen readers (`title`).
@@ -165,11 +292,12 @@ export function DayChip({
 
 export type LegendItem = {
   label: string;
-  swatch: string;
-  /** "+", "−" or "!" inside the swatch. */
-  mark?: string;
-  /** The icon of a day kind, next to its swatch. */
-  icon?: LucideIcon;
+  /** The fill or frame it explains. */
+  swatch?: string;
+  /** The mark it explains. */
+  badge?: BadgeKind;
+  /** The red "!" (see DeviationAlert). */
+  alert?: boolean;
 };
 
 /** Legend in three groups: the plan, deviations (violet), the day. */
@@ -182,72 +310,69 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
       {
         label: "ohne Zuweisung",
         swatch: cn(FILL_CLASSES.planUnassigned, PLAN_FRAME),
-        mark: "!",
+        badge: "unassigned",
       },
+      { label: "teilweise außerhalb", badge: "partlyOutside" },
     ],
   },
   {
     title: "Abweichung",
     items: [
-      { label: "Minusstunden", swatch: FILL_CLASSES.planMissing, mark: "−" },
+      {
+        label: "Minusstunden",
+        swatch: FILL_CLASSES.planMissing,
+        badge: "minus",
+      },
       {
         label: "Überstunden",
         swatch: cn(FILL_CLASSES.entryOnly, ENTRY_ONLY_FRAME),
-        mark: "+",
+        badge: "plus",
       },
+      { label: "Ohne eigenen Eintrag", alert: true },
     ],
   },
   {
     title: "Tag",
     items: [
-      {
-        label: "Ferien",
-        swatch: DAY_CHIPS.holiday.className,
-        icon: DAY_CHIPS.holiday.icon,
-      },
-      {
-        label: "Kind krank",
-        swatch: DAY_CHIPS.childSick.className,
-        icon: DAY_CHIPS.childSick.icon,
-      },
+      { label: "Ferien", badge: "holiday" },
+      { label: "Kind krank", badge: "childSick" },
       {
         label: "Schulbegleiter krank",
         swatch: cn(FILL_CLASSES.greyedOut, GREYED_OUT_FRAME),
-        icon: DAY_CHIPS.sbSick.icon,
+        badge: "sbSick",
       },
-      {
-        label: "Vertretung",
-        swatch: DAY_CHIPS.vertretung.className,
-        icon: DAY_CHIPS.vertretung.icon,
-      },
+      { label: "Vertretung", badge: "vertretung" },
     ],
   },
 ];
 
-/** The same legend in both calendars. */
+/**
+ * The same legend in both calendars (decided by the developer 2026-12-24:
+ * larger, labels in the text colour). An item never breaks from its mark.
+ */
 export function CalendarLegend() {
   return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+    <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-foreground">
       {LEGEND_GROUPS.map((g) => (
         <div
           key={g.title}
-          className="flex flex-wrap items-center gap-x-2.5 gap-y-1"
+          className="flex flex-wrap items-center gap-x-4 gap-y-1.5"
         >
-          <span className="font-medium text-foreground">{g.title}:</span>
+          <span className="font-semibold">{g.title}:</span>
           {g.items.map((i) => (
             <span
               key={i.label}
-              className="flex items-center gap-1"
+              data-legend-item=""
+              className="flex items-center gap-1.5 whitespace-nowrap"
             >
-              <span
-                aria-hidden
-                className={cn(
-                  "grid size-3.5 shrink-0 place-items-center rounded-sm border text-[10px] font-bold leading-none text-foreground",
-                  i.swatch,
-                )}
-              >
-                {i.icon ? <i.icon className="size-2.5" /> : i.mark}
-              </span>
+              {i.swatch ? (
+                <span
+                  aria-hidden
+                  className={cn("size-4 shrink-0 rounded-sm border", i.swatch)}
+                />
+              ) : null}
+              {i.badge ? <Badge kind={i.badge} /> : null}
+              {i.alert ? <DeviationAlert label={i.label} /> : null}
               {i.label}
             </span>
           ))}
@@ -258,41 +383,25 @@ export function CalendarLegend() {
 }
 
 /**
- * The red "!" of a box with something off (child calendar): the details
- * are in its popover. In a narrow box it stays when the time has to go.
+ * The red "!" (child calendar), only for what no other mark covers (decided
+ * by the developer 2026-12-24): someone there without an entry of their own
+ * while another entry fills the time. In a narrow box it stays when the time
+ * has to go.
  */
 export function DeviationAlert({
   className,
+  label = "Ohne eigenen Eintrag",
   ...fit
-}: { className?: string } & Partial<typeof FIT_PART>) {
+}: { className?: string; label?: string } & Partial<typeof FIT_PART>) {
   return (
     <span
       {...fit}
       role="img"
-      aria-label="Abweichung"
-      title="Abweichung – Details beim Anklicken"
+      aria-label={label}
+      title={`${label} – Details beim Anklicken`}
       className={cn(
-        "grid size-4 shrink-0 place-items-center rounded-full bg-red-600 text-[10px] font-bold leading-none text-white",
-        className,
-      )}
-    >
-      !
-    </span>
-  );
-}
-
-/**
- * The outlined "!" in the plan's frame, the legend's mark of time without
- * Zuweisung; also on a Zuweisung partly outside the Stundenplan. Its words
- * are in the label of what it marks.
- */
-export function OutlinedMark({ className }: { className?: string }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "grid size-3.5 shrink-0 place-items-center rounded-sm border bg-background text-[9px] leading-none font-bold text-foreground",
-        PLAN_FRAME,
+        "grid shrink-0 place-items-center rounded-full bg-red-600 text-[11px] font-bold leading-none text-white",
+        BADGE_SIZE,
         className,
       )}
     >
@@ -320,7 +429,10 @@ export function PartlyOutsideLines({ list }: { list: PartlyOutside[] }) {
           key={`${p.window.start}-${p.window.end}`}
           className="flex items-start gap-1 text-xs"
         >
-          <OutlinedMark className="mt-px" />
+          <Badge
+            kind="partlyOutside"
+            className="mt-px"
+          />
           <span>
             <span className="font-medium">
               Teilweise außerhalb des Stundenplans:
@@ -391,15 +503,22 @@ export function TotalsLine({
 // ---------------------------------------------------------------------------
 // Pieces
 
-/** Background bands of a box spanning start–end, one per fill. */
+/**
+ * Background bands of a box spanning start–end, one per fill. With
+ * `overBadge`, a band of time recorded outside the Stundenplan carries the
+ * "+" mark in its top-right corner (child calendar, where no section
+ * covers it).
+ */
 export function FillLayer({
   start,
   end,
   fills,
+  overBadge = false,
 }: {
   start: string;
   end: string;
   fills: Fill[];
+  overBadge?: boolean;
 }) {
   const s0 = toMin(start);
   const length = toMin(end) - s0;
@@ -419,10 +538,11 @@ export function FillLayer({
             height: `${((toMin(f.end) - toMin(f.start)) / length) * 100}%`,
           }}
         >
-          {FILL_MARKS[f.kind] ? (
-            <span className="absolute right-0.5 bottom-0 text-[11px] leading-none font-bold text-violet-950 dark:text-violet-100">
-              {FILL_MARKS[f.kind]}
-            </span>
+          {overBadge && f.kind === "entryOnly" ? (
+            <Badge
+              kind="plus"
+              className="absolute top-0.5 right-0.5"
+            />
           ) : null}
         </span>
       ))}
@@ -569,7 +689,6 @@ export function EntryOnlyBox({
   end,
   entries,
   label,
-  alert = false,
   onDelete,
 }: {
   ev: PositionedEvent;
@@ -578,8 +697,6 @@ export function EntryOnlyBox({
   entries: EntryLike[];
   /** Person (child calendar) or child (Schulbegleiter calendar). */
   label: string;
-  /** With the red "!" (child calendar). */
-  alert?: boolean;
   /** Each entry gets "Löschen" (see EntryList). */
   onDelete?: (entry: EntryLike) => void;
 }) {
@@ -593,7 +710,7 @@ export function EntryOnlyBox({
         <button
           ref={boxRef}
           type="button"
-          aria-label={`${kind} ${start}–${end}, ${label}`}
+          aria-label={`${kind} ${start}–${end}, ${label}, Überstunden`}
           className={cn(
             "absolute z-10 flex flex-col overflow-hidden rounded text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             FILL_CLASSES.entryOnly,
@@ -610,18 +727,10 @@ export function EntryOnlyBox({
               >
                 {start}–{end}
               </span>
-              <span
-                aria-hidden
-                className="font-bold text-violet-950 dark:text-violet-100"
-              >
-                +
-              </span>
-              {alert ? (
-                <DeviationAlert
-                  {...FIT_PART}
-                  className="ml-auto"
-                />
-              ) : null}
+              <Badge
+                kind="plus"
+                className="ml-auto"
+              />
             </span>
             <span
               {...FIT_PART}

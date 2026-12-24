@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeftRight, Bed, Undo2, UserCheck } from "lucide-react";
+import { UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -10,14 +10,16 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { toWindow } from "@/lib/assignments";
-import { toMin, type Span } from "@/lib/calendar-fill";
+import { overlaps, toMin, type Fill, type Span } from "@/lib/calendar-fill";
 import {
+  Badges,
   EntryList,
   GHOST_FRAME,
-  OutlinedMark,
   PARTLY_OUTSIDE,
   PartlyOutsideLines,
   VERTRETUNG_MARK,
+  badgeWords,
+  type BadgeKind,
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import { AddBackAssignmentPanel } from "./add-back-assignment";
@@ -106,19 +108,43 @@ const initials = (name: string) =>
     .join("")
     .slice(0, 3);
 
-/** What a screen reader and the tooltip say about a section. */
-export function sectionLabel(s: BlockSection): string {
+/**
+ * A section's marks, side by side in its top-right corner (decided by the
+ * developer 2026-12-24): Minusstunden where its time is over without an
+ * entry (`fills`), then what kind of time it is.
+ */
+export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
+  const kinds: BadgeKind[] = [];
+  if (fills.some((f) => f.kind === "planMissing" && overlaps(f, s))) {
+    kinds.push("minus");
+  }
+  if (s.kind === "open") kinds.push("unassigned");
+  if (s.kind === "ghost") kinds.push("ghost");
+  if (s.kind === "substitute") kinds.push("vertretung");
+  if (s.kind === "sick" || s.sick) kinds.push("sbSick");
+  if (s.partlyOutside.length > 0) kinds.push("partlyOutside");
+  return kinds;
+}
+
+/**
+ * What a screen reader and the tooltip say about a section, with the marks
+ * its words don't name yet (", Minusstunden").
+ */
+export function sectionLabel(s: BlockSection, fills: Fill[] = []): string {
   const time = `${s.start}–${s.end}`;
   const outside = s.partlyOutside.length > 0 ? `, ${PARTLY_OUTSIDE}` : "";
+  const minus = badgeWords(
+    sectionBadges(s, fills).filter((k) => k === "minus"),
+  );
   switch (s.kind) {
     case "assigned":
-      return `Zuweisung ${s.name} ${time}${outside}`;
+      return `Zuweisung ${s.name} ${time}${minus}${outside}`;
     case "sick":
       return `Schulbegleiter krank: ${s.name} ${time}${outside}`;
     case "substitute":
       return s.sick
-        ? `Vertretung ${s.name} ${time}, krank`
-        : `Vertretung ${s.name} ${time}`;
+        ? `Vertretung ${s.name} ${time}, krank${minus}`
+        : `Vertretung ${s.name} ${time}${minus}`;
     case "open":
       return `Ohne Zuweisung ${time}`;
     case "ghost":
@@ -126,57 +152,51 @@ export function sectionLabel(s: BlockSection): string {
   }
 }
 
-/** The text inside a section: name (or initials), and its mark. */
+/**
+ * The name inside a section (initials when it is short); its marks sit in
+ * the corner (see SectionMarks). In a narrow section the name is cut short
+ * ("Lea Hoff…"), its full form in the tooltip and the label.
+ */
 function SectionText({ section: s }: { section: BlockSection }) {
   const short = toMin(s.end) - toMin(s.start) < SHORT_MINUTES;
   if (s.kind === "open") {
     return (
       <span
         {...FIT_PART}
-        className="flex min-w-0 items-center gap-1"
+        className="min-w-0 truncate rounded bg-background/85 px-0.5 font-medium"
       >
-        {/* The legend's mark: the red "!" is the block's Abweichung. */}
-        <OutlinedMark />
-        <span className="min-w-0 truncate rounded bg-background/85 px-0.5 font-medium">
-          ohne Zuweisung
-        </span>
+        ohne Zuweisung
       </span>
     );
   }
-  const Icon =
-    s.kind === "sick" || s.sick
-      ? Bed
-      : s.kind === "substitute"
-        ? ArrowLeftRight
-        : s.kind === "ghost"
-          ? Undo2
-          : null;
-  // The pair hides only when the section is too low for a line; in a
-  // narrow one the name is cut short ("Lea Hoff…"), its full form in the
-  // tooltip and the label.
   return (
     <span
       {...FIT_PART}
-      className="flex min-w-0 items-center gap-0.5"
+      className={cn(
+        "min-w-0 truncate rounded bg-background/85 px-0.5 font-medium",
+        s.kind === "ghost" && "text-muted-foreground",
+      )}
     >
-      {/* A Zuweisung partly outside the Stundenplan: nothing is cut
-          without a mark (its words are in the label). */}
-      {s.partlyOutside.length > 0 ? <OutlinedMark /> : null}
-      {Icon ? (
-        <Icon
-          aria-hidden
-          className="size-3 shrink-0"
-        />
-      ) : null}
-      <span
-        className={cn(
-          "min-w-0 truncate rounded bg-background/85 px-0.5 font-medium",
-          s.kind === "ghost" && "text-muted-foreground",
-        )}
-      >
-        {short ? initials(s.name) : s.name}
-      </span>
+      {short ? initials(s.name) : s.name}
     </span>
+  );
+}
+
+/** A section's marks, in its top-right corner (desktop) or in its row. */
+function SectionMarks({
+  section,
+  fills,
+  className,
+}: {
+  section: BlockSection;
+  fills: Fill[];
+  className?: string;
+}) {
+  return (
+    <Badges
+      kinds={sectionBadges(section, fills)}
+      className={className}
+    />
   );
 }
 
@@ -200,12 +220,15 @@ export function BlockSectionButton({
   boxStart,
   boxEnd,
   headerSpace,
+  fills = [],
   context,
 }: {
   section: BlockSection;
   boxStart: string;
   boxEnd: string;
   headerSpace: number;
+  /** The block's fills: where its time is over without an entry. */
+  fills?: Fill[];
   context: DayContext;
 }) {
   const [open, setOpen] = useState(false);
@@ -214,7 +237,8 @@ export function BlockSectionButton({
   const length = toMin(boxEnd) - s0;
   const top = ((toMin(section.start) - s0) / length) * 100;
   const height = ((toMin(section.end) - toMin(section.start)) / length) * 100;
-  const label = sectionLabel(section);
+  const label = sectionLabel(section, fills);
+  const marks = sectionBadges(section, fills).length;
   const placing = placingState(section, context);
   return (
     <Popover
@@ -244,11 +268,20 @@ export function BlockSectionButton({
             left: `${(section.lane / section.lanes) * 100}%`,
             width: `${100 / section.lanes}%`,
             paddingTop: section.start === boxStart ? headerSpace : 2,
+            // The name keeps clear of the marks in the corner; under the
+            // block's time it is below them already.
+            paddingRight:
+              section.start === boxStart ? undefined : marks * 17 + 4,
           }}
           // A click opens the section; no drag-to-create underneath.
           onPointerDown={(e) => e.stopPropagation()}
         >
           <SectionText section={section} />
+          <SectionMarks
+            section={section}
+            fills={fills}
+            className="absolute top-0.5 right-0.5"
+          />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -276,13 +309,16 @@ export function BlockSectionButton({
  */
 export function BlockSectionRow({
   section,
+  fills = [],
   context,
 }: {
   section: BlockSection;
+  /** The block's fills: where its time is over without an entry. */
+  fills?: Fill[];
   context: DayContext;
 }) {
   const [open, setOpen] = useState(false);
-  const label = sectionLabel(section);
+  const label = sectionLabel(section, fills);
   const placing = placingState(section, context);
   return (
     <Popover
@@ -298,13 +334,19 @@ export function BlockSectionRow({
           className={cn(
             "flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs",
             sectionClasses(section),
-            section.kind === "open" && "border-red-500/40",
+            section.kind === "open" && "border-sky-700/40",
             (section.kind === "sick" || section.sick) &&
               "border-stone-500/50 bg-stone-400/30",
             placing?.classes,
           )}
         >
-          <SectionText section={section} />
+          <span className="flex min-w-0 items-center gap-1.5">
+            <SectionText section={section} />
+            <SectionMarks
+              section={section}
+              fills={fills}
+            />
+          </span>
           <span className="shrink-0 tabular-nums text-muted-foreground">
             {section.start}–{section.end}
           </span>

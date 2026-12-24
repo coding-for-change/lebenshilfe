@@ -16,6 +16,7 @@ import {
   type PositionedEvent,
 } from "@/components/calendar/week-utils";
 import {
+  Badge,
   DeviationAlert,
   EntryList,
   FillDeviationLines,
@@ -23,26 +24,68 @@ import {
   GHOST_FRAME,
   PLAN_FRAME,
   VERTRETUNG_MARK,
+  badgeWords,
   slotStyle,
+  type BadgeKind,
   type EntryLike,
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import { useBlockDrag } from "./use-block-drag";
-import { BlockSectionButton, type DayContext } from "./block-sections";
+import {
+  BlockSectionButton,
+  sectionBadges,
+  type DayContext,
+} from "./block-sections";
 import { useDeleteEntry } from "./use-delete-entry";
 import type { BlockPerson, BlockSection, ScheduleGhost } from "../../child-day";
 
 /** Height of the block's time on top of its frame, in px. */
 const HEADER = 15;
 
+/** Width of a mark with its gap, in px (see Badge). */
+const MARK_WIDTH = 18;
+
+/**
+ * What a block's label names (decided by the developer 2026-12-24: one
+ * mark per meaning): Minusstunden, Überstunden, time without Zuweisung, a
+ * sick Schulbegleiter nobody stands in for.
+ */
+export function blockBadges(box: {
+  fills: Fill[];
+  unassigned: Span[];
+  sickOpen: Span[];
+}): BadgeKind[] {
+  const kinds: BadgeKind[] = [];
+  if (box.fills.some((f) => f.kind === "planMissing")) kinds.push("minus");
+  if (box.fills.some((f) => f.kind === "entryOnly")) kinds.push("plus");
+  if (box.unassigned.length > 0) kinds.push("unassigned");
+  if (box.sickOpen.length > 0) kinds.push("sbSick");
+  return kinds;
+}
+
+type Marked = {
+  fills: Fill[];
+  unassigned: Span[];
+  sickOpen: Span[];
+  alert: boolean;
+};
+
+/** What a block's label adds for its marks: ", Minusstunden, ohne Zuweisung". */
+export const blockMarkWords = (box: Marked) =>
+  `${badgeWords(blockBadges(box))}${box.alert ? ", Ohne eigenen Eintrag" : ""}`;
+
+/** "Stundenplan 08:00–12:00, Minusstunden, ohne Zuweisung". */
+export const blockLabel = (span: Span, box: Marked) =>
+  `Stundenplan ${span.start}–${span.end}${blockMarkWords(box)}`;
+
 /**
  * A Stundenplan block of the child calendar: the frame, filled by Zuweisung
  * and entries, with one section per Zuweisung, Vertretung or time without
- * Zuweisung inside (decided 2026-12-24; see BlockSectionButton). Its time on
- * top, with a red "!" when something is off (see PlanBox.alert), opens the
- * Stundenplan's details: the deviations, the entries, back to the weekly
- * Stundenplan, and removing the block for this date. Dragging the time moves
- * the block on this date only.
+ * Zuweisung inside (decided 2026-12-24; see BlockSectionButton), each with
+ * its marks in the corner. Its time on top (with the red "!" only for what
+ * no mark covers, see PlanBox.alert) opens the Stundenplan's details: the
+ * deviations, the entries, back to the weekly Stundenplan, and removing the
+ * block for this date. Dragging the time moves the block on this date only.
  */
 export function PlanBlockBox({
   ev,
@@ -80,7 +123,8 @@ export function PlanBlockBox({
   unassigned: Span[];
   /** Time of a sick Schulbegleiter nobody stands in for. */
   sickOpen: Span[];
-  /** Something off (see PlanBox.alert): shows the red "!". */
+  /** Someone without an entry of their own (see PlanBox.alert): the red
+   *  "!". */
   alert: boolean;
   /** The date has its own Stundenplan (changed for this day only). */
   dayChanged: boolean;
@@ -116,6 +160,19 @@ export function PlanBlockBox({
   const { deleteEntry, dialog: entryDialog } = useDeleteEntry(
     context.onChanged,
   );
+  // The time on top stays clear of the marks in the top-right corner of
+  // what starts with the box: Überstunden joined before the block, or the
+  // block's leftmost section.
+  const topMarks = fills.some(
+    (f) => f.kind === "entryOnly" && f.start === start,
+  )
+    ? { marks: 1, lanes: 1 }
+    : (() => {
+        const first = sections.find((s) => s.start === start && s.lane === 0);
+        return first
+          ? { marks: sectionBadges(first, fills).length, lanes: first.lanes }
+          : { marks: 0, lanes: 1 };
+      })();
 
   // Opens on click (after the browser moved focus to this button), never on
   // pointerdown — otherwise that focus change would close the popover again.
@@ -150,6 +207,7 @@ export function PlanBlockBox({
         start={start}
         end={end}
         fills={fills}
+        overBadge
       />
       {sections.map((section) => (
         <BlockSectionButton
@@ -158,6 +216,7 @@ export function PlanBlockBox({
           boxStart={start}
           boxEnd={end}
           headerSpace={HEADER}
+          fills={fills}
           context={context}
         />
       ))}
@@ -170,13 +229,27 @@ export function PlanBlockBox({
             ref={headerRef}
             type="button"
             className={cn(
-              "absolute inset-x-0 top-0 z-20 flex cursor-grab items-center justify-between gap-1 px-1 text-left text-[10px] hover:bg-sky-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              "absolute top-0 left-0 z-20 flex cursor-grab items-center justify-between gap-1 px-1 text-left text-[10px] hover:bg-sky-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               dragOffset !== null && "cursor-grabbing",
             )}
-            style={{ height: HEADER }}
+            style={{
+              height: HEADER,
+              width:
+                topMarks.marks > 0
+                  ? `calc(${100 / topMarks.lanes}% - ${topMarks.marks * MARK_WIDTH + 2}px)`
+                  : "100%",
+            }}
             // While placing, only the sections can be tapped.
             disabled={context.placing?.date === context.isoDate}
-            aria-label={`Stundenplan ${start}–${end}${alert ? ", Abweichung" : ""}`}
+            aria-label={blockLabel(
+              { start, end },
+              {
+                fills,
+                unassigned,
+                sickOpen,
+                alert,
+              },
+            )}
             title="Stundenplan – Details beim Anklicken, Verschieben durch Ziehen"
             onPointerDown={handlePointerDown}
             onClick={handleClick}
@@ -190,7 +263,7 @@ export function PlanBlockBox({
             {alert ? (
               <DeviationAlert
                 {...FIT_PART}
-                className="ml-auto size-3.5"
+                className="ml-auto"
               />
             ) : null}
           </button>
@@ -341,10 +414,13 @@ const ghostEvent: PositionedEvent = {
 export function SickOpenLine({ spans }: { spans: Span[] }) {
   if (spans.length === 0) return null;
   return (
-    <div className="text-xs font-medium text-stone-800 dark:text-stone-200">
-      Schulbegleiter krank, ohne Vertretung:{" "}
-      <span className="tabular-nums">
-        {spans.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+    <div className="flex items-start gap-1 text-xs font-medium text-stone-800 dark:text-stone-200">
+      <Badge kind="sbSick" />
+      <span>
+        Schulbegleiter krank, ohne Vertretung:{" "}
+        <span className="tabular-nums">
+          {spans.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+        </span>
       </span>
     </div>
   );
@@ -399,11 +475,14 @@ export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
       {missing.map((p) => (
         <div
           key={`${p.vertretung}|${p.name}`}
-          className="text-xs font-medium text-red-600 dark:text-red-400"
+          className="flex items-start gap-1 text-xs font-medium text-violet-700 dark:text-violet-300"
         >
-          Ohne Eintrag von {p.name}:{" "}
-          <span className="tabular-nums">
-            {p.missing.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+          <Badge kind="minus" />
+          <span>
+            Ohne Eintrag von {p.name}:{" "}
+            <span className="tabular-nums">
+              {p.missing.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+            </span>
           </span>
         </div>
       ))}
@@ -418,10 +497,13 @@ export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
 export function UnassignedLine({ spans }: { spans: Span[] }) {
   if (spans.length === 0) return null;
   return (
-    <div className="text-xs font-medium text-red-600 dark:text-red-400">
-      Ohne Zuweisung:{" "}
-      <span className="tabular-nums">
-        {spans.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+    <div className="flex items-start gap-1 text-xs font-medium text-sky-800 dark:text-sky-200">
+      <Badge kind="unassigned" />
+      <span>
+        Ohne Zuweisung:{" "}
+        <span className="tabular-nums">
+          {spans.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+        </span>
       </span>
     </div>
   );

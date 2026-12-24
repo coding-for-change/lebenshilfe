@@ -90,9 +90,13 @@ export type PlanBox = Span & {
    *  date (shown as "!", the colour stays). */
   unassigned: Span[];
   entries: EntryView[];
-  /** Something off, shown as "!": time over without an entry, time
-   *  recorded outside the Stundenplan, someone there without an entry of
-   *  their own, or time without Zuweisung. */
+  /**
+   * Someone there without an entry of their own while another entry fills
+   * that time: the red "!". Everything else off has its own mark (decided
+   * by the developer 2026-12-24): Minusstunden and Überstunden (`fills`),
+   * time without Zuweisung (`unassigned`), a sick Schulbegleiter nobody
+   * stands in for (`sickOpen`).
+   */
   alert: boolean;
 };
 
@@ -386,13 +390,10 @@ export function buildChildDay(input: Input): ChildDay {
   }
 
   for (const box of planBoxes) {
-    box.alert =
-      box.fills.some(
-        (f) => f.kind === "planMissing" || f.kind === "entryOnly",
-      ) ||
-      box.people.some((p) => p.missing.length > 0) ||
-      box.unassigned.length > 0 ||
-      box.sickOpen.length > 0;
+    const minus = box.fills.filter((f) => f.kind === "planMissing");
+    box.alert = box.people.some(
+      (p) => subtractSpans(p.missing, minus).length > 0,
+    );
   }
 
   const hasPlan = input.hasPlan ?? true;

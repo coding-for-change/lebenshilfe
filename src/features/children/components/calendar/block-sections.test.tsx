@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
+import type { Fill } from "@/lib/calendar-fill";
 import type { BlockSection, EntryView } from "../../child-day";
 import type {
   SerializedAssignment,
@@ -49,6 +50,7 @@ vi.mock("sonner", () => ({
 import {
   BlockSectionButton,
   BlockSectionRow,
+  sectionBadges,
   sectionLabel,
   type DayContext,
 } from "./block-sections";
@@ -349,7 +351,10 @@ describe("a Zuweisung's section", () => {
       "title",
       "Zuweisung Lea Hoffmann 08:00–12:30, teilweise außerhalb des Stundenplans",
     );
-    expect(button).toHaveTextContent("!Lea Hoffmann");
+    expect(button).toHaveTextContent("Lea Hoffmann");
+    expect(
+      button.querySelector('[data-badge="partlyOutside"]'),
+    ).toHaveAttribute("title", "teilweise außerhalb des Stundenplans");
     expect(
       sectionLabel(section({ kind: "sick", partlyOutside: [] })),
     ).not.toContain("außerhalb");
@@ -371,7 +376,59 @@ describe("a Zuweisung's section", () => {
     const button = screen.getByRole("button", {
       name: "Zuweisung Lea Hoffmann 08:00–10:00",
     });
-    expect(button).not.toHaveTextContent("!");
+    expect(button.querySelector("[data-badge]")).toBeNull();
+  });
+
+  // Decided by the developer 2026-12-24: each mark a solid circle in the
+  // section's corner, side by side, its meaning in the label and tooltip.
+  it("puts a section's marks side by side in its corner, and names them", () => {
+    const fills: Fill[] = [
+      { start: "08:00", end: "10:00", kind: "planMissing" },
+    ];
+    expect(
+      sectionBadges(section({ kind: "substitute", sick: true }), fills),
+    ).toEqual(["minus", "vertretung", "sbSick"]);
+    expect(sectionBadges(section({ kind: "open", name: "" }))).toEqual([
+      "unassigned",
+    ]);
+    expect(
+      sectionBadges(section({ start: "10:00", end: "12:00" }), fills),
+    ).toEqual([]);
+    expect(sectionLabel(section({}), fills)).toBe(
+      "Zuweisung Lea Hoffmann 08:00–10:00, Minusstunden",
+    );
+
+    render(
+      <div className="relative h-40">
+        <BlockSectionButton
+          section={section({ kind: "substitute", sick: true })}
+          boxStart="08:00"
+          boxEnd="12:00"
+          headerSpace={15}
+          fills={fills}
+          context={context()}
+        />
+      </div>,
+    );
+    const button = screen.getByRole("button", {
+      name: "Vertretung Lea Hoffmann 08:00–10:00, krank, Minusstunden",
+    });
+    expect(
+      [...button.querySelectorAll("[data-badge]")].map((b) => [
+        b.getAttribute("data-badge"),
+        b.getAttribute("title"),
+        b.textContent,
+      ]),
+    ).toEqual([
+      ["minus", "Minusstunden", "−"],
+      ["vertretung", "Vertretung", ""],
+      ["sbSick", "Schulbegleiter krank", ""],
+    ]);
+    // Solid, never red.
+    for (const b of button.querySelectorAll("[data-badge]")) {
+      expect(b.className).toMatch(/bg-(violet|orange|stone)-[67]00/);
+      expect(b.className).not.toMatch(/red/);
+    }
   });
 
   it("names a sick Schulbegleiter whom nobody covers", async () => {

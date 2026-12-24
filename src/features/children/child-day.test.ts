@@ -76,6 +76,18 @@ const fills = (d: ReturnType<typeof day>) =>
     p.fills.map((f) => `${f.kind} ${f.start}-${f.end}`),
   );
 
+/**
+ * Whether a block shows a mark: its own red "!" (someone without an entry of
+ * their own, `alert`), or the marks of its fills, time without Zuweisung or
+ * a sick Schulbegleiter nobody stands in for (decided by the developer
+ * 2026-12-24).
+ */
+const marked = (box: ReturnType<typeof buildChildDay>["planBoxes"][number]) =>
+  box.alert ||
+  box.unassigned.length > 0 ||
+  box.sickOpen.length > 0 ||
+  box.fills.some((f) => f.kind === "planMissing" || f.kind === "entryOnly");
+
 describe("buildChildDay", () => {
   it("fills a block with its Zuweisung and entries", () => {
     const d = day({ entries: [entry("08:00", "10:00")] });
@@ -290,9 +302,12 @@ describe("buildChildDay", () => {
       true,
     ],
   ] satisfies [string, Partial<Parameters<typeof day>[0]>, boolean][])(
-    "marks %s as alert: %s",
-    (_why, overrides, alert) => {
-      expect(day(overrides).planBoxes[0].alert).toBe(alert);
+    "marks %s: %s",
+    (_why, overrides, mark) => {
+      const box = day(overrides).planBoxes[0];
+      expect(marked(box)).toBe(mark);
+      // Each of these has its own mark; the red "!" is for none of them.
+      expect(box.alert).toBe(false);
     },
   );
 
@@ -314,19 +329,21 @@ describe("buildChildDay", () => {
       day({ assignments: [], entries: [entry("08:00", "09:00")] }).planBoxes[0],
     ).toMatchObject({
       unassigned: [{ start: "09:00", end: "12:00" }],
-      alert: true,
+      alert: false,
     });
   });
 
   // Decided 2026-12-24: a sick Schulbegleiter's time is theirs, in warm
-  // grey, not "ohne Zuweisung"; nobody standing in still gets the "!".
-  it("shows the time of a sick Schulbegleiter without Vertretung as theirs, sick, with the “!”", () => {
+  // grey, not "ohne Zuweisung"; nobody standing in is marked by their bed,
+  // not by the red "!".
+  it("shows the time of a sick Schulbegleiter without Vertretung as theirs, sick, marked", () => {
     const d = day({ sickUserIds: new Set(["u-anna"]), pastUntil: 0 });
     expect(d.planBoxes[0]).toMatchObject({
       unassigned: [],
       sickOpen: [{ start: "08:00", end: "12:00" }],
-      alert: true,
+      alert: false,
     });
+    expect(marked(d.planBoxes[0])).toBe(true);
     expect(d.planBoxes[0].sections).toMatchObject([
       { kind: "sick", name: "Anna", start: "08:00", end: "12:00" },
     ]);
@@ -540,8 +557,7 @@ describe("buildChildDay", () => {
       ...d.planBoxes.map((p) => `${p.block.id}: ${p.entries.length}`),
       ...d.extraBoxes.map((x) => `extra: ${x.entries.length}`),
     ];
-    const alerts = (d: ReturnType<typeof day>) =>
-      d.planBoxes.map((p) => p.alert);
+    const alerts = (d: ReturnType<typeof day>) => d.planBoxes.map(marked);
 
     it.each([
       ["the first block", "08:00", "10:00", ["b1: 1", "b2: 0"]],

@@ -228,6 +228,7 @@ export function PlacingColumnLayer({
                 boxStart={box.start}
                 boxEnd={box.end}
                 headerSpace={2}
+                fills={box.fills}
                 context={context}
               />
             ))}
@@ -283,6 +284,7 @@ export function PlacingList({
             <BlockSectionRow
               key={section.key}
               section={section}
+              fills={box.fills}
               context={context}
             />
           ))}

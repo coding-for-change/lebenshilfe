@@ -483,9 +483,14 @@ describe("SchoolAssistantCalendar", () => {
     expect(totals).not.toHaveTextContent("−");
 
     const monday = desktop.getByRole("button", {
-      name: "Zuweisung Lena Fischer 08:00–12:00",
+      name: "Zuweisung Lena Fischer 08:00–12:00, Überstunden, Schulbegleiter krank",
     });
     expect(monday.querySelector(".bg-violet-500\\/35")).not.toBeNull();
+    expect(
+      [...monday.querySelectorAll("[data-badge]")].map((b) =>
+        b.getAttribute("data-badge"),
+      ),
+    ).toEqual(["plus", "sbSick"]);
     // The phone lists the block with its details.
     await user.click(mobile.getByRole("button", { name: /^Mo/ }));
     const details = mobile;
@@ -546,16 +551,23 @@ describe("SchoolAssistantCalendar", () => {
     const { user, container } = renderCalendar();
     const { desktop, mobile } = await views(container);
 
+    // Over until 10:00 without an entry (−), and cut by the Stundenplan.
     const label =
-      "Zuweisung Tom Berg 09:00–12:00, teilweise außerhalb des Stundenplans";
+      "Zuweisung Tom Berg 09:00–12:00, Minusstunden, teilweise außerhalb des Stundenplans";
     const block = desktop.getByRole("button", { name: label });
     expect(block).toHaveAttribute("title", label);
-    expect(block).toHaveTextContent("!Tom Berg");
+    expect(block).toHaveTextContent("Tom Berg");
+    expect(block.querySelector('[data-badge="partlyOutside"]')).toHaveAttribute(
+      "title",
+      "teilweise außerhalb des Stundenplans",
+    );
     expect(
-      desktop.getByRole("button", {
-        name: "Zuweisung Lena Fischer 08:00–12:00",
-      }),
-    ).not.toHaveTextContent("!");
+      desktop
+        .getByRole("button", {
+          name: "Zuweisung Lena Fischer 08:00–12:00, Minusstunden",
+        })
+        .querySelector('[data-badge="partlyOutside"]'),
+    ).toBeNull();
 
     // Wednesday is the day the phone opens on: the details are in the list.
     const line = "Teilweise außerhalb des Stundenplans:";
@@ -595,12 +607,12 @@ describe("SchoolAssistantCalendar", () => {
     const { desktop, mobile } = await views(container);
 
     const wednesday = desktop.getByRole("button", {
-      name: "Vertretung Tom Berg 09:00–13:00",
+      name: "Vertretung Tom Berg 09:00–13:00, Schulbegleiter krank",
     });
     expect(wednesday).toHaveClass("text-muted-foreground");
     expect(wednesday.querySelector(".bg-stone-400\\/50")).not.toBeNull();
     const monday = desktop.getByRole("button", {
-      name: "Zuweisung Lena Fischer 08:00–12:30",
+      name: "Zuweisung Lena Fischer 08:00–12:30, Überstunden",
     });
     expect(monday).not.toHaveClass("text-muted-foreground");
     expect(monday.querySelector(".bg-stone-400\\/50")).toBeNull();
@@ -618,7 +630,7 @@ describe("SchoolAssistantCalendar", () => {
 
     await user.click(
       desktop.getByRole("button", {
-        name: "Zuweisung Lena Fischer 08:00–12:30",
+        name: "Zuweisung Lena Fischer 08:00–12:30, Überstunden",
       }),
     );
 
@@ -651,7 +663,7 @@ describe("SchoolAssistantCalendar", () => {
       const { desktop } = await views(container);
       await user.click(
         desktop.getByRole("button", {
-          name: "Zuweisung Lena Fischer 08:00–12:30",
+          name: "Zuweisung Lena Fischer 08:00–12:30, Überstunden",
         }),
       );
 

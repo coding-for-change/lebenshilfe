@@ -37,6 +37,8 @@ import {
   PersonMissingLines,
   SickOpenLine,
   UnassignedLine,
+  blockBadges,
+  blockMarkWords,
 } from "./plan-block-box";
 import { BlockSectionRow, type DayContext } from "./block-sections";
 import { useDeleteEntry } from "./use-delete-entry";
@@ -46,6 +48,8 @@ import { buildChildDay } from "../../child-day";
 import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
 import {
+  Badge,
+  Badges,
   DayChip,
   DayNumber,
   DeviationAlert,
@@ -536,7 +540,7 @@ export function CalendarMobileView({
                     <button
                       type="button"
                       disabled={still}
-                      aria-label={`Stundenplan ${s.startTime}–${s.endTime} bearbeiten${box?.alert ? ", Abweichung" : ""}`}
+                      aria-label={`Stundenplan ${s.startTime}–${s.endTime} bearbeiten${box ? blockMarkWords(box) : ""}`}
                       onClick={() =>
                         setScheduleSheet({ mode: "edit", schedule: s })
                       }
@@ -546,6 +550,7 @@ export function CalendarMobileView({
                         <span className="font-medium tabular-nums">
                           {s.startTime}–{s.endTime}
                         </span>
+                        {box ? <Badges kinds={blockBadges(box)} /> : null}
                         {box?.alert ? <DeviationAlert /> : null}
                       </span>
                       <Pencil className="size-4 text-muted-foreground" />
@@ -558,6 +563,7 @@ export function CalendarMobileView({
                           <li key={section.key}>
                             <BlockSectionRow
                               section={section}
+                              fills={box.fills}
                               context={context}
                             />
                           </li>
@@ -599,7 +605,10 @@ export function CalendarMobileView({
               <li key={x.key}>
                 <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
                   {x.start}–{x.end}
-                  <DeviationAlert />
+                  <Badge
+                    kind="plus"
+                    labelled
+                  />
                 </div>
                 <EntryList
                   entries={x.entries}

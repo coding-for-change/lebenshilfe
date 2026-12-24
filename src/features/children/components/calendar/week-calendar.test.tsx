@@ -1398,9 +1398,10 @@ describeInEachTimeZone(
 
 // The phone shows one day at a time. Everything the desktop grid does by
 // dragging is done there by tapping, with the same Server Actions.
-// What a Stundenplan block shows in the child calendar. Who is assigned
-// stands in the day head, so the block shows only its time, with a red "!"
-// once its time is over with something off; a click names who covers when
+// What a Stundenplan block shows in the child calendar: its time, and each
+// section's marks (decided by the developer 2026-12-24: solid circles, one
+// mark per meaning; the red "!" only where someone has no entry of their
+// own while another entry fills the time). A click names who covers when
 // and what is off. "Today" is Wednesday 21 October.
 describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
   const MONDAY_BLOCK = {
@@ -1423,22 +1424,34 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     ],
   };
 
-  it('marks a past block with something off by a red "!", without names or hours on it', async () => {
+  it('marks a past block by its sections\' marks, and by a red "!" only for someone without an entry of their own', async () => {
     const { desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
 
     const monday = within(desktopColumn(desktop, 0)).getByRole("button", {
       name: /^Stundenplan/,
     });
+    // 09–10 is over without any entry (−), nobody is assigned after 10:00
+    // (!), and Testperson Zwei's entry fills 08–09 while Testperson Eins
+    // has none of their own (red "!").
     await waitFor(() =>
       expect(monday).toHaveAccessibleName(
-        "Stundenplan 08:00–12:00, Abweichung",
+        "Stundenplan 08:00–12:00, Minusstunden, ohne Zuweisung, Ohne eigenen Eintrag",
       ),
     );
     expect(
-      within(monday).getByRole("img", { name: "Abweichung" }),
+      within(monday).getByRole("img", { name: "Ohne eigenen Eintrag" }),
     ).toBeVisible();
     expect(monday).not.toHaveTextContent("Testperson Eins");
-    expect(monday).not.toHaveTextContent("−");
+    const column = within(desktopColumn(desktop, 0));
+    const eins = column.getByRole("button", {
+      name: "Zuweisung Testperson Eins 08:00–10:00, Minusstunden",
+    });
+    expect(eins.querySelector('[data-badge="minus"]')).toHaveTextContent("−");
+    expect(
+      column
+        .getByRole("button", { name: "Ohne Zuweisung 10:00–12:00" })
+        .querySelector('[data-badge="unassigned"]'),
+    ).toHaveTextContent("!");
     // Thursday is still to come: nothing is off yet.
     const thursday = within(desktopColumn(desktop, 3)).getByRole("button", {
       name: /^Stundenplan/,
@@ -1495,8 +1508,11 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     const block = within(desktopColumn(desktop, 0)).getByRole("button", {
       name: /^Stundenplan/,
     });
+    // No other mark says it: the block counts as recorded.
     await waitFor(() =>
-      expect(block).toHaveAccessibleName("Stundenplan 08:00–12:00, Abweichung"),
+      expect(block).toHaveAccessibleName(
+        "Stundenplan 08:00–12:00, Ohne eigenen Eintrag",
+      ),
     );
     await user.click(block);
 
@@ -1506,7 +1522,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     expect(screen.queryByText(/^Ohne Eintrag von Testperson Eins/)).toBeNull();
   });
 
-  it('marks a block without Zuweisung by a red "!", in its usual colour, past or to come', async () => {
+  it('marks a block without Zuweisung by the blue "!", in its usual colour, past or to come', async () => {
     const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
       // Monday 19 (over) and Friday 23 October, nobody assigned.
       schedules: [schedule(0, "08:00", "12:00"), schedule(4, "08:00", "12:00")],
@@ -1517,7 +1533,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     });
     await waitFor(() =>
       expect(monday).toHaveAccessibleName(
-        "Stundenplan 08:00–12:00, Abweichung",
+        "Stundenplan 08:00–12:00, ohne Zuweisung",
       ),
     );
 
@@ -1526,21 +1542,22 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     });
     await waitFor(() =>
       expect(friday).toHaveAccessibleName(
-        "Stundenplan 08:00–12:00, Abweichung",
+        "Stundenplan 08:00–12:00, ohne Zuweisung",
       ),
     );
-    expect(
-      within(friday).getByRole("img", { name: "Abweichung" }),
-    ).toBeVisible();
+    // One mark per meaning: the section's blue "!", no red one.
+    expect(within(friday).queryByRole("img")).toBeNull();
     expect(
       friday.parentElement!.querySelector(".bg-sky-500\\/15"),
     ).not.toBeNull();
     // The time nobody is assigned to is a section of its own.
-    expect(
-      within(desktopColumn(desktop, 4)).getByRole("button", {
-        name: "Ohne Zuweisung 08:00–12:00",
-      }),
-    ).toHaveTextContent("ohne Zuweisung");
+    const gap = within(desktopColumn(desktop, 4)).getByRole("button", {
+      name: "Ohne Zuweisung 08:00–12:00",
+    });
+    expect(gap).toHaveTextContent("ohne Zuweisung");
+    expect(gap.querySelector('[data-badge="unassigned"]')).toHaveClass(
+      "bg-sky-700",
+    );
     await user.click(friday);
 
     expect(await screen.findByText(/^Ohne Zuweisung:/)).toHaveTextContent(
@@ -1563,15 +1580,17 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       workEvents: [einsatz("2026-10-22", "08:00", "13:00")],
     });
 
-    const thursday = within(desktopColumn(desktop, 3));
+    const thursday = desktopColumn(desktop, 3);
     await waitFor(() =>
-      expect(thursday.getAllByRole("img", { name: "Abweichung" })).toHaveLength(
-        1,
-      ),
+      expect(thursday.querySelectorAll('[data-badge="plus"]')).toHaveLength(1),
     );
     await user.click(mobile.getByRole("button", { name: /^Do\d/ }));
     expect(mobile.getAllByText("Eintrag 08:00–13:00")).toHaveLength(1);
-    expect(mobile.getAllByRole("img", { name: "Abweichung" })).toHaveLength(1);
+    expect(
+      mobile
+        .getAllByRole("button", { name: /^Stundenplan/ })
+        .filter((b) => b.querySelector('[data-badge="plus"]')),
+    ).toHaveLength(1);
   });
 
   it("shows an indirect entry outside the Stundenplan like overtime, named as indirect with its reason", async () => {
@@ -1587,7 +1606,10 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
 
     const tuesday = within(desktopColumn(desktop, 1));
     const box = (await tuesday.findByText("13:00–14:00")).closest("button")!;
-    expect(within(box).getByRole("img", { name: "Abweichung" })).toBeVisible();
+    expect(box.querySelector('[data-badge="plus"]')).toBeVisible();
+    expect(box).toHaveAccessibleName(
+      "Indirekte Leistung 13:00–14:00, Testperson Eins, Überstunden",
+    );
     expect(box).toHaveTextContent("Indirekte Leistung");
     await user.click(box);
     expect(
@@ -1603,28 +1625,38 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     ).toBeInTheDocument();
   });
 
-  it('marks time recorded outside the Stundenplan by a red "!" instead of hours', async () => {
+  it('marks time recorded outside the Stundenplan by the violet "+" instead of hours, without a red "!"', async () => {
     const { desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
 
     const tuesday = within(desktopColumn(desktop, 1));
     const box = (await tuesday.findByText("13:00–14:00")).closest("button")!;
-    expect(within(box).getByRole("img", { name: "Abweichung" })).toBeVisible();
+    expect(box.querySelector('[data-badge="plus"]')).toHaveClass(
+      "bg-violet-600",
+    );
+    expect(within(box).queryByRole("img")).toBeNull();
     expect(box).not.toHaveTextContent("+1:00");
   });
 
-  it('shows the "!", the sections and the details in the mobile view', async () => {
+  it("shows the marks, the sections and the details in the mobile view", async () => {
     const { user, mobile } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
 
     const header = await mobile.findByRole("button", {
-      name: "Stundenplan 08:00–12:00 bearbeiten, Abweichung",
+      name: "Stundenplan 08:00–12:00 bearbeiten, Minusstunden, ohne Zuweisung, Ohne eigenen Eintrag",
     });
     const block = within(header.closest("li")!);
-    expect(block.getByRole("img", { name: "Abweichung" })).toBeVisible();
+    expect(
+      block.getByRole("img", { name: "Ohne eigenen Eintrag" }),
+    ).toBeVisible();
+    expect(
+      [...header.querySelectorAll("[data-badge]")].map((b) =>
+        b.getAttribute("data-badge"),
+      ),
+    ).toEqual(["minus", "unassigned"]);
     expect(
       block.getByRole("button", {
-        name: "Zuweisung Testperson Eins 08:00–10:00",
+        name: "Zuweisung Testperson Eins 08:00–10:00, Minusstunden",
       }),
     ).toBeInTheDocument();
     expect(

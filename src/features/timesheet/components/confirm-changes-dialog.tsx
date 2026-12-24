@@ -17,8 +17,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatDateLong, formatDuration } from "@/lib/dates";
 import { SignaturePadDialog } from "./signature-pad-dialog";
-import { confirmWorkEventsAction, rejectCorrectionAction } from "../actions";
-import { REJECTED, REJECT_QUESTION } from "../open-correction";
+import { RejectCorrectionDialog } from "./reject-correction-dialog";
+import { confirmWorkEventsAction } from "../actions";
 import { hasTimesToCheck } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";
 import {
@@ -85,26 +85,10 @@ export function ConfirmChangesDialog({
   // "Signieren", not the list as the page loaded it since.
   const signedCount = signing?.length ?? events.length;
   const [submitting, setSubmitting] = useState(false);
+  // "Ablehnen" asks first (RejectCorrectionDialog): the correction asked
+  // about, and the one whose rejection runs.
+  const [askingRejectId, setAskingRejectId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
-
-  // The page loads the list again afterwards, without the rejected entry. A
-  // refused rejection loads it again too: the correction may be gone or
-  // confirmed meanwhile, and the list shows its current state.
-  const handleReject = async (id: string) => {
-    if (!confirm(REJECT_QUESTION)) return;
-    setRejectingId(id);
-    try {
-      await runAction(rejectCorrectionAction(id));
-      toast.success(REJECTED);
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Ablehnen fehlgeschlagen.",
-      );
-      router.refresh();
-    } finally {
-      setRejectingId(null);
-    }
-  };
 
   const handleSign = async (pngBase64: string) => {
     if (!signing) return;
@@ -225,7 +209,7 @@ export function ConfirmChangesDialog({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => handleReject(ev.id)}
+                        onClick={() => setAskingRejectId(ev.id)}
                         disabled={submitting || rejectingId !== null}
                       >
                         Ablehnen
@@ -256,6 +240,13 @@ export function ConfirmChangesDialog({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Over this dialog, like the signature pad. */}
+      <RejectCorrectionDialog
+        correctionId={askingRejectId}
+        onClose={() => setAskingRejectId(null)}
+        onBusyChange={setRejectingId}
+      />
 
       <SignaturePadDialog
         open={signOpen}

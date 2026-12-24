@@ -2,7 +2,6 @@
 import { runAction } from "@/lib/run-action";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import { match } from "ts-pattern";
 import {
   Clock,
@@ -27,7 +26,7 @@ import {
 } from "@/lib/dates";
 import { formatDate } from "@/lib/utils";
 import { WeekStrip } from "./week-strip";
-import { deleteEventAction, rejectCorrectionAction } from "../actions";
+import { deleteEventAction } from "../actions";
 import { cancelChildSickAction } from "@/features/children/actions";
 import {
   deleteOwnVertretungAction,
@@ -46,11 +45,8 @@ import { childIdsForDate } from "../weekday";
 import { NAME_CHECKED_BY_ADMIN } from "../name-check";
 import type { AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
-import {
-  REJECTED,
-  REJECT_QUESTION,
-  isOpenCorrection,
-} from "../open-correction";
+import { isOpenCorrection } from "../open-correction";
+import { RejectCorrectionDialog } from "./reject-correction-dialog";
 import { entryMinutes, hasTimesToCheck, ownTotals } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";
 
@@ -113,8 +109,9 @@ export function TabDay({
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
 }: Props) {
-  const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
+  // The correction whose "Ablehnen" asks first (RejectCorrectionDialog).
+  const [askingRejectId, setAskingRejectId] = useState<string | null>(null);
 
   const dayEvents = useMemo(
     () => events.filter((e) => isSameUtcDay(e.date, selectedDate)),
@@ -331,22 +328,9 @@ export function TabDay({
 
   // "Ablehnen" (#414): an admin's correction is not deleted but rejected, so
   // the Schulbegleiter's signed entry counts again. Also in a handed-over
-  // month, like confirming.
-  const handleReject = async (id: string) => {
-    if (!confirm(REJECT_QUESTION)) return;
-    setBusyId(id);
-    try {
-      await runAction(rejectCorrectionAction(id));
-      toast.success(REJECTED);
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Ablehnen fehlgeschlagen.");
-      // The correction may be gone or confirmed meanwhile: show its current
-      // state instead of asking to reload.
-      router.refresh();
-    } finally {
-      setBusyId(null);
-    }
-  };
+  // month, like confirming. It asks first; a refusal loads the day again, as
+  // the correction may be gone or confirmed meanwhile.
+  const handleReject = (id: string) => setAskingRejectId(id);
 
   return (
     <div className="space-y-4">
@@ -871,6 +855,12 @@ export function TabDay({
           <Plus className="size-6" />
         </Button>
       )}
+
+      <RejectCorrectionDialog
+        correctionId={askingRejectId}
+        onClose={() => setAskingRejectId(null)}
+        onBusyChange={setBusyId}
+      />
     </div>
   );
 }

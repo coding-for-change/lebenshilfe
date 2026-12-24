@@ -8,6 +8,11 @@ import {
   runInTimeZone,
 } from "../../../../tests/time-zone";
 import { emptyAssignmentsByWeekday } from "../weekday";
+import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../tests/confirm-dialog";
 import type { ChildOption } from "./children-filter";
 import type {
   ChildAbsenceItem,
@@ -482,7 +487,6 @@ describe("TabDay: withdrawing an entry", () => {
 
   it("offers Ablehnen instead of Löschen on an admin's change of a signed sick day, also in a handed-over month", async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     actions.rejectCorrection.mockResolvedValue({ ok: true, data: undefined });
     renderDay({
       events: [
@@ -506,16 +510,48 @@ describe("TabDay: withdrawing an entry", () => {
     ).not.toBeInTheDocument();
     await user.click(within(sick).getByRole("button", { name: "Ablehnen" }));
 
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining("Korrektur ablehnen?"),
+    // The app's own dialog, never the browser's box (decided 2026-12-24).
+    const question = await findQuestion("Korrektur ablehnen?");
+    expect(questionText(question)).toBe(
+      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
     );
+    expect(actions.rejectCorrection).not.toHaveBeenCalled();
+    await answer(user, question, "Ablehnen");
     expect(actions.rejectCorrection).toHaveBeenCalledWith("sick-correction");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
         "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.",
       ),
     );
-    vi.mocked(window.confirm).mockRestore();
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+  });
+
+  it("rejects nothing when the Schulbegleiter cancels the question", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      events: [
+        {
+          ...entry("sick-correction", {
+            type: "SICK",
+            times: null,
+            child: null,
+            signatureKey: null,
+          }),
+          replacesEventId: "sick-original",
+        },
+      ],
+    });
+
+    await user.click(
+      within(card("Krank · ganztägig")).getByRole("button", {
+        name: "Ablehnen",
+      }),
+    );
+    const question = await findQuestion("Korrektur ablehnen?");
+    await answer(user, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(actions.rejectCorrection).not.toHaveBeenCalled();
   });
 
   it("shows no Bestätigung ausstehend on the Schulbegleiter's own, signed sick day", () => {

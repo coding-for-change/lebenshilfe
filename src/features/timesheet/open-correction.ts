@@ -15,8 +15,14 @@ export function isOpenCorrection(
   );
 }
 
-/** "Ablehnen", in the day view and in "Änderungen bestätigen". */
-export const REJECT_QUESTION =
-  "Korrektur ablehnen?\n\nDie Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.";
+/**
+ * The question before "Ablehnen", in the day view and in "Änderungen
+ * bestätigen" (RejectCorrectionDialog).
+ */
+export const REJECT_QUESTION = {
+  title: "Korrektur ablehnen?",
+  description:
+    "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
+};
 export const REJECTED =
   "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.";

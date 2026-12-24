@@ -595,7 +595,7 @@ describe("SchoolAssistantCalendar", () => {
           name: "Eintrag 08:00–12:30 löschen?",
         }),
       ).toHaveTextContent(
-        "Er lässt sich im Verlauf des Kindes wiederherstellen.",
+        "Er lässt sich in der Historie des Kindes wiederherstellen.",
       );
       await answer(user, "Eintrag 08:00–12:30 löschen?", "Löschen");
       expect(planning.deleteWorkEventAsAdminAction).toHaveBeenCalledWith(

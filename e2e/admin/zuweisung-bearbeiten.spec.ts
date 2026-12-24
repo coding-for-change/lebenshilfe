@@ -107,7 +107,7 @@ test("an entry of the day is deleted from Zuweisung bearbeiten, as in the Histor
     name: `Eintrag ${SCHOOL_DAY.startTime}–${SCHOOL_DAY.endTime} von ${SCHULBEGLEITER.name} löschen?`,
   });
   await expect(question).toContainText(
-    "Er lässt sich im Verlauf des Kindes wiederherstellen.",
+    "Er lässt sich in der Historie des Kindes wiederherstellen.",
   );
   await question.getByRole("button", { name: "Löschen" }).click();
 

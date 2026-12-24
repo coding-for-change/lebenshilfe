@@ -32,7 +32,7 @@ export function useDeleteEntry(onDeleted: () => void): {
     const who = entry.userName ? ` von ${entry.userName}` : "";
     const yes = await ask({
       title: `Eintrag ${entry.start}–${entry.end}${who} löschen?`,
-      description: "Er lässt sich im Verlauf des Kindes wiederherstellen.",
+      description: "Er lässt sich in der Historie des Kindes wiederherstellen.",
       confirmLabel: "Löschen",
       variant: "destructive",
     });

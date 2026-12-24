@@ -243,7 +243,7 @@ describe("a Zuweisung's section", () => {
       name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen?",
     });
     expect(question).toHaveTextContent(
-      "Er lässt sich im Verlauf des Kindes wiederherstellen.",
+      "Er lässt sich in der Historie des Kindes wiederherstellen.",
     );
     expect(actions.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
     await user.click(within(question).getByRole("button", { name: "Löschen" }));

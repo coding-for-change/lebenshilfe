@@ -5,6 +5,7 @@ import type { ActionData } from "@/lib/action-result";
 import { useEffect, useState, useTransition } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -76,17 +77,36 @@ function statusOf(day: SickDay) {
 }
 
 /**
+ * A question before a change, asked in the app's own dialog (ConfirmDialog),
+ * never the browser's box.
+ */
+type Question = {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  /** Makes the change; throws on a refusal, so the question stays open. */
+  run: () => Promise<void>;
+};
+
+/**
  * The question before a delete. Deleting a correction leaves the signed sick
  * day it replaced withdrawn: the list offers "Korrektur zurücknehmen" instead
  * wherever that brings it back, so a correction offers "Löschen" only when it
  * can't (say, another sick day was entered for the original's day since).
  * The question says so, rather than leave the original withdrawn unsaid.
  */
-function deleteQuestion(day: SickDay) {
+function deleteQuestion(day: SickDay): Pick<Question, "title" | "description"> {
   const date = formatDate(day.date);
   return day.isCorrection
-    ? `Korrektur am ${date} löschen?\n\nDer ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.`
-    : `Krankheitstag am ${date} löschen?`;
+    ? {
+        title: `Korrektur am ${date} löschen?`,
+        description:
+          "Der ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.",
+      }
+    : {
+        title: "Krankheitstag löschen?",
+        description: `Krankheitstag am ${date} löschen?`,
+      };
 }
 
 /**
@@ -115,6 +135,14 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState({ date: "", note: "" });
   const [isPending, startTransition] = useTransition();
+  // The question before a delete or take-back. It stays set while the dialog
+  // closes, so the dialog doesn't go blank as it fades out.
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [asking, setAsking] = useState(false);
+  const ask = (next: Question) => {
+    setQuestion(next);
+    setAsking(true);
+  };
 
   const key = `${profileId}|${year}|${fetchGen}`;
   useEffect(() => {
@@ -199,45 +227,46 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
     });
   };
 
-  const handleDelete = (day: SickDay) => {
-    if (!confirm(deleteQuestion(day))) return;
-    startTransition(async () => {
-      try {
-        await runAction(deleteWorkEventAsAdminAction(day.id));
+  const handleDelete = (day: SickDay) =>
+    ask({
+      ...deleteQuestion(day),
+      confirmLabel: "Löschen",
+      run: async () => {
+        try {
+          await runAction(deleteWorkEventAsAdminAction(day.id));
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
+          );
+          throw err;
+        }
         toast.success("Krankheitstag gelöscht.");
         reload();
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-        );
-      }
+      },
     });
-  };
 
   // "Korrektur zurücknehmen": the change is withdrawn and the signed sick day
   // it replaced counts again, with its signature.
-  const handleTakeBack = (day: SickDay) => {
-    if (
-      !confirm(
-        `Korrektur zurücknehmen?\n\nDie Änderung wird verworfen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder; ${name} muss nichts neu bestätigen.`,
-      )
-    ) {
-      return;
-    }
-    startTransition(async () => {
-      try {
-        await runAction(takeBackCorrectionAsAdminAction(day.id));
+  const handleTakeBack = (day: SickDay) =>
+    ask({
+      title: "Korrektur zurücknehmen?",
+      description: `Die Änderung wird verworfen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder; ${name} muss nichts neu bestätigen.`,
+      confirmLabel: "Zurücknehmen",
+      run: async () => {
+        try {
+          await runAction(takeBackCorrectionAsAdminAction(day.id));
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Zurücknehmen fehlgeschlagen.",
+          );
+          throw err;
+        }
         toast.success(
           "Korrektur zurückgenommen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder.",
         );
         reload();
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Zurücknehmen fehlgeschlagen.",
-        );
-      }
+      },
     });
-  };
 
   return (
     <section
@@ -459,6 +488,19 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={question?.title ?? ""}
+        description={question?.description}
+        confirmLabel={question?.confirmLabel}
+        // Both questions withdraw something: a sick day, or a correction.
+        variant="destructive"
+        onConfirm={async () => {
+          await question?.run();
+        }}
+      />
     </section>
   );
 }

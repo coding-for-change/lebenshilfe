@@ -383,22 +383,26 @@ export type EntryLike = Span & {
   indirect?: boolean;
 };
 
+/**
+ * Whether the entry carries the Schulbegleiter's signature (decided by the
+ * developer 2026-12-24: say what it is, not "Bestätigt").
+ */
 export function EntryConfirmation({ signed }: { signed: boolean }) {
   return signed ? (
     <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
       <CheckCircle2 className="size-3.5" />
-      Bestätigt
+      Unterschrieben
     </span>
   ) : (
     <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
       <Clock3 className="size-3.5" />
-      Bestätigung durch SB ausstehend
+      Unterschrift ausstehend
     </span>
   );
 }
 
 /**
- * Entries with confirmation and Begründung (popover and mobile list). With
+ * Entries with their signature and Begründung (popover and mobile list). With
  * `onDelete`, each has a "Löschen" button (the admin's soft delete: it can
  * be restored in the child's history).
  */

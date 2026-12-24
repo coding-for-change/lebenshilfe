@@ -797,7 +797,7 @@ export function TabDay({
                           variant="outline"
                           className="border-amber-200 text-amber-700"
                         >
-                          Bestätigung ausstehend
+                          Unterschrift ausstehend
                         </Badge>
                       )}
                       {ev.signatureKey &&

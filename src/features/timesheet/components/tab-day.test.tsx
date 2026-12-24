@@ -365,8 +365,10 @@ describe("TabDay: the day's entries", () => {
     });
 
     expect(card("08:00–11:00")).toHaveTextContent("Signiert");
-    expect(card("08:00–11:00")).not.toHaveTextContent("Bestätigung ausstehend");
-    expect(card("12:00–13:00")).toHaveTextContent("Bestätigung ausstehend");
+    expect(card("08:00–11:00")).not.toHaveTextContent(
+      "Unterschrift ausstehend",
+    );
+    expect(card("12:00–13:00")).toHaveTextContent("Unterschrift ausstehend");
     expect(card("12:00–13:00")).not.toHaveTextContent("Signiert");
   });
 

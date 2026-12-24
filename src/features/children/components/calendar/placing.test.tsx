@@ -690,7 +690,7 @@ describe("“Vertretung eintragen” from a person's section", () => {
   // Found while reusing the card in Handlungsbedarf (2026-12-24): "Die
   // ganze Zeit" for someone partly covered sent one Vertretung over the
   // whole day, which the server refuses as it overlaps the covered part.
-  it("covers all of the time still open, one Vertretung each, when someone covers a part already", async () => {
+  it("covers all of the time still open, one Vertretung each in one call, when someone covers a part already", async () => {
     const lea = slot(
       "profile-lea",
       "Lea Hoffmann",
@@ -724,18 +724,21 @@ describe("“Vertretung eintragen” from a person's section", () => {
     );
     await user.click(panel.getByRole("button", { name: "Anlegen" }));
 
+    // One call for both times, saved together or not at all (review
+    // 2026-12-24).
     await waitFor(() =>
-      expect(actions.createVertretungAction).toHaveBeenCalledTimes(2),
+      expect(actions.createVertretungAction).toHaveBeenCalledTimes(1),
     );
-    expect(
-      actions.createVertretungAction.mock.calls.map(([v]) => [
-        v.startTime,
-        v.endTime,
-      ]),
-    ).toEqual([
-      ["08:00", "09:00"],
-      ["10:00", "12:00"],
-    ]);
+    expect(actions.createVertretungAction.mock.calls[0][0]).toMatchObject({
+      replacedProfileId: lea.profileId,
+      times: [
+        { startTime: "08:00", endTime: "09:00" },
+        { startTime: "10:00", endTime: "12:00" },
+      ],
+    });
+    expect(actions.createVertretungAction.mock.calls[0][0]).not.toHaveProperty(
+      "startTime",
+    );
   });
 
   it("is offered on a sick person's section instead of pointing to the “+”", async () => {

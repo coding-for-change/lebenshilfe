@@ -1676,11 +1676,23 @@ export const ChildrenFacade = {
    * Books a substitute for a Schulbegleiter assigned to the child on a date
    * (being sick is the usual reason): for all of their time that day, or with
    * times for a part of it. See `assertVertretungFits` for what is refused.
+   * With `times`, one Vertretung for each, all in one transaction: if one
+   * is refused, none is saved (review 2026-12-24, "Die ganze Zeit" for
+   * someone covered in part).
    */
   async createVertretung(input: VertretungInput) {
-    const parsed = VertretungSchema.parse(input);
+    const { times, ...parsed } = VertretungSchema.parse(input);
     if (parsed.replacedProfileId === parsed.substituteProfileId) {
       throw new UserError(SELF_REPLACED);
+    }
+    const each = times ? times.map((t) => ({ ...parsed, ...t })) : [parsed];
+    const crossing = each.find((v, i) =>
+      each.slice(0, i).some((w) => windowsOverlap(toWindow(v), toWindow(w))),
+    );
+    if (crossing) {
+      throw new UserError(
+        `Die Zeit ${crossing.startTime}–${crossing.endTime} überschneidet sich mit einer anderen Zeit dieser Vertretung.`,
+      );
     }
     await runInChildTransaction(parsed.childId, async (tx) => {
       await assertChildStillExists(tx, parsed.childId);
@@ -1688,17 +1700,16 @@ export const ChildrenFacade = {
         parsed.replacedProfileId,
         parsed.substituteProfileId,
       ]);
-      await assertVertretungFits(tx, parsed);
+      for (const v of each) await assertVertretungFits(tx, v);
       await keepingHandedOverMonths(
         tx,
         [parsed.childId],
         { date: parsed.date },
         [parsed.replacedProfileId, parsed.substituteProfileId],
         async () => {
-          await createVertretung(
-            { ...parsed, date: isoToDate(parsed.date) },
-            tx,
-          );
+          for (const v of each) {
+            await createVertretung({ ...v, date: isoToDate(v.date) }, tx);
+          }
         },
       );
     });

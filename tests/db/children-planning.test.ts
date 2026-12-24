@@ -1678,6 +1678,93 @@ describeDb("children: plan", () => {
       ]);
     });
 
+    // Review 2026-12-24: "Die ganze Zeit" for someone covered in part sends
+    // the times still open in one call. Saved together or not at all: one
+    // refused time leaves nothing half saved.
+    describe("several times at once", () => {
+      it("saves one Vertretung for each time, together", async () => {
+        const { child, profile, substitute, other, third, replace } =
+          await fixture();
+        ok(
+          await replace(profile.id, other.profile.id, {
+            startTime: "09:00",
+            endTime: "10:00",
+          }),
+        );
+
+        ok(
+          await replace(profile.id, third.profile.id, {
+            times: [
+              { startTime: "08:00", endTime: "09:00" },
+              { startTime: "10:00", endTime: "12:00" },
+            ],
+          }),
+        );
+
+        expect(await vertretungRows(child.id, DAY)).toEqual([
+          [profile.id, third.profile.id, "08:00", "09:00"],
+          [profile.id, other.profile.id, "09:00", "10:00"],
+          [profile.id, third.profile.id, "10:00", "12:00"],
+        ]);
+        expect(await covers(substitute.profile.id)).toEqual([]);
+      });
+
+      it.each<[string, { startTime: string; endTime: string }, RegExp]>([
+        [
+          "the second overlaps a Vertretung stored already",
+          { startTime: "09:30", endTime: "11:00" },
+          /schon eine Vertretung von 09:00 bis 10:00/,
+        ],
+        [
+          "the second lies outside the replaced one's time",
+          { startTime: "10:00", endTime: "13:00" },
+          /liegt nicht ganz in der Zeit/,
+        ],
+        [
+          "the second overlaps the first",
+          { startTime: "08:30", endTime: "09:00" },
+          /überschneidet sich mit einer anderen Zeit/,
+        ],
+      ])("saves none of them when %s", async (_why, second, error) => {
+        const { child, profile, other, third, replace } = await fixture();
+        ok(
+          await replace(profile.id, other.profile.id, {
+            startTime: "09:00",
+            endTime: "10:00",
+          }),
+        );
+        const before = await databaseSnapshot();
+
+        expect(
+          await replace(profile.id, third.profile.id, {
+            times: [{ startTime: "08:00", endTime: "09:00" }, second],
+          }),
+        ).toEqual({ ok: false, error: expect.stringMatching(error) });
+
+        expect(await databaseSnapshot()).toEqual(before);
+        expect(await vertretungRows(child.id, DAY)).toEqual([
+          [profile.id, other.profile.id, "09:00", "10:00"],
+        ]);
+      });
+
+      it("refuses times together with a single time", async () => {
+        const { profile, third, replace } = await fixture();
+        const before = await databaseSnapshot();
+
+        expect(
+          await replace(profile.id, third.profile.id, {
+            startTime: "08:00",
+            endTime: "09:00",
+            times: [{ startTime: "10:00", endTime: "12:00" }],
+          }),
+        ).toEqual({
+          ok: false,
+          error: expect.stringMatching(/entweder eine Zeit oder mehrere/),
+        });
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+    });
+
     it("saves only one of two admins' Vertretungen for the same person and time", async () => {
       const { child, profile, substitute, third, replace } = await fixture();
 

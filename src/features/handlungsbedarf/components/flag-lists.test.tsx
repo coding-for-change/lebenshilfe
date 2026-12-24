@@ -385,13 +385,19 @@ describe("SickFlagsList: arranging a Vertretung", () => {
     await pick(user, card, "Cem Demir");
     await user.click(card.getByRole("button", { name: "Anlegen" }));
 
-    await waitFor(() => expect(createVertretung).toHaveBeenCalledTimes(2));
-    expect(
-      createVertretung.mock.calls.map(([v]) => [v.startTime, v.endTime]),
-    ).toEqual([
-      ["08:00", "09:00"],
-      ["10:00", "12:30"],
-    ]);
+    // One call for both times, saved together or not at all.
+    await waitFor(() =>
+      expect(createVertretung).toHaveBeenCalledExactlyOnceWith({
+        childId: "c1",
+        date: TODAY,
+        replacedProfileId: "p1",
+        substituteProfileId: "p3",
+        times: [
+          { startTime: "08:00", endTime: "09:00" },
+          { startTime: "10:00", endTime: "12:30" },
+        ],
+      }),
+    );
   });
 
   it("hands a sick substitute's Vertretung to someone else, for the same time", async () => {

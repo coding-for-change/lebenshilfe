@@ -382,6 +382,14 @@ function validVertretungTime(
   }
 }
 
+/** One time of a Vertretung given with several (VertretungSchema.times). */
+const VertretungSpanSchema = z
+  .object({ startTime, endTime })
+  .superRefine(validVertretungTime);
+
+export const MIXED_VERTRETUNG_TIMES =
+  "Bitte entweder eine Zeit oder mehrere Zeiten angeben.";
+
 export const VertretungSchema = z
   .object({
     childId: z.string().min(1),
@@ -390,8 +398,19 @@ export const VertretungSchema = z
     replacedProfileId: z.string().min(1, "Bitte wählen, wer vertreten wird."),
     substituteProfileId,
     ...vertretungTime,
+    /**
+     * Several times at once, one Vertretung each, saved together or not at
+     * all ("Die ganze Zeit" for someone covered in part already). Instead of
+     * startTime/endTime.
+     */
+    times: z.array(VertretungSpanSchema).min(1).max(24).optional(),
   })
-  .superRefine(validVertretungTime);
+  .superRefine(validVertretungTime)
+  .superRefine((v, ctx) => {
+    if (v.times && (v.startTime !== null || v.endTime !== null)) {
+      ctx.addIssue({ code: "custom", message: MIXED_VERTRETUNG_TIMES });
+    }
+  });
 export type VertretungInput = z.input<typeof VertretungSchema>;
 
 /**

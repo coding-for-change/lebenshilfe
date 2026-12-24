@@ -1,0 +1,522 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ActionResult } from "@/lib/action-result";
+import type { BlockSection, EntryView } from "../../child-day";
+import type {
+  SerializedAssignment,
+  SerializedVertretung,
+} from "../../serialize";
+
+// The sections of a Stundenplan block in the child calendar (decided
+// 2026-12-24): each section names who is there when, and a click opens what
+// belongs to it. A Zuweisung opens "Zuweisung bearbeiten" with the person's
+// entries of the day and "Löschen" (the admin's existing soft delete); a sick
+// Schulbegleiter's section says nobody covers; time without Zuweisung opens a
+// new Zuweisung for exactly that time; a Vertretung its form; a ghost of the
+// weekly Zuweisung "Wieder hinzufügen". Sections under 30 minutes show
+// initials, the full name in the label.
+
+type Ok = ActionResult<{ success: true }>;
+const ok: Ok = { ok: true, data: { success: true } };
+
+const actions = vi.hoisted(() => ({
+  changeAssignmentAction: vi.fn(),
+  resetAssignmentDayAction:
+    vi.fn<
+      (
+        childId: string,
+        profileId: string,
+        date: string,
+        confirmed?: boolean,
+      ) => Promise<Ok>
+    >(),
+  listAssignmentVersionsFromAction: vi.fn(),
+  listPlanVersionsFromAction: vi.fn(),
+  updateVertretungAction: vi.fn(),
+  deleteVertretungAction: vi.fn(),
+  deleteWorkEventAsAdminAction:
+    vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
+}));
+vi.mock("../../actions", () => actions);
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+
+import {
+  BlockSectionButton,
+  BlockSectionRow,
+  sectionLabel,
+  type DayContext,
+} from "./block-sections";
+
+const DATE = "2026-10-22"; // a Thursday
+const LEA: SerializedAssignment = {
+  id: "assignment-lea",
+  profileId: "profile-lea",
+  userId: "user-lea",
+  userName: "Lea Hoffmann",
+  weekday: 3,
+  startTime: "08:00",
+  endTime: "10:00",
+  source: "plan",
+};
+const VERTRETUNG: SerializedVertretung = {
+  id: "vertretung-1",
+  substituteProfileId: "profile-mira",
+  substituteUserId: "user-mira",
+  substituteUserName: "Mira Albers",
+  replacedProfileId: "profile-lea",
+  replacedUserName: "Lea Hoffmann",
+  date: DATE,
+  startTime: null,
+  endTime: null,
+};
+const ENTRY: EntryView = {
+  id: "entry-1",
+  start: "08:00",
+  end: "10:00",
+  userId: "user-lea",
+  userName: "Lea Hoffmann",
+  indirect: false,
+  reported: false,
+  signed: true,
+  note: null,
+};
+
+function section(over: Partial<BlockSection>): BlockSection {
+  return {
+    key: "s",
+    kind: "assigned",
+    name: "Lea Hoffmann",
+    profileId: "profile-lea",
+    userId: "user-lea",
+    assignmentId: LEA.id,
+    vertretungId: null,
+    sick: false,
+    lane: 0,
+    lanes: 1,
+    start: "08:00",
+    end: "10:00",
+    ...over,
+  };
+}
+
+function context(over: Partial<DayContext> = {}): DayContext {
+  return {
+    childId: "child-1",
+    childName: "Finn Sommer",
+    isoDate: DATE,
+    lessons: {
+      day: [{ start: "08:00", end: "12:30" }],
+      weekly: [{ start: "08:00", end: "12:30" }],
+    },
+    assignments: [LEA],
+    weeklyAssignments: [LEA],
+    vertretungen: [VERTRETUNG],
+    entries: [ENTRY],
+    schoolAssistantOptions: [
+      { id: "profile-lea", name: "Lea Hoffmann" },
+      { id: "profile-mira", name: "Mira Albers" },
+    ],
+    onChanged: vi.fn(),
+    ...over,
+  };
+}
+
+function renderButton(s: BlockSection, ctx = context()) {
+  const user = userEvent.setup();
+  render(
+    <div style={{ position: "relative", height: 400 }}>
+      <BlockSectionButton
+        section={s}
+        boxStart="08:00"
+        boxEnd="12:30"
+        headerSpace={15}
+        context={ctx}
+      />
+    </div>,
+  );
+  return { user, ctx };
+}
+
+beforeEach(() => {
+  actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
+  actions.listAssignmentVersionsFromAction.mockResolvedValue({
+    ok: true,
+    data: [],
+  });
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("a section's label", () => {
+  it("names the kind, the person and the time", () => {
+    expect(sectionLabel(section({}))).toBe(
+      "Zuweisung Lea Hoffmann 08:00–10:00",
+    );
+    expect(sectionLabel(section({ kind: "sick" }))).toBe(
+      "Schulbegleiter krank: Lea Hoffmann 08:00–10:00",
+    );
+    expect(
+      sectionLabel(section({ kind: "substitute", name: "Mira Albers" })),
+    ).toBe("Vertretung Mira Albers 08:00–10:00");
+    expect(
+      sectionLabel(
+        section({ kind: "substitute", name: "Mira Albers", sick: true }),
+      ),
+    ).toBe("Vertretung Mira Albers 08:00–10:00, krank");
+    expect(sectionLabel(section({ kind: "open", name: "" }))).toBe(
+      "Ohne Zuweisung 08:00–10:00",
+    );
+    expect(sectionLabel(section({ kind: "ghost" }))).toBe(
+      "Wochenplan Lea Hoffmann 08:00–10:00: wieder hinzufügen",
+    );
+  });
+
+  it("shows initials in a section under 30 minutes, the full name in the label", () => {
+    renderButton(section({ start: "08:00", end: "08:15" }));
+
+    const button = screen.getByRole("button", {
+      name: "Zuweisung Lea Hoffmann 08:00–08:15",
+    });
+    expect(button).toHaveTextContent("LH");
+    expect(button).not.toHaveTextContent("Lea Hoffmann");
+    expect(button).toHaveAttribute(
+      "title",
+      "Zuweisung Lea Hoffmann 08:00–08:15",
+    );
+  });
+});
+
+describe("a Zuweisung's section", () => {
+  it("opens Zuweisung bearbeiten with the person's entries of the day", async () => {
+    const other: EntryView = {
+      ...ENTRY,
+      id: "entry-2",
+      userId: "user-jonas",
+      userName: "Jonas Vogel",
+    };
+    const { user } = renderButton(
+      section({}),
+      context({ entries: [ENTRY, other] }),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00",
+      }),
+    );
+
+    const panel = await screen.findByRole("dialog");
+    expect(panel).toHaveTextContent("Zuweisung bearbeiten · Lea Hoffmann");
+    expect(panel).toHaveTextContent("Einträge an diesem Tag");
+    expect(
+      within(panel).getByRole("button", {
+        name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen",
+      }),
+    ).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("Jonas Vogel");
+  });
+
+  it("deletes an entry after asking, with the admin's soft delete", async () => {
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    actions.deleteWorkEventAsAdminAction.mockResolvedValue(ok);
+    const { user, ctx } = renderButton(section({}));
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen",
+      }),
+    );
+
+    expect(confirm).toHaveBeenCalledWith(
+      "Eintrag 08:00–10:00 von Lea Hoffmann löschen? Er lässt sich im Verlauf des Kindes wiederherstellen.",
+    );
+    await waitFor(() =>
+      expect(actions.deleteWorkEventAsAdminAction).toHaveBeenCalledWith(
+        "entry-1",
+      ),
+    );
+    await waitFor(() => expect(ctx.onChanged).toHaveBeenCalled());
+    expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht.");
+  });
+
+  it("deletes nothing when the admin says no", async () => {
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => false),
+    );
+    const { user, ctx } = renderButton(section({}));
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen",
+      }),
+    );
+
+    expect(actions.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
+    expect(ctx.onChanged).not.toHaveBeenCalled();
+  });
+
+  it("says so when a deletion is refused, and keeps the entry", async () => {
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
+    actions.deleteWorkEventAsAdminAction.mockResolvedValue({
+      ok: false,
+      error: "Der Monat ist abgeschlossen.",
+    });
+    const { user, ctx } = renderButton(section({}));
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Der Monat ist abgeschlossen."),
+    );
+    expect(ctx.onChanged).not.toHaveBeenCalled();
+  });
+
+  it("names a sick Schulbegleiter whom nobody covers", async () => {
+    const { user } = renderButton(section({ kind: "sick" }));
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Schulbegleiter krank: Lea Hoffmann 08:00–10:00",
+      }),
+    );
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Lea Hoffmann ist krank gemeldet – niemand vertritt 08:00–10:00 Uhr.",
+    );
+  });
+
+  it("asks to reload when the Zuweisung is gone meanwhile", async () => {
+    const { user } = renderButton(section({}), context({ assignments: [] }));
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00",
+      }),
+    );
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Das wurde inzwischen geändert. Bitte die Ansicht neu laden.",
+    );
+  });
+});
+
+describe("time without Zuweisung", () => {
+  it("opens a new Zuweisung for exactly that time", async () => {
+    const { user } = renderButton(
+      section({
+        kind: "open",
+        name: "",
+        profileId: null,
+        userId: null,
+        assignmentId: null,
+        start: "10:00",
+        end: "12:30",
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Ohne Zuweisung 10:00–12:30" }),
+    );
+
+    const panel = await screen.findByRole("dialog");
+    expect(panel).toHaveTextContent("Ohne Zuweisung: 10:00–12:30 Uhr");
+    expect(panel).toHaveTextContent("Neue Zuweisung");
+    expect(within(panel).getByLabelText("Von")).toHaveValue("10:00");
+    expect(within(panel).getByLabelText("Bis")).toHaveValue("12:30");
+  });
+});
+
+describe("a Vertretung's section", () => {
+  it("opens the Vertretung's form", async () => {
+    const { user } = renderButton(
+      section({
+        kind: "substitute",
+        name: "Mira Albers",
+        profileId: "profile-mira",
+        userId: "user-mira",
+        assignmentId: null,
+        vertretungId: VERTRETUNG.id,
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Vertretung Mira Albers 08:00–10:00",
+      }),
+    );
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Vertretung bearbeiten",
+    );
+  });
+
+  it("asks to reload when the Vertretung is gone meanwhile", async () => {
+    const { user } = renderButton(
+      section({
+        kind: "substitute",
+        name: "Mira Albers",
+        vertretungId: VERTRETUNG.id,
+      }),
+      context({ vertretungen: [] }),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Vertretung Mira Albers 08:00–10:00",
+      }),
+    );
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Das wurde inzwischen geändert. Bitte die Ansicht neu laden.",
+    );
+  });
+});
+
+describe("a ghost of the weekly Zuweisung", () => {
+  it("adds the weekly Zuweisung back for the day", async () => {
+    actions.resetAssignmentDayAction.mockResolvedValue(ok);
+    const { user, ctx } = renderButton(section({ kind: "ghost" }));
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Wochenplan Lea Hoffmann 08:00–10:00: wieder hinzufügen",
+      }),
+    );
+    const panel = await screen.findByRole("dialog");
+    expect(panel).toHaveTextContent(
+      "Laut Wochenplan ist Lea Hoffmann von 08:00 bis 10:00 Uhr da.",
+    );
+    await user.click(
+      within(panel).getByRole("button", {
+        name: "Zuweisung Lea Hoffmann wieder hinzufügen",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(actions.resetAssignmentDayAction).toHaveBeenCalledWith(
+        "child-1",
+        "profile-lea",
+        DATE,
+        undefined,
+      ),
+    );
+    await waitFor(() => expect(ctx.onChanged).toHaveBeenCalled());
+  });
+
+  it("says why when the weekly Zuweisung can't come back, and changes nothing", async () => {
+    actions.resetAssignmentDayAction.mockResolvedValue({
+      ok: false,
+      error: "Oktober 2026 ist schon an die Lehrkraft übergeben.",
+    });
+    const { user, ctx } = renderButton(section({ kind: "ghost" }));
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Wochenplan Lea Hoffmann 08:00–10:00: wieder hinzufügen",
+      }),
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Zuweisung Lea Hoffmann wieder hinzufügen",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Oktober 2026 ist schon an die Lehrkraft übergeben.",
+      ),
+    );
+    expect(ctx.onChanged).not.toHaveBeenCalled();
+  });
+
+  it("asks first when adding it back would leave a Vertretung with nothing to cover, and saves nothing on no", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    actions.resetAssignmentDayAction.mockResolvedValue({
+      ok: true,
+      data: {
+        success: false,
+        emptied: [
+          {
+            date: DATE,
+            replacedName: "Lea Hoffmann",
+            substituteName: "Mira Albers",
+          },
+        ],
+      },
+    } as unknown as Ok);
+    const { user, ctx } = renderButton(section({ kind: "ghost" }));
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Wochenplan Lea Hoffmann 08:00–10:00: wieder hinzufügen",
+      }),
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Zuweisung Lea Hoffmann wieder hinzufügen",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(confirm).toHaveBeenCalledWith(
+        expect.stringContaining("Mira Albers für Lea Hoffmann"),
+      ),
+    );
+    expect(actions.resetAssignmentDayAction).toHaveBeenCalledTimes(1);
+    expect(ctx.onChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe("on the phone", () => {
+  it("lists a section as a row with its time, and opens the same form", async () => {
+    const user = userEvent.setup();
+    render(
+      <BlockSectionRow
+        section={section({})}
+        context={context()}
+      />,
+    );
+
+    const row = screen.getByRole("button", {
+      name: "Zuweisung Lea Hoffmann 08:00–10:00",
+    });
+    expect(row).toHaveTextContent("08:00–10:00");
+    await user.click(row);
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Zuweisung bearbeiten · Lea Hoffmann",
+    );
+  });
+});

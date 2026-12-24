@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 import { PAST_START_HINT } from "./past-start-hint";
 import { savePlanChange } from "../../emptied-vertretungen";
+import { useConfirm } from "@/components/use-confirm";
 
 import { useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -227,6 +228,7 @@ export function AssignmentEditor({
   const [scope, setScope] = useState<Scope>("day");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { ask, dialog: confirmDialog } = useConfirm();
 
   // What stays next to the window entered here. From a date on, that is the
   // weekly Zuweisung without the time this window stands for.
@@ -314,18 +316,20 @@ export function AssignmentEditor({
     setBusy(true);
     setError(null);
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          changeAssignmentAction({
-            confirmed,
-            childId,
-            profileId,
-            date: isoDate,
-            scope,
-            blocks,
-            extendSchedule,
-          }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            changeAssignmentAction({
+              confirmed,
+              childId,
+              profileId,
+              date: isoDate,
+              scope,
+              blocks,
+              extendSchedule,
+            }),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success(message, {
@@ -352,10 +356,12 @@ export function AssignmentEditor({
     setBusy(true);
     setError(null);
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          resetAssignmentDayAction(childId, profileId, isoDate, confirmed),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            resetAssignmentDayAction(childId, profileId, isoDate, confirmed),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success("Wöchentliche Zuweisung gilt wieder.", {
@@ -373,6 +379,7 @@ export function AssignmentEditor({
 
   return (
     <div className="flex flex-col gap-2 text-sm">
+      {confirmDialog}
       <div className="text-xs font-medium">{title}</div>
 
       {picker}

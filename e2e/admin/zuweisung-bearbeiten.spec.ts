@@ -97,17 +97,19 @@ test("an entry of the day is deleted from Zuweisung bearbeiten, as in the Histor
     hasText: `Zuweisung bearbeiten · ${SCHULBEGLEITER.name}`,
   });
   await expect(form).toContainText("Einträge an diesem Tag");
-  page.once("dialog", (question) => {
-    expect(question.message()).toContain(
-      "Er lässt sich im Verlauf des Kindes wiederherstellen.",
-    );
-    void question.accept();
-  });
   await form
     .getByRole("button", {
       name: `Eintrag ${SCHOOL_DAY.startTime}–${SCHOOL_DAY.endTime} von ${SCHULBEGLEITER.name} löschen`,
     })
     .click();
+  // The app's own question, not the browser's.
+  const question = page.getByRole("dialog", {
+    name: `Eintrag ${SCHOOL_DAY.startTime}–${SCHOOL_DAY.endTime} von ${SCHULBEGLEITER.name} löschen?`,
+  });
+  await expect(question).toContainText(
+    "Er lässt sich im Verlauf des Kindes wiederherstellen.",
+  );
+  await question.getByRole("button", { name: "Löschen" }).click();
 
   // The toast shows once the deletion is saved: soft, so restorable.
   await expect(page.getByText("Eintrag gelöscht.")).toBeVisible();

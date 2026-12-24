@@ -113,7 +113,9 @@ export function PlanBlockBox({
     },
   );
   const headerRef = useHideClipped<HTMLButtonElement>();
-  const deleteEntry = useDeleteEntry(context.onChanged);
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(
+    context.onChanged,
+  );
 
   // Opens on click (after the browser moved focus to this button), never on
   // pointerdown — otherwise that focus change would close the popover again.
@@ -197,6 +199,7 @@ export function PlanBlockBox({
           onPointerDown={(e) => e.stopPropagation()}
           onPointerDownOutside={(e) => e.stopPropagation()}
         >
+          {entryDialog}
           <div className="flex flex-col gap-2 text-sm">
             <div>
               <div className="text-xs text-muted-foreground">Stundenplan</div>

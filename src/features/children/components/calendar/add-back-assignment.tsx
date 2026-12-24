@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/use-confirm";
 import { parseIsoDate } from "@/lib/dates";
 import { addBackToDay, type TimeWindow } from "@/lib/assignments";
 import type { Span } from "@/lib/calendar-fill";
@@ -72,6 +73,7 @@ export function AddBackAssignmentPanel({
   onDone: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const { ask, dialog: confirmDialog } = useConfirm();
   const result = addBackToDay(
     day,
     weekly,
@@ -83,19 +85,21 @@ export function AddBackAssignmentPanel({
   async function addBack() {
     setBusy(true);
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          result === null
-            ? resetAssignmentDayAction(childId, profileId, isoDate, confirmed)
-            : changeAssignmentAction({
-                confirmed,
-                childId,
-                profileId,
-                date: isoDate,
-                scope: "day",
-                blocks: result.map(toBlock),
-              }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            result === null
+              ? resetAssignmentDayAction(childId, profileId, isoDate, confirmed)
+              : changeAssignmentAction({
+                  confirmed,
+                  childId,
+                  profileId,
+                  date: isoDate,
+                  scope: "day",
+                  blocks: result.map(toBlock),
+                }),
+          ),
+        ask,
       );
       if (!saved) return;
       if (result === null) {
@@ -119,6 +123,7 @@ export function AddBackAssignmentPanel({
 
   return (
     <div className="flex flex-col gap-2 text-sm">
+      {confirmDialog}
       <p className="text-xs">
         Laut Wochenplan ist <strong>{name}</strong> von {time.start} bis{" "}
         {time.end} Uhr{childName ? ` bei ${childName}` : ""} da. Die Zuweisung

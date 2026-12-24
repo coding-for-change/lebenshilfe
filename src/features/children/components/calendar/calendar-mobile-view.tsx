@@ -1,6 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 import { savePlanChange } from "../../emptied-vertretungen";
+import { useConfirm } from "@/components/use-confirm";
 
 import { useMemo, useState } from "react";
 import {
@@ -202,6 +203,7 @@ export function CalendarMobileView({
     absencesByWeekday,
   ]);
 
+  const { ask, dialog: confirmDialog } = useConfirm();
   const selectedIso = weekDates[selectedWeekday];
   const dayPlan = dayPlans[selectedWeekday];
   const daySchedules = dayPlan.blocks.map((b) => ({
@@ -211,8 +213,10 @@ export function CalendarMobileView({
 
   async function resetDay() {
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(resetDayScheduleAction(childId, dayPlan.date, confirmed)),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(resetDayScheduleAction(childId, dayPlan.date, confirmed)),
+        ask,
       );
       if (!saved) return;
       toast.success("Wochenstundenplan gilt wieder.");
@@ -263,10 +267,12 @@ export function CalendarMobileView({
     schoolAssistantOptions,
     onChanged,
   };
-  const deleteEntry = useDeleteEntry(onChanged);
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(onChanged);
 
   return (
     <div className="flex flex-col gap-3">
+      {confirmDialog}
+      {entryDialog}
       {/* Week navigation */}
       <div className="flex items-center justify-between gap-2">
         <Button
@@ -444,6 +450,7 @@ export function CalendarMobileView({
                         weeklyBlocksOn(schedulePlans, dayPlan.date) ?? [],
                       missing: g.missing,
                       onChanged,
+                      ask,
                     })
                   }
                 >
@@ -626,6 +633,7 @@ function ScheduleFormSheet({
   const [end, setEnd] = useState(schedule?.endTime ?? "13:00");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { ask, dialog: confirmDialog } = useConfirm();
 
   async function handleSave() {
     setError(null);
@@ -636,18 +644,20 @@ function ScheduleFormSheet({
             b.id === schedule.id ? { ...b, startTime: start, endTime: end } : b,
           )
         : [...dayBlocks, { id: "new", startTime: start, endTime: end }];
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          setDayScheduleAction({
-            confirmed,
-            childId,
-            date,
-            blocks: blocks.map(({ startTime, endTime }) => ({
-              startTime,
-              endTime,
-            })),
-          }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            setDayScheduleAction({
+              confirmed,
+              childId,
+              date,
+              blocks: blocks.map(({ startTime, endTime }) => ({
+                startTime,
+                endTime,
+              })),
+            }),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success(schedule ? "Block geändert." : "Block hinzugefügt.", {
@@ -669,17 +679,19 @@ function ScheduleFormSheet({
     setError(null);
     setBusy(true);
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          setDayScheduleAction({
-            confirmed,
-            childId,
-            date,
-            blocks: dayBlocks
-              .filter((b) => b.id !== schedule.id)
-              .map(({ startTime, endTime }) => ({ startTime, endTime })),
-          }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            setDayScheduleAction({
+              confirmed,
+              childId,
+              date,
+              blocks: dayBlocks
+                .filter((b) => b.id !== schedule.id)
+                .map(({ startTime, endTime }) => ({ startTime, endTime })),
+            }),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success("Block für diesen Tag entfernt.");
@@ -730,6 +742,7 @@ function ScheduleFormSheet({
       }
     >
       <div className="flex flex-col gap-3">
+        {confirmDialog}
         <TimeRangeFields
           start={start}
           end={end}

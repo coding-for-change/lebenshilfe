@@ -390,10 +390,11 @@ function PlanDetails({
   onClose?: () => void;
 }) {
   const [editing, setEditing] = useState(direct);
-  const deleteEntry = useDeleteEntry(planning.onSaved);
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(planning.onSaved);
   const entries =
     box.entries.length > 0 ? (
       <div className="border-t pt-2">
+        {entryDialog}
         <div className="mb-1 text-xs text-muted-foreground">
           Einträge an diesem Tag
         </div>
@@ -718,7 +719,7 @@ function DesktopWeek({
 }
 
 function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
-  const deleteEntry = useDeleteEntry(planning.onSaved);
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(planning.onSaved);
   const toEv = (key: string, start: string, end: string): CalendarEvent => ({
     layer: "event",
     weekday: day.weekday,
@@ -756,6 +757,7 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
       className={cn("relative border-l", day.tint && TINT_COLUMN[day.tint])}
       style={{ height: HOURS.length * HOUR_HEIGHT }}
     >
+      {entryDialog}
       {HOURS.map((h) => (
         <div
           key={h}
@@ -813,7 +815,7 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
 
 function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
   const todayIso = todayIsoBerlin();
-  const deleteEntry = useDeleteEntry(planning.onSaved);
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(planning.onSaved);
   const [weekday, setWeekday] = useState(() =>
     weekdayIndex(todayBerlinUtcMidnight()),
   );
@@ -821,6 +823,7 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
 
   return (
     <div className="flex flex-col gap-3">
+      {entryDialog}
       <div className="grid grid-cols-7 gap-1">
         {days.map((d, i) => {
           const selected = i === weekday;

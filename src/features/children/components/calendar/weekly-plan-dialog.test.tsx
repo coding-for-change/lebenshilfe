@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -180,7 +186,6 @@ describe("WeeklyPlanDialog", () => {
   });
 
   it("stays open and unsaved when the admin doesn't want to empty a Vertretung", async () => {
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
     actions.saveWeeklyPlanAction.mockResolvedValue({
       ok: true,
       data: {
@@ -198,12 +203,15 @@ describe("WeeklyPlanDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Speichern" }));
 
-    await waitFor(() =>
-      expect(ask).toHaveBeenCalledExactlyOnceWith(
-        expect.stringContaining("07.12.2026: Clara Klein für Anna Adler"),
-      ),
+    const question = await screen.findByRole("dialog", {
+      name: "Trotzdem speichern?",
+    });
+    expect(question).toHaveTextContent(
+      "07.12.2026: Clara Klein für Anna Adler",
     );
-    ask.mockRestore();
+    await user.click(
+      within(question).getByRole("button", { name: "Abbrechen" }),
+    );
     expect(actions.saveWeeklyPlanAction).toHaveBeenCalledTimes(1);
     expect(onSaved).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();

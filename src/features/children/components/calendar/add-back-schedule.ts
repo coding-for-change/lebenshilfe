@@ -6,6 +6,7 @@ import type { Span } from "@/lib/calendar-fill";
 import { parseIsoDate } from "@/lib/dates";
 import { runAction } from "@/lib/run-action";
 import type { DayBlock } from "@/lib/schedule";
+import type { Ask } from "@/components/use-confirm";
 import { formatDate } from "@/lib/utils";
 import { resetDayScheduleAction, setDayScheduleAction } from "../../actions";
 import { savePlanChange } from "../../emptied-vertretungen";
@@ -28,6 +29,7 @@ export async function addBackScheduleTime({
   weeklyBlocks,
   missing,
   onChanged,
+  ask,
 }: {
   childId: string;
   date: string;
@@ -38,6 +40,8 @@ export async function addBackScheduleTime({
   /** What the ghost shows missing. */
   missing: Span[];
   onChanged: () => void;
+  /** Asks when the change leaves a Vertretung with nothing to cover. */
+  ask: Ask;
 }) {
   const result = addBackToSchedule(
     spansOf(blocks),
@@ -46,20 +50,22 @@ export async function addBackScheduleTime({
   );
   const dateLabel = formatDate(parseIsoDate(date));
   try {
-    const saved = await savePlanChange((confirmed) =>
-      runAction(
-        result === null
-          ? resetDayScheduleAction(childId, date, confirmed)
-          : setDayScheduleAction({
-              confirmed,
-              childId,
-              date,
-              blocks: result.map((b) => ({
-                startTime: b.start,
-                endTime: b.end,
-              })),
-            }),
-      ),
+    const saved = await savePlanChange(
+      (confirmed) =>
+        runAction(
+          result === null
+            ? resetDayScheduleAction(childId, date, confirmed)
+            : setDayScheduleAction({
+                confirmed,
+                childId,
+                date,
+                blocks: result.map((b) => ({
+                  startTime: b.start,
+                  endTime: b.end,
+                })),
+              }),
+        ),
+      ask,
     );
     if (!saved) return;
     if (result === null) {

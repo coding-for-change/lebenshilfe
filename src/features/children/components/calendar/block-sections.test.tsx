@@ -223,9 +223,7 @@ describe("a Zuweisung's section", () => {
     expect(panel).not.toHaveTextContent("Jonas Vogel");
   });
 
-  it("deletes an entry after asking, with the admin's soft delete", async () => {
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal("confirm", confirm);
+  it("deletes an entry after asking in the app's own dialog, with the admin's soft delete", async () => {
     actions.deleteWorkEventAsAdminAction.mockResolvedValue(ok);
     const { user, ctx } = renderButton(section({}));
 
@@ -240,9 +238,14 @@ describe("a Zuweisung's section", () => {
       }),
     );
 
-    expect(confirm).toHaveBeenCalledWith(
-      "Eintrag 08:00–10:00 von Lea Hoffmann löschen? Er lässt sich im Verlauf des Kindes wiederherstellen.",
+    const question = await screen.findByRole("dialog", {
+      name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen?",
+    });
+    expect(question).toHaveTextContent(
+      "Er lässt sich im Verlauf des Kindes wiederherstellen.",
     );
+    expect(actions.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
+    await user.click(within(question).getByRole("button", { name: "Löschen" }));
     await waitFor(() =>
       expect(actions.deleteWorkEventAsAdminAction).toHaveBeenCalledWith(
         "entry-1",
@@ -252,11 +255,7 @@ describe("a Zuweisung's section", () => {
     expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht.");
   });
 
-  it("deletes nothing when the admin says no", async () => {
-    vi.stubGlobal(
-      "confirm",
-      vi.fn(() => false),
-    );
+  it("deletes nothing when the admin says no, and keeps the form open", async () => {
     const { user, ctx } = renderButton(section({}));
 
     await user.click(
@@ -269,16 +268,27 @@ describe("a Zuweisung's section", () => {
         name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen",
       }),
     );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", {
+          name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen?",
+        }),
+      ).getByRole("button", { name: "Abbrechen" }),
+    );
 
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: /löschen\?$/ }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByText("Zuweisung bearbeiten · Lea Hoffmann"),
+    ).toBeVisible();
     expect(actions.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
     expect(ctx.onChanged).not.toHaveBeenCalled();
   });
 
   it("says so when a deletion is refused, and keeps the entry", async () => {
-    vi.stubGlobal(
-      "confirm",
-      vi.fn(() => true),
-    );
     actions.deleteWorkEventAsAdminAction.mockResolvedValue({
       ok: false,
       error: "Der Monat ist abgeschlossen.",
@@ -294,6 +304,13 @@ describe("a Zuweisung's section", () => {
       await screen.findByRole("button", {
         name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen",
       }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", {
+          name: "Eintrag 08:00–10:00 von Lea Hoffmann löschen?",
+        }),
+      ).getByRole("button", { name: "Löschen" }),
     );
 
     await waitFor(() =>
@@ -551,8 +568,6 @@ describe("a ghost of the weekly Zuweisung", () => {
   });
 
   it("asks first when adding it back would leave a Vertretung with nothing to cover, and saves nothing on no", async () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     actions.resetAssignmentDayAction.mockResolvedValue({
       ok: true,
       data: {
@@ -579,10 +594,12 @@ describe("a ghost of the weekly Zuweisung", () => {
       }),
     );
 
-    await waitFor(() =>
-      expect(confirm).toHaveBeenCalledWith(
-        expect.stringContaining("Mira Albers für Lea Hoffmann"),
-      ),
+    const question = await screen.findByRole("dialog", {
+      name: "Trotzdem speichern?",
+    });
+    expect(question).toHaveTextContent("Mira Albers für Lea Hoffmann");
+    await user.click(
+      within(question).getByRole("button", { name: "Abbrechen" }),
     );
     expect(actions.resetAssignmentDayAction).toHaveBeenCalledTimes(1);
     expect(ctx.onChanged).not.toHaveBeenCalled();

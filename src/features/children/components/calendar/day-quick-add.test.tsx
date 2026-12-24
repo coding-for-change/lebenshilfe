@@ -1367,8 +1367,6 @@ describe("DayQuickAddSection", () => {
     });
 
     it("deletes a Vertretung from its popover once the admin confirms", async () => {
-      const confirm = vi.fn(() => true);
-      vi.stubGlobal("confirm", confirm);
       const { user, onChanged } = renderDay({
         vertretungen: [vertretungBlock()],
       });
@@ -1378,8 +1376,15 @@ describe("DayQuickAddSection", () => {
         await screen.findByRole("button", { name: "Vertretung löschen" }),
       );
 
-      expect(confirm).toHaveBeenCalledWith(
-        "Vertretung von Testperson Zwei für Testperson Eins löschen?",
+      const question = await screen.findByRole("dialog", {
+        name: "Vertretung löschen?",
+      });
+      expect(question).toHaveTextContent(
+        "Testperson Zwei vertritt dann nicht mehr für Testperson Eins.",
+      );
+      expect(actions.deleteVertretungAction).not.toHaveBeenCalled();
+      await user.click(
+        within(question).getByRole("button", { name: "Vertretung löschen" }),
       );
       expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
         "vertretung-profile-1-whole",
@@ -1393,8 +1398,6 @@ describe("DayQuickAddSection", () => {
   // A "Löschen" for the Vertretung right above the entries' own (review of
   // the calendar feedback): it is named for what it deletes, and asks.
   it("deletes no Vertretung when the question is cancelled", async () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     const { user, onChanged } = renderDay({
       vertretungen: [vertretungBlock()],
     });
@@ -1404,9 +1407,16 @@ describe("DayQuickAddSection", () => {
       await screen.findByRole("button", { name: "Vertretung löschen" }),
     );
 
-    expect(confirm).toHaveBeenCalledTimes(1);
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Vertretung löschen?" }),
+      ).getByRole("button", { name: "Abbrechen" }),
+    );
+
     expect(actions.deleteVertretungAction).not.toHaveBeenCalled();
     expect(onChanged).not.toHaveBeenCalled();
+    // The form stays open to change the Vertretung instead.
+    expect(screen.getByText("Vertretung bearbeiten")).toBeVisible();
   });
 
   describe("sick day", () => {

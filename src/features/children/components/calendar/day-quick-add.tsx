@@ -11,6 +11,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/use-confirm";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -560,7 +561,8 @@ export function VertretungForm({
   const time = useTimeWindow(own);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const deleteEntry = useDeleteEntry(onChanged);
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(onChanged);
+  const { ask, dialog: confirmDialog } = useConfirm();
 
   async function handleSave() {
     // The field can be emptied: clicking the chosen person again deselects it.
@@ -590,13 +592,13 @@ export function VertretungForm({
 
   async function handleDelete() {
     // Asks first, like deleting an entry below it.
-    if (
-      !confirm(
-        `Vertretung von ${vertretung.substituteUserName} für ${vertretung.replacedUserName} löschen?`,
-      )
-    ) {
-      return;
-    }
+    const yes = await ask({
+      title: "Vertretung löschen?",
+      description: `${vertretung.substituteUserName} vertritt dann nicht mehr für ${vertretung.replacedUserName}.`,
+      confirmLabel: "Vertretung löschen",
+      variant: "destructive",
+    });
+    if (!yes) return;
     setBusy(true);
     try {
       await runAction(deleteVertretungAction(vertretung.id));
@@ -611,6 +613,8 @@ export function VertretungForm({
 
   return (
     <div className="flex flex-col gap-2 text-sm">
+      {entryDialog}
+      {confirmDialog}
       <div className="text-xs font-medium">Vertretung bearbeiten</div>
       <p className="text-[11px] text-muted-foreground">
         Vertritt: {vertretung.replacedUserName}

@@ -19,6 +19,7 @@ import {
   saveSchoolAssistantWeeklyPlanAction,
 } from "../../actions";
 import { savePlanChange } from "../../emptied-vertretungen";
+import { useConfirm } from "@/components/use-confirm";
 import type { SchoolAssistantWeeklyPlanInput } from "../../schemas";
 import type { PlanningChild, PlanningChildren } from "../../serialize";
 import { DoubleBookingHint } from "./double-booking-hint";
@@ -110,6 +111,7 @@ export function SchoolAssistantWeeklyPlanDialog({
   const [weekend, setWeekend] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { ask, dialog: confirmDialog } = useConfirm();
   /** Per child and weekday: the answer, for the question it was given to. */
   const [answers, setAnswers] = useState<
     Record<string, { key: string; answer: ExtendAnswer }>
@@ -271,15 +273,17 @@ export function SchoolAssistantWeeklyPlanDialog({
     });
     setBusy(true);
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          saveSchoolAssistantWeeklyPlanAction({
-            confirmed,
-            profileId,
-            validFrom,
-            changes: answered,
-          }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            saveSchoolAssistantWeeklyPlanAction({
+              confirmed,
+              profileId,
+              validFrom,
+              changes: answered,
+            }),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success("Wöchentliche Zuweisungen gespeichert.", {
@@ -334,6 +338,7 @@ export function SchoolAssistantWeeklyPlanDialog({
       }
     >
       <div className="flex flex-col gap-4">
+        {confirmDialog}
         <Field>
           <FieldLabel htmlFor="sb-plan-valid-from">
             <FieldContent>

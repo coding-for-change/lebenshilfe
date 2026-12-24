@@ -290,7 +290,9 @@ function SectionPanel({
     onDone();
     context.onChanged();
   };
-  const deleteEntry = useDeleteEntry(context.onChanged);
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(
+    context.onChanged,
+  );
   const entriesOf = (userId: string | null) =>
     userId === null ? [] : context.entries.filter((e) => e.userId === userId);
 
@@ -353,6 +355,7 @@ function SectionPanel({
   const entries = entriesOf(section.userId);
   return (
     <div className="flex flex-col gap-2">
+      {entryDialog}
       {section.kind === "sick" ? (
         <p className="rounded-md border border-stone-500/50 bg-stone-400/30 px-2 py-1 text-xs text-stone-900 dark:text-stone-100">
           {section.name} ist krank gemeldet – niemand vertritt {section.start}–

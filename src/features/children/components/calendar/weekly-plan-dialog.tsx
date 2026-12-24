@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 import { PAST_START_HINT } from "./past-start-hint";
 import { savePlanChange } from "../../emptied-vertretungen";
+import { useConfirm } from "@/components/use-confirm";
 
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -99,6 +100,7 @@ export function WeeklyPlanDialog({
   >([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { ask, dialog: confirmDialog } = useConfirm();
 
   // A changed weekday's versions after "Gültig ab" are replaced on save — say
   // so up front. The other weekdays keep theirs.
@@ -143,26 +145,28 @@ export function WeeklyPlanDialog({
     }
     setBusy(true);
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          saveWeeklyPlanAction({
-            confirmed,
-            childId,
-            validFrom,
-            // Only what was edited here: another admin may have changed the
-            // other weekdays since the window opened.
-            weekdays: [...edited].sort(),
-            blocks: days.flatMap((blocks, weekday) =>
-              edited.has(weekday)
-                ? blocks.map((b) => ({
-                    weekday,
-                    startTime: b.startTime,
-                    endTime: b.endTime,
-                  }))
-                : [],
-            ),
-          }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            saveWeeklyPlanAction({
+              confirmed,
+              childId,
+              validFrom,
+              // Only what was edited here: another admin may have changed the
+              // other weekdays since the window opened.
+              weekdays: [...edited].sort(),
+              blocks: days.flatMap((blocks, weekday) =>
+                edited.has(weekday)
+                  ? blocks.map((b) => ({
+                      weekday,
+                      startTime: b.startTime,
+                      endTime: b.endTime,
+                    }))
+                  : [],
+              ),
+            }),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success("Wochenstundenplan gespeichert.", {
@@ -230,6 +234,7 @@ export function WeeklyPlanDialog({
       }
     >
       <div className="flex flex-col gap-4">
+        {confirmDialog}
         <Field>
           <FieldLabel htmlFor="plan-valid-from">
             <FieldContent>

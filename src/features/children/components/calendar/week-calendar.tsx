@@ -1,6 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 import { savePlanChange } from "../../emptied-vertretungen";
+import { useConfirm } from "@/components/use-confirm";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarCog, ChevronLeft, ChevronRight } from "lucide-react";
@@ -144,6 +145,7 @@ export function KinderWeekCalendar({
   };
   const [drag, setDrag] = useState<DragState>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const { ask, dialog: confirmDialog } = useConfirm();
   const gridRef = useRef<HTMLDivElement>(null);
 
   // The dates of the columns Mo … So. Everything a column shows or saves is
@@ -212,18 +214,20 @@ export function KinderWeekCalendar({
   ) {
     const { date } = dayPlans[weekday];
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          setDayScheduleAction({
-            confirmed,
-            childId,
-            date,
-            blocks: blocks.map(({ startTime, endTime }) => ({
-              startTime,
-              endTime,
-            })),
-          }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            setDayScheduleAction({
+              confirmed,
+              childId,
+              date,
+              blocks: blocks.map(({ startTime, endTime }) => ({
+                startTime,
+                endTime,
+              })),
+            }),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success(message, {
@@ -237,13 +241,15 @@ export function KinderWeekCalendar({
     }
   }
 
-  const deleteEntry = useDeleteEntry(onChanged);
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(onChanged);
 
   async function resetDay(weekday: number) {
     const { date } = dayPlans[weekday];
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(resetDayScheduleAction(childId, date, confirmed)),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(resetDayScheduleAction(childId, date, confirmed)),
+        ask,
       );
       if (!saved) return;
       toast.success("Wochenstundenplan gilt wieder.", {
@@ -480,6 +486,8 @@ export function KinderWeekCalendar({
 
   return (
     <>
+      {confirmDialog}
+      {entryDialog}
       {loadFailed ? (
         <p
           role="alert"
@@ -665,6 +673,7 @@ export function KinderWeekCalendar({
                             ) ?? [],
                           missing: ghost.missing,
                           onChanged,
+                          ask,
                         })
                       }
                     />

@@ -1,29 +1,42 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/use-confirm";
 import { runAction } from "@/lib/run-action";
 import { deleteWorkEventAsAdminAction } from "../../actions";
 
 /**
  * Deletes an entry from a calendar, as the child's history does: the
  * admin's soft delete (restorable there, recorded in the audit log), after
- * a question. No new way to delete: the same action and its rules.
+ * a question in the app's own dialog. Render `dialog` inside the component
+ * that lists the entries (`useConfirm`). No new way to delete: the same
+ * action and its rules.
  */
-export function useDeleteEntry(onDeleted: () => void) {
-  return async (entry: {
+export function useDeleteEntry(onDeleted: () => void): {
+  deleteEntry: (entry: {
+    id: string;
+    start: string;
+    end: string;
+    userName?: string;
+  }) => Promise<void>;
+  dialog: ReactNode;
+} {
+  const { ask, dialog } = useConfirm();
+  const deleteEntry = async (entry: {
     id: string;
     start: string;
     end: string;
     userName?: string;
   }) => {
     const who = entry.userName ? ` von ${entry.userName}` : "";
-    if (
-      !confirm(
-        `Eintrag ${entry.start}–${entry.end}${who} löschen? Er lässt sich im Verlauf des Kindes wiederherstellen.`,
-      )
-    ) {
-      return;
-    }
+    const yes = await ask({
+      title: `Eintrag ${entry.start}–${entry.end}${who} löschen?`,
+      description: "Er lässt sich im Verlauf des Kindes wiederherstellen.",
+      confirmLabel: "Löschen",
+      variant: "destructive",
+    });
+    if (!yes) return;
     try {
       await runAction(deleteWorkEventAsAdminAction(entry.id));
       toast.success("Eintrag gelöscht.");
@@ -34,4 +47,5 @@ export function useDeleteEntry(onDeleted: () => void) {
       );
     }
   };
+  return { deleteEntry, dialog };
 }

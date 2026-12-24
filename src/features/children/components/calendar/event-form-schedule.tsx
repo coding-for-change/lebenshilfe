@@ -1,6 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 import { savePlanChange } from "../../emptied-vertretungen";
+import { useConfirm } from "@/components/use-confirm";
 
 import { useState } from "react";
 import { toast } from "sonner";
@@ -37,26 +38,29 @@ export function EventFormSchedule({
   const [end, setEnd] = useState(hoursToTime(endHour));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { ask, dialog: confirmDialog } = useConfirm();
 
   async function handleSubmit() {
     setError(null);
     setBusy(true);
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          setDayScheduleAction({
-            confirmed,
-            childId,
-            date,
-            blocks: [
-              ...dayBlocks.map(({ startTime, endTime }) => ({
-                startTime,
-                endTime,
-              })),
-              { startTime: start, endTime: end },
-            ],
-          }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            setDayScheduleAction({
+              confirmed,
+              childId,
+              date,
+              blocks: [
+                ...dayBlocks.map(({ startTime, endTime }) => ({
+                  startTime,
+                  endTime,
+                })),
+                { startTime: start, endTime: end },
+              ],
+            }),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success("Block hinzugefügt.", {
@@ -81,6 +85,7 @@ export function EventFormSchedule({
       onSubmit={handleSubmit}
       onCancel={onCancel}
     >
+      {confirmDialog}
       <TimeRangeFields
         start={start}
         end={end}

@@ -412,16 +412,17 @@ describe("SchoolAssistantCalendar", () => {
   });
 
   describe("deleting an entry", () => {
-    const confirm = vi.fn<(message: string) => boolean>();
-    beforeEach(() => {
-      vi.stubGlobal("confirm", confirm);
-    });
-    afterEach(() => {
-      vi.unstubAllGlobals();
-    });
+    /** Answers the app's own question before a delete. */
+    const answer = async (
+      user: ReturnType<typeof userEvent.setup>,
+      title: string,
+      button: "Löschen" | "Abbrechen",
+    ) => {
+      const question = await screen.findByRole("dialog", { name: title });
+      await user.click(within(question).getByRole("button", { name: button }));
+    };
 
     it("deletes it through the admin's soft delete once confirmed, and loads the week again", async () => {
-      confirm.mockReturnValue(true);
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
       await user.click(
@@ -436,9 +437,15 @@ describe("SchoolAssistantCalendar", () => {
         }),
       );
 
-      expect(confirm).toHaveBeenCalledWith(
-        "Eintrag 08:00–12:30 löschen? Er lässt sich im Verlauf des Kindes wiederherstellen.",
+      expect(planning.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
+      expect(
+        await screen.findByRole("dialog", {
+          name: "Eintrag 08:00–12:30 löschen?",
+        }),
+      ).toHaveTextContent(
+        "Er lässt sich im Verlauf des Kindes wiederherstellen.",
       );
+      await answer(user, "Eintrag 08:00–12:30 löschen?", "Löschen");
       expect(planning.deleteWorkEventAsAdminAction).toHaveBeenCalledWith(
         "monday",
       );
@@ -449,7 +456,6 @@ describe("SchoolAssistantCalendar", () => {
     });
 
     it("deletes nothing when the question is cancelled, and shows a refusal", async () => {
-      confirm.mockReturnValue(false);
       const { user, container } = renderCalendar();
       const { desktop, mobile } = await views(container);
       await user.click(mobile.getByRole("button", { name: /^Do/ }));
@@ -458,14 +464,20 @@ describe("SchoolAssistantCalendar", () => {
       });
 
       await user.click(remove);
+      await answer(user, "Eintrag 14:00–15:00 löschen?", "Abbrechen");
       expect(planning.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
 
-      confirm.mockReturnValue(true);
       planning.deleteWorkEventAsAdminAction.mockResolvedValueOnce({
         ok: false,
         error: "Eintrag nicht gefunden.",
       });
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("dialog", { name: /löschen\?$/ }),
+        ).not.toBeInTheDocument(),
+      );
       await user.click(remove);
+      await answer(user, "Eintrag 14:00–15:00 löschen?", "Löschen");
       await waitFor(() =>
         expect(toast.error).toHaveBeenCalledWith("Eintrag nicht gefunden."),
       );

@@ -228,7 +228,9 @@ export function NewEntrySheet({
   const indirectAutoFilledRef = useRef("");
   // The day/child context we last auto-filled the Vertretung fields for, so the
   // fill happens once per context and never fights the SB's own edits.
-  const vertretungFilledKeyRef = useRef<string | null>(null);
+  const [vertretungFilledKey, setVertretungFilledKey] = useState<string | null>(
+    null,
+  );
   // The times on "Vertretung" when the SB switched to another kind of work,
   // with the date and the name: coming back brings them back (chooseWorkVariant).
   const vertretungTimesRef = useRef<{
@@ -413,7 +415,9 @@ export function NewEntrySheet({
   // of what was filled in are reset in an effect below, as rendering must
   // not write refs.
   const [openedWith, setOpenedWith] = useState({ open, defaultDate });
-  if (openedWith.open !== open || openedWith.defaultDate !== defaultDate) {
+  const reopening =
+    openedWith.open !== open || openedWith.defaultDate !== defaultDate;
+  if (reopening) {
     setOpenedWith({ open, defaultDate });
     if (open && !openedWith.open) setOpenedOn(todayIso);
     if (open) {
@@ -427,6 +431,7 @@ export function NewEntrySheet({
       setVertretungChildName("");
       setIndirectChildName("");
       setPlannedBlock(null);
+      setVertretungFilledKey(null);
     }
   }
   const dateHint =
@@ -475,7 +480,6 @@ export function NewEntrySheet({
   useEffect(() => {
     if (!open) return;
     indirectAutoFilledRef.current = "";
-    vertretungFilledKeyRef.current = null;
     vertretungTimesRef.current = null;
   }, [open, defaultDate]);
 
@@ -501,27 +505,39 @@ export function NewEntrySheet({
   // and that block's quarter hours so the SB usually only has to confirm —
   // mirroring the indirect prefill and the Vertretung quick-picks.
   // Filling once per (date, child) context means we never fight an edit the SB
-  // makes afterwards.
-  useEffect(() => {
-    if (!open) return;
-    if (type !== EventType.WORK || workVariant !== "VERTRETUNG") return;
-    if (availableVertretungen.length !== 1) return;
-    const v = availableVertretungen[0];
-    const block = v.timeBlocks[0];
-    const key = `${date}·${v.childId}`;
-    if (vertretungFilledKeyRef.current === key) return;
-    vertretungFilledKeyRef.current = key;
-    setVertretungChildName(v.childName);
+  // makes afterwards. Adjusted while rendering, like the form's reset above;
+  // not while that reset is pending, which this render doesn't see yet.
+  const vertretungToFill =
+    open &&
+    !reopening &&
+    type === EventType.WORK &&
+    workVariant === "VERTRETUNG" &&
+    availableVertretungen.length === 1
+      ? availableVertretungen[0]
+      : null;
+  const vertretungFillKey = vertretungToFill
+    ? `${date}·${vertretungToFill.childId}`
+    : null;
+  if (vertretungToFill && vertretungFillKey !== vertretungFilledKey) {
+    setVertretungFilledKey(vertretungFillKey);
+    setVertretungChildName(vertretungToFill.childName);
+    const block = vertretungToFill.timeBlocks[0];
     // Its time is not known: only the name is filled in.
-    if (!block) return;
-    setStartTime(block.startTime);
-    setEndTime(block.endTime);
-    setPlannedBlock({
-      date,
-      childName: v.childName,
-      quarterHours: plannedBlockQuarterHours(substituteOn, date, v, block),
-    });
-  }, [open, type, workVariant, availableVertretungen, date, substituteOn]);
+    if (block) {
+      setStartTime(block.startTime);
+      setEndTime(block.endTime);
+      setPlannedBlock({
+        date,
+        childName: vertretungToFill.childName,
+        quarterHours: plannedBlockQuarterHours(
+          substituteOn,
+          date,
+          vertretungToFill,
+          block,
+        ),
+      });
+    }
+  }
 
   const duration = useMemo(() => {
     if (!startTime || !endTime) return null;

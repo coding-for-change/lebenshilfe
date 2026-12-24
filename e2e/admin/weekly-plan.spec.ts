@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { expect, signInAsHauptadmin, test } from "../fixtures";
-import { CHILD, SCHULBEGLEITER } from "../test-data";
+import { CHILD, SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 
 // An admin plans a Schulbegleiter in the Schulbegleiter's own calendar: the
-// weekly schedule ("Wochenplan"), with another child on Mondays. It is the
+// weekly schedule ("Wöchentliche Zuweisungen"), with another child on
+// Mondays. It is the
 // same Zuweisung as in the child's calendar, so it shows there too.
 
 test("a child added to the Schulbegleiter's weekly schedule shows in both calendars", async ({
@@ -31,9 +32,13 @@ test("a child added to the Schulbegleiter's weekly schedule shows in both calend
     .click();
   const details = page.getByRole("dialog", { name: SCHULBEGLEITER.name });
   await details.getByRole("tab", { name: "Kalender" }).click();
-  await details.getByRole("button", { name: "Wochenplan" }).click();
+  await details
+    .getByRole("button", { name: "Wöchentliche Zuweisungen" })
+    .click();
 
-  const dialog = page.getByRole("dialog", { name: "Wochenplan" });
+  const dialog = page.getByRole("dialog", {
+    name: "Wöchentliche Zuweisungen",
+  });
   const monday = dialog.getByRole("region", { name: "Montag" });
   await expect(
     monday.getByRole("button", { name: "Montag: Einsatz entfernen" }),
@@ -44,25 +49,29 @@ test("a child added to the Schulbegleiter's weekly schedule shows in both calend
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog).toBeHidden();
 
-  // The Monday after today: the schedule applies from today on.
+  // The Monday after today: the schedule applies from today on. One block
+  // per Zuweisung, with the child's name.
   await details.getByRole("button", { name: "Nächste Woche" }).click();
   await expect(
     details.getByRole("button", {
-      name: "Stundenplan 13:00–15:00, Nele Zweitkind",
+      name: "Zuweisung Nele Zweitkind 13:00–15:00",
     }),
   ).toBeVisible();
   await expect(
     details
       .getByRole("button", {
-        name: new RegExp(`${CHILD.firstName} ${CHILD.lastName}$`),
+        name: `Zuweisung ${CHILD.firstName} ${CHILD.lastName} ${SCHOOL_DAY.startTime}–${SCHOOL_DAY.endTime}`,
       })
       .first(),
   ).toBeVisible();
 
   await page.goto(`/admin/children?childId=${other.id}&tab=calendar`);
   await page.getByRole("button", { name: "Nächste Woche" }).click();
+  // In the child's calendar: the Schulbegleiter's section of the block.
   await expect(
-    page.getByRole("button", { name: SCHULBEGLEITER.name }).first(),
+    page.getByRole("button", {
+      name: `Zuweisung ${SCHULBEGLEITER.name} 13:00–15:00`,
+    }),
   ).toBeVisible();
   expect(
     await prisma.assignmentPlan.count({

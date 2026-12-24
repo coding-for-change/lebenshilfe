@@ -436,6 +436,32 @@ const localTimeRules = [
   },
 ];
 
+// The app asks its questions in its own dialog, never in the browser's box
+// (decided 2026-12-24, docs-internal/DECISIONS.md). The browser's alert(),
+// confirm() and prompt() speak the browser's language, look different on
+// every device and show the host name. Forbidden as globals and on window,
+// globalThis and self; a local variable of the same name is fine.
+// tests/lint/native-dialogs.test.ts proves the rule bites.
+const NATIVE_DIALOG_MESSAGE =
+  "Ask in the app's own dialog, ConfirmDialog from src/components/confirm-dialog.tsx, never in the browser's box: it speaks the browser's language, looks different on every device and shows the host name.";
+const NATIVE_DIALOGS = ["alert", "confirm", "prompt"];
+const nativeDialogRules = {
+  "no-restricted-globals": [
+    "error",
+    ...NATIVE_DIALOGS.map((name) => ({ name, message: NATIVE_DIALOG_MESSAGE })),
+  ],
+  "no-restricted-properties": [
+    "error",
+    ...["window", "globalThis", "self"].flatMap((object) =>
+      NATIVE_DIALOGS.map((property) => ({
+        object,
+        property,
+        message: NATIVE_DIALOG_MESSAGE,
+      })),
+    ),
+  ],
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -507,6 +533,10 @@ const eslintConfig = defineConfig([
   {
     files: ["src/**/*.{ts,tsx}"],
     rules: { "no-restricted-syntax": ["error", ...localTimeRules] },
+  },
+  {
+    files: ["src/**"],
+    rules: nativeDialogRules,
   },
   ...secondNet,
 ]);

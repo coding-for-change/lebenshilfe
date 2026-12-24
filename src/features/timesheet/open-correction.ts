@@ -22,7 +22,7 @@ export function isOpenCorrection(
 export const REJECT_QUESTION = {
   title: "Korrektur ablehnen?",
   description:
-    "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
+    "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
 };
 export const REJECTED =
   "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.";

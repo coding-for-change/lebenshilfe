@@ -51,6 +51,7 @@ import { childIdsForDate } from "../weekday";
 import { NAME_CHECKED_BY_ADMIN } from "../name-check";
 import type { AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
+import { SIGNATURE_PENDING_LABEL, SIGNED_LABEL } from "@/lib/signature-status";
 import { isOpenCorrection } from "../open-correction";
 import { RejectCorrectionDialog } from "./reject-correction-dialog";
 import { entryMinutes, hasTimesToCheck, ownTotals } from "./own-totals";
@@ -740,7 +741,7 @@ export function TabDay({
                   variant="outline"
                   className="mt-1 border-amber-200 text-amber-700"
                 >
-                  Bestätigung ausstehend
+                  {SIGNATURE_PENDING_LABEL}
                 </Badge>
               )}
               {sickEvent.note && (
@@ -854,14 +855,14 @@ export function TabDay({
                           variant="outline"
                           className="border-emerald-200 text-emerald-700"
                         >
-                          Signiert
+                          {SIGNED_LABEL}
                         </Badge>
                       ) : (
                         <Badge
                           variant="outline"
                           className="border-amber-200 text-amber-700"
                         >
-                          Bestätigung ausstehend
+                          {SIGNATURE_PENDING_LABEL}
                         </Badge>
                       )}
                       {ev.signatureKey &&

@@ -32,6 +32,7 @@ import {
   isValidIsoDate,
   todayIsoBerlin,
 } from "@/lib/dates";
+import { SIGNATURE_PENDING_LABEL, SIGNED_LABEL } from "@/lib/signature-status";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import { formatDate, formatShortDateWithWeekday } from "@/lib/utils";
 
@@ -64,14 +65,14 @@ type Props = {
 function statusOf(day: SickDay) {
   if (day.signed) {
     return {
-      label: "Unterschrieben",
+      label: SIGNED_LABEL,
       tone: "border-emerald-200 text-emerald-700",
     };
   }
   return {
     label: day.isCorrection
-      ? "Korrektur · Bestätigung ausstehend"
-      : "Bestätigung ausstehend",
+      ? `Korrektur · ${SIGNATURE_PENDING_LABEL}`
+      : SIGNATURE_PENDING_LABEL,
     tone: "border-amber-200 text-amber-700",
   };
 }

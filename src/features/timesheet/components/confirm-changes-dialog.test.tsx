@@ -271,7 +271,7 @@ describe("ConfirmChangesDialog", () => {
 
     const question = await findQuestion("Korrektur ablehnen?");
     expect(questionText(question)).toBe(
-      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
+      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
     );
     expect(rejectCorrection).not.toHaveBeenCalled();
     await answer(user, question, "Ablehnen");

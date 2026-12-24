@@ -116,7 +116,7 @@ test("the Schulbegleiter signs the admin's correction, and the export bills the 
   await expect(entry).toHaveCount(1);
   await expect(entry).toContainText(`${SCHOOL_DAY.startTime}–${CORRECTED_END}`);
   await expect(entry).toContainText("5h");
-  await expect(entry).toContainText("Signiert");
+  await expect(entry).toContainText("Unterschrieben");
 
   // The export bills the corrected time, once.
   expect(await exportedDay(page, child, workDay)).toEqual([
@@ -155,7 +155,7 @@ test("the Schulbegleiter rejects the admin's correction, and the export bills th
   const question = phone.getByRole("dialog", { name: "Korrektur ablehnen?" });
   await expect(question).toBeVisible();
   await expect(question).toHaveAccessibleDescription(
-    "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
+    "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
   );
   await question.getByRole("button", { name: "Ablehnen" }).click();
   await expect(
@@ -176,7 +176,7 @@ test("the Schulbegleiter rejects the admin's correction, and the export bills th
     `${SCHOOL_DAY.startTime}–${SCHOOL_DAY.endTime}`,
   );
   await expect(entry).toContainText("4h 30m");
-  await expect(entry).toContainText("Signiert");
+  await expect(entry).toContainText("Unterschrieben");
 
   expect(await exportedDay(page, child, workDay)).toEqual([
     {
@@ -212,7 +212,7 @@ test("the admin takes the correction back after asking, and the export bills the
     name: "Korrektur zurücknehmen?",
   });
   await expect(question).toHaveAccessibleDescription(
-    `Die Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; ${SCHULBEGLEITER.name} muss nichts neu bestätigen.`,
+    `Die Korrektur wird zurückgenommen. Der ursprüngliche, unterschriebene Eintrag gilt wieder; ${SCHULBEGLEITER.name} muss nichts neu bestätigen.`,
   );
   await question.getByRole("button", { name: "Abbrechen" }).click();
   await expect(question).toBeHidden();
@@ -223,7 +223,7 @@ test("the admin takes the correction back after asking, and the export bills the
   await question.getByRole("button", { name: "Zurücknehmen" }).click();
   await expect(
     page.getByText(
-      "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+      "Korrektur zurückgenommen. Der ursprüngliche, unterschriebene Eintrag gilt wieder.",
     ),
   ).toBeVisible();
   await expect(question).toBeHidden();

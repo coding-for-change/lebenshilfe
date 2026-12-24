@@ -140,8 +140,8 @@ describe("SchoolAssistantSickDays: the list", () => {
     expect(actions.list).toHaveBeenCalledWith(PROFILE_ID, YEAR);
     expect(items).toHaveLength(3);
     expect(items[0]).toHaveTextContent("UnterschriebenGrippe");
-    expect(items[1]).toHaveTextContent("Bestätigung ausstehend");
-    expect(items[2]).toHaveTextContent("Korrektur · Bestätigung ausstehend");
+    expect(items[1]).toHaveTextContent("Unterschrift ausstehend");
+    expect(items[2]).toHaveTextContent("Korrektur · Unterschrift ausstehend");
     // A correction is taken back, not deleted: deleting it would leave the
     // signed original withdrawn too.
     expect(
@@ -165,7 +165,7 @@ describe("SchoolAssistantSickDays: the list", () => {
     renderList();
 
     const stuck = within(await list()).getByRole("listitem");
-    expect(stuck).toHaveTextContent("Korrektur · Bestätigung ausstehend");
+    expect(stuck).toHaveTextContent("Korrektur · Unterschrift ausstehend");
     expect(
       within(stuck).queryByRole("button", { name: /zurücknehmen/ }),
     ).not.toBeInTheDocument();

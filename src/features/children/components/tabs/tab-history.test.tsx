@@ -1201,7 +1201,7 @@ describe("TabHistory: what a restore withdraws", () => {
     );
 
     expect(questionText(question)).toBe(
-      "Die von Sam Muster bereits bestätigte Korrektur (08:00–13:00) wird zurückgenommen.\n\n" +
+      "Die von Sam Muster bereits unterschriebene Korrektur (08:00–13:00) wird zurückgenommen.\n\n" +
         "Die Unterschrift des wiederhergestellten Eintrags wird entfernt.\n\n" +
         "Sam Muster muss den wiederhergestellten Eintrag erneut bestätigen; bis dahin wird er nicht abgerechnet.",
     );
@@ -1226,7 +1226,7 @@ describe("TabHistory: what a restore withdraws", () => {
     );
 
     expect(questionText(question)).toBe(
-      "Die von Sam Muster noch nicht bestätigte Korrektur (08:00–14:00) wird zurückgenommen.\n\n" +
+      "Die von Sam Muster noch nicht unterschriebene Korrektur (08:00–14:00) wird zurückgenommen.\n\n" +
         "Sam Muster muss den wiederhergestellten Eintrag bestätigen; bis dahin wird er nicht abgerechnet.",
     );
     await answer(userEvent, question, "Wiederherstellen");
@@ -1255,8 +1255,8 @@ describe("TabHistory: what a restore withdraws", () => {
 
     expect(questionText(question)).toBe(
       "Dabei werden zurückgenommen:\n" +
-        "– der von Sam Muster signierte Eintrag (08:00–12:00)\n" +
-        "– die von Alex Beispiel noch nicht bestätigte Korrektur (03.11.2026, 08:00–13:00)\n\n" +
+        "– der von Sam Muster unterschriebene Eintrag (08:00–12:00)\n" +
+        "– die von Alex Beispiel noch nicht unterschriebene Korrektur (03.11.2026, 08:00–13:00)\n\n" +
         "Sam Muster muss den wiederhergestellten Eintrag bestätigen; bis dahin wird er nicht abgerechnet.",
     );
     // The dialog shows the line breaks of its text (white-space: pre-line).
@@ -1487,7 +1487,7 @@ describe("TabHistory: taking back a correction", () => {
 
     const question = await findQuestion(TAKE_BACK_QUESTION);
     expect(questionText(question)).toBe(
-      "Die Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; Sam Muster muss nichts neu bestätigen.",
+      "Die Korrektur wird zurückgenommen. Der ursprüngliche, unterschriebene Eintrag gilt wieder; Sam Muster muss nichts neu bestätigen.",
     );
     expect(takeBackCorrection).not.toHaveBeenCalled();
     await answer(userEvent, question, "Zurücknehmen");
@@ -1496,7 +1496,7 @@ describe("TabHistory: taking back a correction", () => {
     );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
-        "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+        "Korrektur zurückgenommen. Der ursprüngliche, unterschriebene Eintrag gilt wieder.",
       ),
     );
     expect(restoreEntry).not.toHaveBeenCalled();

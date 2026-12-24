@@ -219,10 +219,10 @@ describe("TabDay: the day's entries", () => {
     // 3h + 2h 30m + 45m
     expect(screen.getByText("6h 15m")).toBeVisible();
     expect(card("08:00–11:00")).toHaveTextContent(
-      "Lina Beispielkind08:00–11:003hSigniert",
+      "Lina Beispielkind08:00–11:003hUnterschrieben",
     );
     expect(card("15:00–15:45")).toHaveTextContent(
-      "Indirekt — Lina Beispielkind15:00–15:450h 45mSigniert",
+      "Indirekt — Lina Beispielkind15:00–15:450h 45mUnterschrieben",
     );
     expect(card("15:00–15:45")).toHaveTextContent("Elterngespräch");
   });
@@ -348,7 +348,7 @@ describe("TabDay: the day's entries", () => {
     });
 
     expect(card("12:00–09:30")).toHaveTextContent(
-      "Tom Testkind12:00–09:30Zeiten prüfenSigniert",
+      "Tom Testkind12:00–09:30Zeiten prüfenUnterschrieben",
     );
     expect(card("12:00–09:30")).not.toHaveTextContent(/-\d+h/);
     // 2h + 1h 30m; the stored entry takes nothing off.
@@ -381,10 +381,12 @@ describe("TabDay: the day's entries", () => {
       ],
     });
 
-    expect(card("08:00–11:00")).toHaveTextContent("Signiert");
-    expect(card("08:00–11:00")).not.toHaveTextContent("Bestätigung ausstehend");
-    expect(card("12:00–13:00")).toHaveTextContent("Bestätigung ausstehend");
-    expect(card("12:00–13:00")).not.toHaveTextContent("Signiert");
+    expect(card("08:00–11:00")).toHaveTextContent("Unterschrieben");
+    expect(card("08:00–11:00")).not.toHaveTextContent(
+      "Unterschrift ausstehend",
+    );
+    expect(card("12:00–13:00")).toHaveTextContent("Unterschrift ausstehend");
+    expect(card("12:00–13:00")).not.toHaveTextContent("Unterschrieben");
   });
 
   it("marks entries signed together for several children", () => {
@@ -548,7 +550,7 @@ describe("TabDay: withdrawing an entry", () => {
     });
 
     expect(card("Krank · ganztägig")).toHaveTextContent(
-      "Bestätigung ausstehend",
+      "Unterschrift ausstehend",
     );
     const question = await askToDelete(
       user,
@@ -578,7 +580,7 @@ describe("TabDay: withdrawing an entry", () => {
     });
 
     const sick = card("Krank · ganztägig");
-    expect(sick).toHaveTextContent("Bestätigung ausstehend");
+    expect(sick).toHaveTextContent("Unterschrift ausstehend");
     expect(
       within(sick).queryByRole("button", { name: "Löschen" }),
     ).not.toBeInTheDocument();
@@ -587,7 +589,7 @@ describe("TabDay: withdrawing an entry", () => {
     // The app's own dialog, never the browser's box (decided 2026-12-24).
     const question = await findQuestion("Korrektur ablehnen?");
     expect(questionText(question)).toBe(
-      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
+      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
     );
     expect(actions.rejectCorrection).not.toHaveBeenCalled();
     await answer(user, question, "Ablehnen");
@@ -628,13 +630,13 @@ describe("TabDay: withdrawing an entry", () => {
     expect(actions.rejectCorrection).not.toHaveBeenCalled();
   });
 
-  it("shows no Bestätigung ausstehend on the Schulbegleiter's own, signed sick day", () => {
+  it("shows no Unterschrift ausstehend on the Schulbegleiter's own, signed sick day", () => {
     renderDay({
       events: [entry("sick", { type: "SICK", times: null, child: null })],
     });
 
     expect(card("Krank · ganztägig")).not.toHaveTextContent(
-      "Bestätigung ausstehend",
+      "Unterschrift ausstehend",
     );
   });
 

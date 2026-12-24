@@ -110,7 +110,7 @@ test("the month is handed over once the correction is signed, and is locked then
     .getByRole("list", { name: "Arbeitseinträge" })
     .getByRole("listitem");
   await expect(entry).toContainText(corrected);
-  await expect(entry).toContainText("Signiert");
+  await expect(entry).toContainText("Unterschrieben");
   await expect(entry.getByRole("button", { name: "Löschen" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Neuer Eintrag" })).toHaveCount(
     0,

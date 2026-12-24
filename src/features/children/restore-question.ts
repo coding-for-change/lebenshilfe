@@ -42,11 +42,11 @@ function describe(version: RestoreWithdrawal, restored: RestoredEntry) {
       : `${formatDate(version.date)}, ${time}`;
   const what = version.isCorrection
     ? version.confirmed
-      ? `die von ${version.userName} bereits bestätigte Korrektur`
-      : `die von ${version.userName} noch nicht bestätigte Korrektur`
+      ? `die von ${version.userName} bereits unterschriebene Korrektur`
+      : `die von ${version.userName} noch nicht unterschriebene Korrektur`
     : version.confirmed
-      ? `der von ${version.userName} signierte Eintrag`
-      : `der noch nicht signierte Eintrag von ${version.userName}`;
+      ? `der von ${version.userName} unterschriebene Eintrag`
+      : `der noch nicht unterschriebene Eintrag von ${version.userName}`;
   return `${what} (${when})`;
 }
 

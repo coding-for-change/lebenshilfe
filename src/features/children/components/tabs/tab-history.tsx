@@ -70,6 +70,7 @@ import {
 } from "../calendar/school-assistant-combobox";
 import { isBilledEntryType } from "../../billed-entries";
 import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
+import { SIGNED_LABEL } from "@/lib/signature-status";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
@@ -520,7 +521,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   const handleTakeBack = (e: WorkEvent) =>
     ask({
       title: "Korrektur zurücknehmen?",
-      description: `Die Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; ${e.userName} muss nichts neu bestätigen.`,
+      description: `Die Korrektur wird zurückgenommen. Der ursprüngliche, unterschriebene Eintrag gilt wieder; ${e.userName} muss nichts neu bestätigen.`,
       confirmLabel: "Zurücknehmen",
       variant: "destructive",
       run: async () => {
@@ -533,7 +534,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
           throw err;
         }
         toast.success(
-          "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+          "Korrektur zurückgenommen. Der ursprüngliche, unterschriebene Eintrag gilt wieder.",
         );
         reload();
       },
@@ -734,7 +735,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                             {r.signed ? (
                               <>
                                 <span className="rounded bg-emerald-500/10 px-1 py-0.5 text-[10px] text-emerald-600">
-                                  Unterschrieben
+                                  {SIGNED_LABEL}
                                 </span>
                                 {r.signatureBase64 && (
                                   // eslint-disable-next-line @next/next/no-img-element

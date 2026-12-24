@@ -767,7 +767,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
 
     const question = await findQuestion(QUESTION);
     expect(questionText(question)).toBe(
-      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
+      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
     );
     expect(entries.rejectCorrection).not.toHaveBeenCalled();
     await answer(user, question, "Ablehnen");

@@ -478,7 +478,6 @@ describeDb("school assistants: calendar week", () => {
         timeUnknown: false,
         lessons,
         regular: [],
-        partlyOutside: [],
       },
       {
         date: "2026-11-17",
@@ -490,7 +489,6 @@ describeDb("school assistants: calendar week", () => {
           { start: "08:00", end: "09:00" },
           { start: "10:00", end: "12:00" },
         ],
-        partlyOutside: [],
       },
       {
         date: "2026-11-19",
@@ -499,24 +497,22 @@ describeDb("school assistants: calendar week", () => {
         timeUnknown: false,
         lessons,
         regular: [{ start: "08:00", end: "12:00" }],
-        partlyOutside: [],
       },
     ]);
   });
 
-  // Review of the calendar feedback: a Stundenplan shortened later cut a
-  // Zuweisung without a mark (decided by the developer 2026-12-24: mark it).
-  it("sends the Zuweisung windows that reach beyond a Stundenplan shortened later, with the time outside", async () => {
+  // "teilweise außerhalb" is gone (decided by the developer 2026-12-24): a
+  // Zuweisung reaching beyond a Stundenplan shortened later sends only its
+  // time inside, with nothing of its own about the rest.
+  it("sends only the time inside a Stundenplan shortened later", async () => {
     const { profile } = await createSchoolAssistant();
     const lena = await createChild({ firstName: "Lena", lastName: "Fischer" });
-    for (const weekday of [0, 1]) {
-      await createSchedule(lena.id, {
-        weekday,
-        startTime: "08:00",
-        endTime: "12:00",
-      });
-      await assign(lena.id, profile.id, weekday);
-    }
+    await createSchedule(lena.id, {
+      weekday: 1,
+      startTime: "08:00",
+      endTime: "12:00",
+    });
+    await assign(lena.id, profile.id, 1);
     // Tuesday's Stundenplan shortened to 08–10 for that day only.
     await prisma.scheduleDay.create({
       data: {
@@ -529,20 +525,15 @@ describeDb("school assistants: calendar week", () => {
 
     const week = ok(await getSchoolAssistantWeekAction(profile.id, MONDAY));
 
-    expect(
-      week.children[0].days.map((d) => [d.date, d.planned, d.partlyOutside]),
-    ).toEqual([
-      [MONDAY, [{ start: "08:00", end: "12:00", vertretung: false }], []],
-      [
-        "2026-11-17",
-        [{ start: "08:00", end: "10:00", vertretung: false }],
-        [
-          {
-            window: { start: "08:00", end: "12:00" },
-            outside: [{ start: "10:00", end: "12:00" }],
-          },
-        ],
-      ],
+    expect(week.children[0].days).toEqual([
+      {
+        date: "2026-11-17",
+        planned: [{ start: "08:00", end: "10:00", vertretung: false }],
+        replaced: false,
+        timeUnknown: false,
+        lessons: [{ start: "08:00", end: "10:00" }],
+        regular: [],
+      },
     ]);
   });
 

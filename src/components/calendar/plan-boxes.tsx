@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clock3,
   RotateCcw,
-  Scissors,
   Thermometer,
   TreePalm,
   type LucideIcon,
@@ -18,7 +17,6 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { minutesInBerlin } from "@/lib/dates";
-import type { PartlyOutside } from "@/lib/assignments";
 import {
   deviations,
   formatMinutes,
@@ -140,11 +138,6 @@ export const BADGES = {
   ghost: {
     label: "normalerweise eingeteilt",
     icon: RotateCcw,
-    className: "bg-sky-700",
-  },
-  partlyOutside: {
-    label: "teilweise außerhalb des Stundenplans",
-    icon: Scissors,
     className: "bg-sky-700",
   },
   /** orange-700 (5.2:1) */
@@ -312,7 +305,6 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
         swatch: cn(FILL_CLASSES.planUnassigned, PLAN_FRAME),
         badge: "unassigned",
       },
-      { label: "teilweise außerhalb", badge: "partlyOutside" },
     ],
   },
   {
@@ -408,44 +400,6 @@ export function DeviationAlert({
     >
       !
     </span>
-  );
-}
-
-/** What labels and tooltips add for a Zuweisung partly outside the plan. */
-export const PARTLY_OUTSIDE = "teilweise außerhalb des Stundenplans";
-
-/**
- * The details of a Zuweisung partly outside the Stundenplan (shortened
- * later), one line per window: "Teilweise außerhalb des Stundenplans:
- * Zuweisung 08:00–13:00 Uhr – nicht geplant: 12:00–13:00 Uhr".
- */
-export function PartlyOutsideLines({ list }: { list: PartlyOutside[] }) {
-  if (list.length === 0) return null;
-  const times = (spans: Span[]) =>
-    spans.map((s) => `${s.start}–${s.end}`).join(", ");
-  return (
-    <div className="flex flex-col gap-0.5">
-      {list.map((p) => (
-        <p
-          key={`${p.window.start}-${p.window.end}`}
-          className="flex items-start gap-1 text-xs"
-        >
-          <Badge
-            kind="partlyOutside"
-            className="mt-px"
-          />
-          <span>
-            <span className="font-medium">
-              Teilweise außerhalb des Stundenplans:
-            </span>{" "}
-            <span className="tabular-nums">
-              Zuweisung {times([p.window])} Uhr – nicht geplant:{" "}
-              {times(p.outside)} Uhr
-            </span>
-          </span>
-        </p>
-      ))}
-    </div>
   );
 }
 

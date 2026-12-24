@@ -105,8 +105,6 @@ const day = (date: string, start: string, end: string, vertretung = false) => ({
   timeUnknown: false,
   lessons: [{ start, end }],
   regular: [] as { start: string; end: string }[],
-  partlyOutside:
-    [] as SerializedSchoolAssistantWeek["children"][number]["days"][number]["partlyOutside"],
 });
 
 /**
@@ -413,7 +411,6 @@ describe("SchoolAssistantCalendar", () => {
                     timeUnknown: false,
                     lessons: [{ start: "08:00", end: "12:00" }],
                     regular: [],
-                    partlyOutside: [],
                   },
                 ],
                 absenceDates: [],
@@ -501,99 +498,6 @@ describe("SchoolAssistantCalendar", () => {
       "Überstunden (+): 08:00–09:30 Uhr (1:30 h)",
     );
     expect(details.queryByText(/Minusstunden/)).toBeNull();
-  });
-
-  // Review of the calendar feedback: a Stundenplan shortened later cut a
-  // Zuweisung without a mark (decided by the developer 2026-12-24: mark it).
-  it("marks a Zuweisung partly outside the Stundenplan, on the desktop and on the phone, and opens „Zuweisung bearbeiten“ from it", async () => {
-    actions.getSchoolAssistantWeekAction.mockImplementation(
-      async (_profileId, weekStart) => {
-        const week = weekOf(weekStart);
-        const [lena, tom] = week.children;
-        return {
-          ok: true,
-          data: {
-            ...week,
-            children: [
-              lena,
-              {
-                ...tom,
-                days: [
-                  {
-                    ...day("2026-11-18", "09:00", "12:00"),
-                    partlyOutside: [
-                      {
-                        window: { start: "09:00", end: "13:00" },
-                        outside: [{ start: "12:00", end: "13:00" }],
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-            entries: [],
-          },
-        };
-      },
-    );
-    // Tom's Zuweisung 09–13; his Stundenplan was shortened to 09–12.
-    planning.getPlanningChildrenAction.mockResolvedValue({
-      ok: true,
-      data: {
-        children: [
-          toPlan("tom", "Tom Berg", [{ start: "09:00", end: "13:00" }], {
-            lessons: [{ start: "09:00", end: "12:00" }],
-          }),
-        ],
-        later: [],
-      },
-    });
-    const { user, container } = renderCalendar();
-    const { desktop, mobile } = await views(container);
-
-    // Over until 10:00 without an entry (−), and cut by the Stundenplan.
-    const label =
-      "Zuweisung Tom Berg 09:00–12:00, Minusstunden, teilweise außerhalb des Stundenplans";
-    const block = desktop.getByRole("button", { name: label });
-    expect(block).toHaveAttribute("title", label);
-    expect(block).toHaveTextContent("Tom Berg");
-    expect(block.querySelector('[data-badge="partlyOutside"]')).toHaveAttribute(
-      "title",
-      "teilweise außerhalb des Stundenplans",
-    );
-    expect(
-      desktop
-        .getByRole("button", {
-          name: "Zuweisung Lena Fischer 08:00–12:00, Minusstunden",
-        })
-        .querySelector('[data-badge="partlyOutside"]'),
-    ).toBeNull();
-
-    // Wednesday is the day the phone opens on: the details are in the list.
-    const line = "Teilweise außerhalb des Stundenplans:";
-    expect(mobile.getByText(line).parentElement).toHaveTextContent(
-      "Teilweise außerhalb des Stundenplans: Zuweisung 09:00–13:00 Uhr – nicht geplant: 12:00–13:00 Uhr",
-    );
-
-    // The block opens „Zuweisung bearbeiten“ directly, with the line.
-    await user.click(block);
-    const details = within(await screen.findByRole("dialog"));
-    expect(details.getByText(line)).toBeInTheDocument();
-    expect(
-      await details.findByText("Zuweisung bearbeiten · Tom Berg"),
-    ).toBeInTheDocument();
-    // The form offers to fix it: the time beyond the Stundenplan.
-    expect(details.getByLabelText("Von")).toHaveValue("09:00");
-    expect(details.getByLabelText("Bis")).toHaveValue("13:00");
-    // And on the phone from its button.
-    await user.keyboard("{Escape}");
-    await user.click(
-      mobile.getByRole("button", { name: "Zuweisung bearbeiten" }),
-    );
-    expect(
-      await mobile.findByText("Zuweisung bearbeiten · Tom Berg"),
-    ).toBeInTheDocument();
-    expect(mobile.getByText(line)).toBeInTheDocument();
   });
 
   it("greys out the Einsätze of the Schulbegleiter's sick day only, on the desktop and on the phone", async () => {

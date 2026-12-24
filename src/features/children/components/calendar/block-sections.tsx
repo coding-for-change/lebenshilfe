@@ -15,8 +15,6 @@ import {
   Badge,
   Badges,
   EntryList,
-  PARTLY_OUTSIDE,
-  PartlyOutsideLines,
   VERTRETUNG_MARK,
   badgeWords,
   type BadgeKind,
@@ -125,7 +123,6 @@ export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
   if (s.kind === "open" && s.ghosts.length > 0) kinds.push("ghost");
   if (s.kind === "substitute") kinds.push("vertretung");
   if (s.kind === "sick" || s.sick) kinds.push("sbSick");
-  if (s.partlyOutside.length > 0) kinds.push("partlyOutside");
   return kinds;
 }
 
@@ -142,16 +139,15 @@ const gapText = (s: BlockSection) => `ohne Zuweisung, ${s.start}–${s.end}`;
  */
 export function sectionLabel(s: BlockSection, fills: Fill[] = []): string {
   const time = `${s.start}–${s.end}`;
-  const outside = s.partlyOutside.length > 0 ? `, ${PARTLY_OUTSIDE}` : "";
   const minus = badgeWords(
     sectionBadges(s, fills).filter((k) => k === "minus"),
   );
   const ghosts = s.ghosts.map((g) => `, ${ghostText(g)}`).join("");
   switch (s.kind) {
     case "assigned":
-      return `Zuweisung ${s.name} ${time}${minus}${outside}${ghosts}`;
+      return `Zuweisung ${s.name} ${time}${minus}${ghosts}`;
     case "sick":
-      return `Schulbegleiter krank: ${s.name} ${time}${outside}${ghosts}`;
+      return `Schulbegleiter krank: ${s.name} ${time}${ghosts}`;
     case "substitute":
       return s.sick
         ? `Vertretung ${s.name} ${time}, krank${minus}${ghosts}`
@@ -568,7 +564,6 @@ export function SectionPanel({
         <UserCheck />
         Vertretung eintragen
       </Button>
-      <PartlyOutsideLines list={section.partlyOutside} />
       {ghostButtons}
       {form(assignment)}
       {entries.length > 0 ? (

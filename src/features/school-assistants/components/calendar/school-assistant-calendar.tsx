@@ -56,8 +56,6 @@ import {
   FillLayer,
   GHOST_FRAME,
   GREYED_OUT_FRAME,
-  PARTLY_OUTSIDE,
-  PartlyOutsideLines,
   PLAN_FRAME,
   TINT_COLUMN,
   TINT_HEADER,
@@ -113,7 +111,6 @@ function sbBadges(box: SbPlanBox): BadgeKind[] {
   if (box.fills.some((f) => f.kind === "entryOnly")) kinds.push("plus");
   if (box.vertretung) kinds.push("vertretung");
   if (box.sbSick) kinds.push("sbSick");
-  if (box.partlyOutside.length > 0) kinds.push("partlyOutside");
   return kinds;
 }
 
@@ -555,7 +552,6 @@ function PlanDetails({
           </span>
         )}
       </div>
-      <PartlyOutsideLines list={box.partlyOutside} />
       {/* On their own sick day nothing is planned: what they recorded
           is all Überstunden. */}
       <DeviationLines
@@ -616,7 +612,7 @@ function PlanDetails({
 
 /** What screen readers and the tooltip say about a block, marks included. */
 const blockLabel = (box: SbPlanBox) =>
-  `${box.vertretung ? "Vertretung" : "Zuweisung"} ${box.childName} ${box.start}–${box.end}${badgeWords(sbBadges(box).filter((k) => k !== "vertretung" && k !== "partlyOutside"))}${box.partlyOutside.length > 0 ? `, ${PARTLY_OUTSIDE}` : ""}`;
+  `${box.vertretung ? "Vertretung" : "Zuweisung"} ${box.childName} ${box.start}–${box.end}${badgeWords(sbBadges(box).filter((k) => k !== "vertretung"))}`;
 
 function SbPlanBlock({
   box,

@@ -182,7 +182,6 @@ import {
 import {
   coverageOn,
   effectiveTime,
-  partlyOutside,
   scheduleCovering,
   timeBeyond,
   resolveAssignmentRange,
@@ -2362,11 +2361,9 @@ export const ChildrenFacade = {
    * each of those dates with the time planned for them (by Stundenplan
    * block), `replaced` when Vertretungen take over all of it, `timeUnknown`
    * when the child has no Stundenplan to say when, the child's `lessons`
-   * that date, `regular`: the time their weekly Zuweisung gives that a
+   * that date, and `regular`: the time their weekly Zuweisung gives that a
    * change for that day took away (shown as a ghost to add back; a date
-   * with only that is listed too), and `partlyOutside`: their Zuweisung
-   * windows that reach beyond the date's Stundenplan, shortened later
-   * (marked "teilweise außerhalb des Stundenplans"). `reported` are the
+   * with only that is listed too). `reported` are the
    * Vertretungen reported for the children. The children in `alsoChildIds`
    * (those of the Schulbegleiter's entries) come back in any case, without
    * days when nothing was planned with them. For the admin's Schulbegleiter
@@ -2422,10 +2419,6 @@ export const ChildrenFacade = {
         ) {
           return [];
         }
-        const windows = resolveAssignmentsOn(
-          plan.assignments.filter((a) => a.profileId === profileId),
-          date,
-        );
         return [
           {
             date,
@@ -2434,9 +2427,6 @@ export const ChildrenFacade = {
             timeUnknown,
             lessons: schedule?.blocks ?? [],
             regular,
-            partlyOutside: schedule
-              ? partlyOutside(windows, schedule.blocks)
-              : [],
           },
         ];
       });

@@ -90,7 +90,6 @@ const LEA_SECTION: BlockSection = {
   assignmentId: LEA.id,
   vertretungId: null,
   sick: false,
-  partlyOutside: [],
   ghosts: [],
   lane: 0,
   lanes: 1,

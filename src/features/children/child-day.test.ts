@@ -741,10 +741,13 @@ describe("buildChildDay: the sections of a block", () => {
     ]);
   });
 
-  // Review of the calendar feedback: a Stundenplan shortened later (here to
-  // 08–11 and 11:30–12) cut Lea's Zuweisung 09–12 without a mark; it is
-  // marked now (decided by the developer 2026-12-24).
-  it("marks the sections of a Zuweisung reaching beyond a Stundenplan shortened later, and only those", () => {
+  // "teilweise außerhalb" is gone (decided by the developer 2026-12-24,
+  // reversing the mark of a Zuweisung partly outside the Stundenplan): time
+  // outside the Stundenplan counts only through what is recorded. A
+  // Zuweisung reaching beyond a Stundenplan shortened later is drawn inside
+  // it, with no mark of its own; an entry through the break between two
+  // blocks shows the break as Überstunden, with no special case.
+  it("draws a Zuweisung reaching beyond the Stundenplan only inside it, and counts an entry through the break as Überstunden", () => {
     const d = day({
       blocks: [
         { id: "b1", startTime: "08:00", endTime: "11:00" },
@@ -753,29 +756,25 @@ describe("buildChildDay: the sections of a block", () => {
       assignments: [
         { ...lea, startTime: "09:00", endTime: "12:00" },
         { ...jonas, startTime: "08:00", endTime: "09:00" },
-        anna,
       ],
+      entries: [entry("09:00", "12:00", { userId: "u-lea", userName: "Lea" })],
+      pastUntil: 24 * 60,
     });
-    const marked = d.planBoxes.flatMap((b) =>
-      b.sections
-        .filter((s) => s.partlyOutside.length > 0)
-        .map((s) => `${s.kind} ${s.name} ${s.start}-${s.end}`),
-    );
 
-    expect(marked).toEqual([
-      "assigned Lea 09:00-11:00",
-      "assigned Lea 11:30-12:00",
+    expect(
+      d.planBoxes.map((b) =>
+        b.sections.map((s) => `${s.kind} ${s.name} ${s.start}-${s.end}`),
+      ),
+    ).toEqual([
+      ["assigned Jonas 08:00-09:00", "assigned Lea 09:00-11:00"],
+      ["assigned Lea 11:30-12:00"],
     ]);
-    expect(d.planBoxes[0].sections.find((s) => s.name === "Lea")).toMatchObject(
-      {
-        partlyOutside: [
-          {
-            window: { start: "09:00", end: "12:00" },
-            outside: [{ start: "11:00", end: "11:30" }],
-          },
-        ],
-      },
-    );
+    expect(
+      d.planBoxes
+        .flatMap((b) => b.fills)
+        .filter((f) => f.kind === "entryOnly")
+        .map((f) => `${f.start}-${f.end}`),
+    ).toEqual(["11:00-11:30"]);
   });
 
   it("adds back as a ghost someone taken off the day, and nobody unchanged", () => {

@@ -67,7 +67,6 @@ const section = (a: SerializedAssignment, lane = 0): BlockSection => ({
   assignmentId: a.id,
   vertretungId: null,
   sick: false,
-  partlyOutside: [],
   ghosts: [],
   lane,
   lanes: 1,

@@ -140,57 +140,6 @@ export function effectiveTime(
 }
 
 /**
- * How Zuweisung windows fit the child's Stundenplan of a date (`schedule`,
- * null = no Stundenplan at all, nothing to check against):
- * - `outside`: windows with no time in the Stundenplan (refused);
- * - `trimmed`: windows that reach beyond it (only their part inside counts);
- * - `effective`: the time they cover (see `effectiveTime`).
- * A window without times always fits.
- */
-export function fitToSchedule(
-  windows: TimeWindow[],
-  schedule: { blocks: Span[] } | null,
-): { outside: Span[]; trimmed: Span[]; effective: Span[] } {
-  const effective = effectiveTime(windows, schedule).spans;
-  if (!schedule) return { outside: [], trimmed: [], effective };
-  const outside: Span[] = [];
-  const trimmed: Span[] = [];
-  for (const w of windows.filter(hasTimes)) {
-    const inside = intersectSpans([w], schedule.blocks);
-    if (inside.length === 0) outside.push(w);
-    else if (
-      inside.length > 1 ||
-      inside[0].start !== w.start ||
-      inside[0].end !== w.end
-    ) {
-      trimmed.push(w);
-    }
-  }
-  return { outside, trimmed, effective };
-}
-
-/** A Zuweisung window partly outside the Stundenplan, and its time outside. */
-export type PartlyOutside = { window: Span; outside: Span[] };
-
-/**
- * The windows that reach beyond the Stundenplan's blocks with part of their
- * time inside (`trimmed` of `fitToSchedule`, a break between two blocks
- * included), each with its time outside. A Zuweisung beyond the Stundenplan
- * is refused, so these are ones whose Stundenplan was shortened later: the
- * calendars mark them "teilweise außerhalb des Stundenplans", so nothing is
- * cut without a mark (decided by the developer 2026-12-24).
- */
-export function partlyOutside(
-  windows: TimeWindow[],
-  blocks: Span[],
-): PartlyOutside[] {
-  return fitToSchedule(windows, { blocks }).trimmed.map((w) => ({
-    window: { start: w.start, end: w.end },
-    outside: subtractSpans([w], blocks),
-  }));
-}
-
-/**
  * The time of the windows that lies outside the Stundenplan's blocks, a
  * break between two blocks included. Windows without times have none.
  */

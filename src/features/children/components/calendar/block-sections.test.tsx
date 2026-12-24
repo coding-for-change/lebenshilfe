@@ -99,7 +99,6 @@ function section(over: Partial<BlockSection>): BlockSection {
     assignmentId: LEA.id,
     vertretungId: null,
     sick: false,
-    partlyOutside: [],
     ghosts: [],
     lane: 0,
     lanes: 1,
@@ -347,49 +346,6 @@ describe("a Zuweisung's section", () => {
       expect(toast.error).toHaveBeenCalledWith("Der Monat ist abgeschlossen."),
     );
     expect(ctx.onChanged).not.toHaveBeenCalled();
-  });
-
-  // Review of the calendar feedback: a Stundenplan shortened later cut a
-  // Zuweisung without a mark (decided by the developer 2026-12-24: mark it).
-  it("marks a Zuweisung partly outside the Stundenplan, and says what is cut off in Zuweisung bearbeiten", async () => {
-    const late = { ...LEA, startTime: "08:00", endTime: "13:00" };
-    const { user } = renderButton(
-      section({
-        partlyOutside: [
-          {
-            window: { start: "08:00", end: "13:00" },
-            outside: [{ start: "12:30", end: "13:00" }],
-          },
-        ],
-        end: "12:30",
-      }),
-      context({ assignments: [late], weeklyAssignments: [late] }),
-    );
-
-    const button = screen.getByRole("button", {
-      name: "Zuweisung Lea Hoffmann 08:00–12:30, teilweise außerhalb des Stundenplans",
-    });
-    expect(button).toHaveAttribute(
-      "title",
-      "Zuweisung Lea Hoffmann 08:00–12:30, teilweise außerhalb des Stundenplans",
-    );
-    expect(button).toHaveTextContent("Lea Hoffmann");
-    expect(
-      button.querySelector('[data-badge="partlyOutside"]'),
-    ).toHaveAttribute("title", "teilweise außerhalb des Stundenplans");
-    expect(
-      sectionLabel(section({ kind: "sick", partlyOutside: [] })),
-    ).not.toContain("außerhalb");
-
-    await user.click(button);
-    const panel = await screen.findByRole("dialog");
-    expect(
-      within(panel).getByText("Teilweise außerhalb des Stundenplans:")
-        .parentElement,
-    ).toHaveTextContent(
-      "Teilweise außerhalb des Stundenplans: Zuweisung 08:00–13:00 Uhr – nicht geplant: 12:30–13:00 Uhr",
-    );
-    expect(panel).toHaveTextContent("Zuweisung bearbeiten · Lea Hoffmann");
   });
 
   it("puts no mark on a Zuweisung inside the Stundenplan", () => {

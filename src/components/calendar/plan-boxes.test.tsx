@@ -1,7 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { BADGES, Badge, CalendarLegend, EntryList } from "./plan-boxes";
+import {
+  BADGES,
+  Badge,
+  CalendarLegend,
+  DAY_CHIPS,
+  ENTRY_ONLY_FRAME,
+  EntryList,
+  FILL_CLASSES,
+  GREYED_OUT_FRAME,
+  PLAN_FRAME,
+  TINT_COLUMN,
+  TINT_HEADER,
+  VERTRETUNG_MARK,
+} from "./plan-boxes";
 
 // The entries of a day in both calendars ("Zuweisung bearbeiten",
 // "Vertretung bearbeiten", a block's details): each says whether it carries
@@ -59,9 +72,7 @@ describe("the marks and the legend", () => {
       const { container, unmount } = render(<Badge kind={kind} />);
       const badge = container.querySelector("[data-badge]")!;
       expect(badge).toHaveClass("rounded-full", "text-white", "size-4");
-      expect(badge.className).toMatch(
-        /bg-(violet|sky|orange|stone|pink|emerald)-[67]00/,
-      );
+      expect(badge.className).toMatch(/bg-(violet|sky|orange|stone)-[67]00/);
       expect(badge.className).not.toMatch(/red/);
       expect(badge).toHaveAttribute("title", BADGES[kind].label);
       expect(badge).toHaveAttribute("aria-hidden", "true");
@@ -98,12 +109,13 @@ describe("the marks and the legend", () => {
     expect(
       item("ohne Zuweisung").querySelector("[data-badge]"),
     ).toHaveAttribute("data-badge", "unassigned");
-    for (const label of [
-      "Ferien",
-      "Kind krank",
-      "Schulbegleiter krank",
-      "Vertretung",
-    ]) {
+    // A day state seen as the chip in the day head: the chip, with its icon.
+    expect(item("Ferien").querySelector(".lucide-tree-palm")).not.toBeNull();
+    expect(
+      item("Kind krank").querySelector(".lucide-thermometer"),
+    ).not.toBeNull();
+    // Seen on the blocks: their mark.
+    for (const label of ["Schulbegleiter krank", "Vertretung"]) {
       expect(item(label).querySelector("[data-badge]")).not.toBeNull();
     }
     expect(
@@ -112,5 +124,84 @@ describe("the marks and the legend", () => {
       }),
     ).toHaveClass("bg-red-600");
     for (const i of items) expect(i).toHaveClass("whitespace-nowrap");
+  });
+
+  // Feedback from the developer (2026-12-24): the legend's pink was not the
+  // calendar's pink. Each item is a small copy of what the calendar draws,
+  // so every colour in it must be one the calendar uses for that meaning.
+  it("draws each item only in the colours the calendar uses for it", () => {
+    const CALENDAR: Record<string, string[]> = {
+      erfasst: [FILL_CLASSES.planEntry, PLAN_FRAME],
+      offen: [FILL_CLASSES.planAssigned, PLAN_FRAME],
+      "ohne Zuweisung": [
+        FILL_CLASSES.planUnassigned,
+        PLAN_FRAME,
+        BADGES.unassigned.className,
+      ],
+      Minusstunden: [
+        FILL_CLASSES.planMissing,
+        PLAN_FRAME,
+        BADGES.minus.className,
+      ],
+      Überstunden: [
+        FILL_CLASSES.entryOnly,
+        ENTRY_ONLY_FRAME,
+        BADGES.plus.className,
+      ],
+      // DeviationAlert, the same component in the calendar.
+      "Ohne eigenen Eintrag": ["bg-red-600"],
+      Ferien: [
+        DAY_CHIPS.holiday.className,
+        TINT_HEADER.holiday,
+        TINT_COLUMN.holiday,
+      ],
+      "Kind krank": [
+        DAY_CHIPS.childSick.className,
+        TINT_HEADER.sick,
+        TINT_COLUMN.sick,
+      ],
+      "Schulbegleiter krank": [
+        FILL_CLASSES.greyedOut,
+        GREYED_OUT_FRAME,
+        BADGES.sbSick.className,
+        DAY_CHIPS.sbSick.className,
+      ],
+      Vertretung: [
+        PLAN_FRAME,
+        VERTRETUNG_MARK,
+        BADGES.vertretung.className,
+        DAY_CHIPS.vertretung.className,
+      ],
+    };
+    // A colour class: bg-pink-500/20, border-l-orange-500, dark:text-…,
+    // or an arbitrary background such as the stripes of "offen".
+    const COLOUR =
+      /^(?:dark:)?(?:(?:bg|border(?:-[lrtb])?|text|outline)-[a-z]+-\d{2,3}(?:\/(?:\d+|\[[\d.]+\]))?|bg-\[.+\])$/;
+    const colours = (el: Element) =>
+      [el, ...el.querySelectorAll("*")].flatMap((e) =>
+        (e.getAttribute("class") ?? "")
+          .split(/\s+/)
+          .filter((c) => COLOUR.test(c)),
+      );
+
+    const { container } = render(<CalendarLegend />);
+    const items = [...container.querySelectorAll("[data-legend-item]")];
+    const labels = items.map((i) =>
+      Object.keys(CALENDAR).find((l) => i.textContent!.endsWith(l))!,
+    );
+    // Every item is accounted for, each once.
+    expect([...labels].sort()).toEqual(Object.keys(CALENDAR).sort());
+
+    items.forEach((item, n) => {
+      const allowed = new Set(
+        CALENDAR[labels[n]].flatMap((c) => c.split(/\s+/)),
+      );
+      const used = colours(item);
+      expect(used.length, labels[n]).toBeGreaterThan(0);
+      expect(
+        used.filter((c) => !allowed.has(c)),
+        `${labels[n]} uses a colour the calendar doesn't`,
+      ).toEqual([]);
+    });
   });
 });

@@ -152,14 +152,6 @@ export const BADGES = {
     icon: Bed,
     className: "bg-stone-600",
   },
-  /** pink-700 (5.9:1) */
-  childSick: {
-    label: "Kind krank",
-    icon: Thermometer,
-    className: "bg-pink-700",
-  },
-  /** emerald-700 (5.4:1) */
-  holiday: { label: "Ferien", icon: TreePalm, className: "bg-emerald-700" },
 } satisfies Record<string, BadgeLook>;
 
 export type BadgeKind = keyof typeof BADGES;
@@ -283,12 +275,19 @@ export function DayChip({
   );
 }
 
+/**
+ * An item of the legend: a small copy of what the calendar draws, built from
+ * the same constants (decided by the developer 2026-12-24: never a colour of
+ * its own).
+ */
 export type LegendItem = {
   label: string;
-  /** The fill or frame it explains. */
+  /** The fill and frame of a block it explains. */
   swatch?: string;
-  /** The mark it explains. */
+  /** The mark it explains (see BADGES). */
   badge?: BadgeKind;
+  /** The chip of a day head it explains (see DAY_CHIPS); it names itself. */
+  chip?: DayChipKind;
   /** The red "!" (see DeviationAlert). */
   alert?: boolean;
 };
@@ -298,7 +297,7 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
   {
     title: "Plan",
     items: [
-      { label: "erfasst", swatch: FILL_CLASSES.planEntry },
+      { label: "erfasst", swatch: cn(FILL_CLASSES.planEntry, PLAN_FRAME) },
       { label: "offen", swatch: cn(FILL_CLASSES.planAssigned, PLAN_FRAME) },
       {
         label: "ohne Zuweisung",
@@ -312,7 +311,7 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
     items: [
       {
         label: "Minusstunden",
-        swatch: FILL_CLASSES.planMissing,
+        swatch: cn(FILL_CLASSES.planMissing, PLAN_FRAME),
         badge: "minus",
       },
       {
@@ -326,14 +325,21 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
   {
     title: "Tag",
     items: [
-      { label: "Ferien", badge: "holiday" },
-      { label: "Kind krank", badge: "childSick" },
+      // Seen as the chip in the day head (and the column's tint).
+      { label: "Ferien", chip: "holiday" },
+      { label: "Kind krank", chip: "childSick" },
+      // Seen on the blocks: grey, with the bed.
       {
         label: "Schulbegleiter krank",
         swatch: cn(FILL_CLASSES.greyedOut, GREYED_OUT_FRAME),
         badge: "sbSick",
       },
-      { label: "Vertretung", badge: "vertretung" },
+      // The orange edge of the block, and the mark on the section.
+      {
+        label: "Vertretung",
+        swatch: cn(PLAN_FRAME, VERTRETUNG_MARK),
+        badge: "vertretung",
+      },
     ],
   },
 ];
@@ -365,7 +371,15 @@ export function CalendarLegend() {
               ) : null}
               {i.badge ? <Badge kind={i.badge} /> : null}
               {i.alert ? <DeviationAlert label={i.label} /> : null}
-              {i.label}
+              {i.chip ? (
+                <DayChip
+                  kind={i.chip}
+                  title={i.label}
+                  className="w-auto text-xs"
+                />
+              ) : (
+                i.label
+              )}
             </span>
           ))}
         </div>

@@ -759,6 +759,26 @@ describeDb("children: plan", () => {
         expect(await stundenplanOn(f.child.id, WEDNESDAY_25)).toEqual([]);
       });
 
+      it("replaces a Stundenplan change already planned for a later date of that weekday, as the form warns", async () => {
+        const f = await fixture();
+        // From MONDAY_30 on, Mondays were to end at 10:00.
+        await prisma.schedulePlan.create({
+          data: {
+            childId: f.child.id,
+            weekday: 0,
+            validFrom: new Date(`${MONDAY_30}T00:00:00.000Z`),
+            blocks: { create: { startTime: "08:00", endTime: "10:00" } },
+          },
+        });
+
+        ok(await extend(f, MONDAY_23, "from", [["07:30", "12:00"]]));
+
+        expect(await stundenplanOn(f.child.id, MONDAY_30)).toEqual([
+          "07:30-12:00",
+        ]);
+        expect(await f.on(MONDAY_30)).toEqual([["07:30", "12:00"]]);
+      });
+
       it("adds a block for a time apart from the lessons, and leaves a Stundenplan that already fits alone", async () => {
         const f = await fixture();
 

@@ -9,6 +9,7 @@ import {
   scheduleCovering,
   splitByBlocks,
   timeBeyond,
+  weeklyTimeLeftOut,
   windowsOverlap,
   type AssignmentSource,
   type CoverVertretung,
@@ -306,6 +307,45 @@ describe("scheduleCovering", () => {
     expect(scheduleCovering(blocks, [span("09:00", "11:00"), WHOLE])).toEqual(
       blocks,
     );
+  });
+});
+
+// Decided 2026-12-24: where a day differs from the weekly plan, the weekly
+// one shows as a ghost, and "Wieder hinzufügen" adds back only its time.
+describe("weeklyTimeLeftOut", () => {
+  const schedule = { blocks: [span("08:00", "14:00")] };
+
+  it("is the weekly time the day's own change leaves out, within the Stundenplan", () => {
+    expect(
+      weeklyTimeLeftOut(
+        [span("08:00", "12:00")],
+        [span("08:00", "10:00"), span("13:00", "14:00")],
+        schedule,
+      ),
+    ).toEqual([span("10:00", "12:00")]);
+    // Taken off the day entirely.
+    expect(weeklyTimeLeftOut([WHOLE], [], schedule)).toEqual([
+      span("08:00", "14:00"),
+    ]);
+    // Only time within the Stundenplan.
+    expect(
+      weeklyTimeLeftOut([span("07:00", "15:00")], [], {
+        blocks: [span("08:00", "12:00")],
+      }),
+    ).toEqual([span("08:00", "12:00")]);
+  });
+
+  it("is nothing when the day is not changed, and the windows themselves without a Stundenplan", () => {
+    expect(weeklyTimeLeftOut([span("08:00", "12:00")], null, schedule)).toEqual(
+      [],
+    );
+    expect(
+      weeklyTimeLeftOut(
+        [span("08:00", "12:00")],
+        [span("08:00", "09:00")],
+        null,
+      ),
+    ).toEqual([span("09:00", "12:00")]);
   });
 });
 

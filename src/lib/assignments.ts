@@ -201,6 +201,26 @@ export function scheduleCovering(
 }
 
 /**
+ * The time a Schulbegleiter's weekly Zuweisung gives with a child on a date
+ * that the date's own change of it leaves out (`day`; null = not changed
+ * that day, so nothing is left out), within the date's Stundenplan
+ * (`schedule`, null = none: the windows themselves count). Shown as a ghost
+ * to add back (decided 2026-12-24), in the child's calendar and in the
+ * Schulbegleiter's alike.
+ */
+export function weeklyTimeLeftOut(
+  weekly: TimeWindow[],
+  day: TimeWindow[] | null,
+  schedule: { blocks: Span[] } | null,
+): Span[] {
+  if (day === null) return [];
+  return subtractSpans(
+    effectiveTime(weekly, schedule).spans,
+    effectiveTime(day, schedule).spans,
+  );
+}
+
+/**
  * Time split at the Stundenplan's blocks: two blocks that touch stay two
  * parts, as the calendar shows them. Without a Stundenplan as it is.
  */

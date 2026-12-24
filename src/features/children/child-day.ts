@@ -18,6 +18,7 @@ import {
   effectiveTime,
   toCoverVertretung,
   toWindow,
+  weeklyTimeLeftOut,
 } from "@/lib/assignments";
 import type { DayBlock } from "@/lib/schedule";
 import type {
@@ -468,18 +469,15 @@ function assignmentGhosts(
   const profiles = [...new Set(weekly.map((a) => a.profileId))];
   return profiles.flatMap((profileId) => {
     const own = day.filter((a) => a.profileId === profileId);
-    // Unchanged that day: nothing to add back.
-    if (own.length > 0 && own.every((a) => a.source === "plan")) return [];
     const regular = weekly.filter((a) => a.profileId === profileId);
-    const time = (list: SerializedAssignment[]) =>
-      effectiveTime(list.map(toWindow), { blocks: schedule }).spans;
+    // Changed for the day: its own windows (none = taken off the day).
+    const changed = own.length === 0 || own.some((a) => a.source === "day");
     const { userName, userId } = regular[0];
-    return subtractSpans(time(regular), time(own)).map((s) => ({
-      ...s,
-      profileId,
-      name: userName,
-      userId,
-    }));
+    return weeklyTimeLeftOut(
+      regular.map(toWindow),
+      changed ? own.map(toWindow) : null,
+      { blocks: schedule },
+    ).map((s) => ({ ...s, profileId, name: userName, userId }));
   });
 }
 

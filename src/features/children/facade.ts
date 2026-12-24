@@ -182,6 +182,7 @@ import {
   timeOfPerson,
   toCoverVertretung,
   toWindow,
+  weeklyTimeLeftOut,
   windowsOverlap,
   type AssignmentSource,
 } from "@/lib/assignments";
@@ -1036,18 +1037,14 @@ function regularTimeMissing(
   schedule: { blocks: Span[] } | null,
 ): Span[] {
   const sources = plan.assignments.filter((a) => a.profileId === profileId);
-  if (!sources.some((a) => a.days.some((d) => d.date === date))) return [];
-  const time = (list: AssignmentSource[]) =>
-    effectiveTime(
-      resolveAssignmentsOn(list, date).map((slot) => ({
-        start: slot.start,
-        end: slot.end,
-      })),
-      schedule,
-    ).spans;
-  return subtractSpans(
-    time(sources.map((a) => ({ ...a, days: [] }))),
-    time(sources),
+  const changed = sources.some((a) => a.days.some((d) => d.date === date));
+  return weeklyTimeLeftOut(
+    resolveAssignmentsOn(
+      sources.map((a) => ({ ...a, days: [] })),
+      date,
+    ),
+    changed ? resolveAssignmentsOn(sources, date) : null,
+    schedule,
   );
 }
 

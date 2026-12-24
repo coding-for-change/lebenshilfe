@@ -169,7 +169,7 @@ describe("buildChildDay", () => {
     expect(fills(d)).toEqual(["planAssigned 08:00-12:00"]);
   });
 
-  it("leaves the time of a replaced Schulbegleiter open when the substitute is sick", () => {
+  it("shows the time of a replaced Schulbegleiter in warm grey when the substitute is sick", () => {
     const d = day({
       assignments: [
         { ...anna, startTime: "08:00", endTime: "10:00" },
@@ -197,7 +197,7 @@ describe("buildChildDay", () => {
     });
 
     expect(fills(d)).toEqual([
-      "planUnassigned 08:00-10:00",
+      "greyedOut 08:00-10:00",
       "planAssigned 10:00-12:00",
     ]);
   });
@@ -318,12 +318,18 @@ describe("buildChildDay", () => {
     });
   });
 
-  it("counts time of a sick Schulbegleiter without Vertretung as without Zuweisung", () => {
+  // Decided 2026-12-24: a sick Schulbegleiter's time is theirs, in warm
+  // grey, not "ohne Zuweisung"; nobody standing in still gets the "!".
+  it("shows the time of a sick Schulbegleiter without Vertretung as theirs, sick, with the “!”", () => {
     const d = day({ sickUserIds: new Set(["u-anna"]), pastUntil: 0 });
     expect(d.planBoxes[0]).toMatchObject({
-      unassigned: [{ start: "08:00", end: "12:00" }],
+      unassigned: [],
+      sickOpen: [{ start: "08:00", end: "12:00" }],
       alert: true,
     });
+    expect(d.planBoxes[0].sections).toMatchObject([
+      { kind: "sick", name: "Anna", start: "08:00", end: "12:00" },
+    ]);
   });
 
   it("warns about a Schulbegleiter without an entry even when another one's entry fills the block", () => {
@@ -379,10 +385,10 @@ describe("buildChildDay", () => {
     expect(d.planBoxes[0].alert).toBe(false);
   });
 
-  it("drops a sick Schulbegleiter", () => {
+  it("drops a sick Schulbegleiter from who covers the block", () => {
     const d = day({ sickUserIds: new Set(["u-anna"]) });
     expect(d.planBoxes[0].coverers).toEqual([]);
-    expect(fills(d)).toEqual(["planUnassigned 08:00-12:00"]);
+    expect(fills(d)).toEqual(["greyedOut 08:00-12:00"]);
   });
 
   it("drops a sick substitute too", () => {
@@ -588,5 +594,182 @@ describe("buildChildDay", () => {
       ]);
       expect(alerts(d)).toEqual([true]);
     });
+  });
+});
+
+describe("buildChildDay: the sections of a block", () => {
+  const lea: SerializedAssignment = {
+    ...anna,
+    id: "a-lea",
+    profileId: "p-lea",
+    userId: "u-lea",
+    userName: "Lea",
+    startTime: "08:00",
+    endTime: "10:00",
+  };
+  const jonas: SerializedAssignment = {
+    ...anna,
+    id: "a-jonas",
+    profileId: "p-jonas",
+    userId: "u-jonas",
+    userName: "Jonas",
+    startTime: "10:00",
+    endTime: "11:00",
+  };
+  const sections = (d: ReturnType<typeof day>) =>
+    d.planBoxes[0].sections.map(
+      (s) => `${s.kind} ${s.name} ${s.start}-${s.end} ${s.lane}/${s.lanes}`,
+    );
+
+  it("has one per Zuweisung window, and the time nobody is assigned to", () => {
+    const d = day({ assignments: [lea, jonas] });
+
+    expect(sections(d)).toEqual([
+      "assigned Lea 08:00-10:00 0/1",
+      "assigned Jonas 10:00-11:00 0/1",
+      "open  11:00-12:00 0/1",
+    ]);
+    expect(d.planBoxes[0].sections[0]).toMatchObject({
+      assignmentId: "a-lea",
+      profileId: "p-lea",
+      userId: "u-lea",
+    });
+  });
+
+  it("puts two people at the same time side by side", () => {
+    const d = day({ assignments: [anna, { ...lea, startTime: "08:00" }] });
+
+    expect(sections(d)).toEqual([
+      "assigned Anna 08:00-12:00 0/2",
+      "assigned Lea 08:00-10:00 1/2",
+    ]);
+  });
+
+  it("shows a Vertretung as the substitute's section, and the rest as the replaced person's", () => {
+    const d = day({
+      vertretungen: [
+        { ...benVertretung, startTime: "08:00", endTime: "09:00" },
+      ],
+    });
+
+    expect(sections(d)).toEqual([
+      "substitute Ben 08:00-09:00 0/1",
+      "assigned Anna 09:00-12:00 0/1",
+    ]);
+    expect(d.planBoxes[0].sections[0].vertretungId).toBe("v-ben");
+  });
+
+  it("adds back as a ghost the time the weekly Zuweisung gives and the day's own does not", () => {
+    const changed = {
+      ...lea,
+      id: "d-lea",
+      source: "day" as const,
+      endTime: "09:00",
+    };
+    const d = day({
+      assignments: [changed],
+      weeklyAssignments: [lea],
+    });
+
+    expect(sections(d)).toEqual([
+      "assigned Lea 08:00-09:00 0/1",
+      "open  09:00-12:00 0/2",
+      "ghost Lea 09:00-10:00 1/2",
+    ]);
+  });
+
+  it("adds back as a ghost someone taken off the day, and nobody unchanged", () => {
+    const d = day({
+      assignments: [jonas],
+      weeklyAssignments: [lea, jonas],
+    });
+
+    expect(sections(d).filter((s) => s.startsWith("ghost"))).toEqual([
+      "ghost Lea 08:00-10:00 0/2",
+    ]);
+  });
+});
+
+describe("buildChildDay: ghosts of the weekly Stundenplan", () => {
+  it("names each weekly block the day's own Stundenplan leaves out, entirely or in part", () => {
+    const d = day({
+      blocks: [{ id: "d1", startTime: "08:00", endTime: "11:00" }],
+      weeklyBlocks: [
+        { id: "w1", startTime: "08:00", endTime: "12:00" },
+        { id: "w2", startTime: "13:00", endTime: "15:00" },
+      ],
+    });
+
+    expect(d.scheduleGhosts).toEqual([
+      {
+        key: "w1",
+        start: "08:00",
+        end: "12:00",
+        missing: [{ start: "11:00", end: "12:00" }],
+      },
+      {
+        key: "w2",
+        start: "13:00",
+        end: "15:00",
+        missing: [{ start: "13:00", end: "15:00" }],
+      },
+    ]);
+  });
+
+  it("has none on a sick day or in the holidays", () => {
+    const weeklyBlocks = [{ id: "w1", startTime: "08:00", endTime: "12:00" }];
+    expect(
+      day({ blocks: [], weeklyBlocks, absent: true }).scheduleGhosts,
+    ).toEqual([]);
+    expect(
+      day({ blocks: [], weeklyBlocks, holiday: true }).scheduleGhosts,
+    ).toEqual([]);
+  });
+});
+
+describe("buildChildDay: what has no place in the grid", () => {
+  it("lists a Zuweisung outside the Stundenplan, on a day without school, and without any Stundenplan", () => {
+    const late = { ...anna, startTime: "14:00", endTime: "15:00" };
+
+    expect(day({ assignments: [late] }).unplaced.assignments).toMatchObject([
+      { id: "a-anna", reason: "außerhalb des Stundenplans" },
+    ]);
+    expect(day({ blocks: [] }).unplaced.assignments).toMatchObject([
+      { reason: "laut Stundenplan kein Unterricht" },
+    ]);
+    expect(
+      day({ blocks: [], hasPlan: false }).unplaced.assignments,
+    ).toMatchObject([{ reason: "kein Stundenplan" }]);
+    expect(day().unplaced.assignments).toEqual([]);
+  });
+
+  it("lists everything on the child's sick day, and nothing in the holidays", () => {
+    const sick = day({ absent: true, vertretungen: [benVertretung] });
+    expect(sick.unplaced.assignments).toMatchObject([
+      { id: "a-anna", reason: "Kind krank, kein Einsatz geplant" },
+    ]);
+    expect(sick.unplaced.vertretungen).toMatchObject([
+      { id: "v-ben", reason: "Kind krank, kein Einsatz geplant", empty: false },
+    ]);
+
+    const holiday = day({
+      absent: true,
+      holiday: true,
+      vertretungen: [benVertretung],
+    });
+    expect(holiday.unplaced).toEqual({ assignments: [], vertretungen: [] });
+  });
+
+  it("lists a Vertretung with nothing to cover", () => {
+    const d = day({
+      assignments: [{ ...anna, startTime: "08:00", endTime: "10:00" }],
+      vertretungen: [
+        { ...benVertretung, startTime: "10:00", endTime: "12:00" },
+      ],
+    });
+
+    expect(d.unplaced.vertretungen).toMatchObject([
+      { id: "v-ben", empty: true },
+    ]);
   });
 });

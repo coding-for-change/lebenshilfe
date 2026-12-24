@@ -14,6 +14,7 @@ import {
   toMin,
   unionSpans,
   type Fill,
+  recolour,
 } from "./calendar-fill";
 
 // The fill of the admin calendars: which part of a Stundenplan block is
@@ -195,6 +196,26 @@ describe("entryOnlyRanges and deviations", () => {
 
   it("counts no Minusstunden without any entry (nothing recorded yet)", () => {
     expect(deviations(planned, [])).toEqual({ minus: [], over: [] });
+  });
+});
+
+describe("recolour", () => {
+  it("turns the parts of one kind inside the spans into another, and leaves the rest", () => {
+    expect(
+      recolour(
+        [
+          { start: "08:00", end: "10:00", kind: "planEntry" },
+          { start: "10:00", end: "12:00", kind: "planUnassigned" },
+        ],
+        [{ start: "09:00", end: "11:00" }],
+        "planUnassigned",
+        "greyedOut",
+      ),
+    ).toEqual([
+      { start: "08:00", end: "10:00", kind: "planEntry" },
+      { start: "10:00", end: "11:00", kind: "greyedOut" },
+      { start: "11:00", end: "12:00", kind: "planUnassigned" },
+    ]);
   });
 });
 

@@ -4,13 +4,21 @@ import {
   intersectSpans,
   missingEntrySpans,
   overlaps,
+  recolour,
+  spanMinutes,
+  subtractSpans,
   toMin,
   unionSpans,
   type DayTint as CalendarTint,
   type Fill,
   type Span,
 } from "@/lib/calendar-fill";
-import { coverDay, toCoverVertretung, toWindow } from "@/lib/assignments";
+import {
+  coverDay,
+  effectiveTime,
+  toCoverVertretung,
+  toWindow,
+} from "@/lib/assignments";
 import type { DayBlock } from "@/lib/schedule";
 import type {
   SerializedAssignment,
@@ -24,6 +32,12 @@ import type {
  * outside the Stundenplan as separate boxes. On a sick day or in the
  * holidays nothing is planned: the column is tinted and stays empty except
  * for entries recorded anyway.
+ *
+ * The Stundenplan block is the frame; its sections say who is there when
+ * (decided 2026-12-24): one per Zuweisung window, Vertretung or the time
+ * nobody is assigned to, so the day head needs no name chips. Where the day
+ * differs from the weekly plan, the weekly one shows as a ghost that can be
+ * added back.
  */
 
 export type EntryView = Span & {
@@ -60,6 +74,10 @@ export type PlanBox = Span & {
   /** The Stundenplan block; the box (start–end) may be longer when
    *  Überstunden directly before/after it are joined in. */
   block: DayBlock;
+  /** Who is there when, as the block's parts (see BlockSection). */
+  sections: BlockSection[];
+  /** Time of a sick Schulbegleiter nobody stands in for. */
+  sickOpen: Span[];
   /** Who covers the block; empty = no Zuweisung (also: SB sick, no Vertretung). */
   coverers: Coverer[];
   /** Everyone with time in the block, in order: assigned, then substitutes. */
@@ -79,17 +97,77 @@ export type ExtraBox = Span & { key: string; entries: EntryView[] };
 
 export type DayTint = CalendarTint | null;
 
+/**
+ * A part of a Stundenplan block:
+ * - "assigned": a Schulbegleiter's Zuweisung window (`assignmentId`);
+ * - "sick": the same while they are reported sick and nobody stands in;
+ * - "substitute": a Vertretung (`vertretungId`), sick or not (`sick`);
+ * - "open": time nobody is assigned to ("ohne Zuweisung");
+ * - "ghost": time the weekly Zuweisung gives someone that this day's own
+ *   Zuweisung does not (`profileId`): "Wieder hinzufügen".
+ * Sections at the same time sit side by side: `lane` of `lanes`.
+ */
+export type BlockSection = Span & {
+  key: string;
+  kind: "assigned" | "sick" | "substitute" | "open" | "ghost";
+  /** The person's name; "" for open time. */
+  name: string;
+  profileId: string | null;
+  userId: string | null;
+  assignmentId: string | null;
+  vertretungId: string | null;
+  /** A substitute reported sick. */
+  sick: boolean;
+  lane: number;
+  lanes: number;
+};
+
+/**
+ * A block of the weekly Stundenplan that the date's own Stundenplan leaves
+ * out, entirely or in part (`missing`): drawn as a ghost behind.
+ */
+export type ScheduleGhost = Span & { key: string; missing: Span[] };
+
+/**
+ * What has no place in the grid, so the day head lists it: Zuweisungen with
+ * no time in the date's Stundenplan (or no Stundenplan to say when), and
+ * Vertretungen with nothing to cover or no known time. On the child's sick
+ * day nothing is planned, so all of them: they stay to be changed. In the
+ * holidays none: the day head has no chips then.
+ */
+export type Unplaced = {
+  assignments: (SerializedAssignment & { reason: string })[];
+  vertretungen: (SerializedVertretung & { reason: string; empty: boolean })[];
+};
+
 export type ChildDay = {
   tint: DayTint;
   planBoxes: PlanBox[];
   extraBoxes: ExtraBox[];
+  scheduleGhosts: ScheduleGhost[];
+  unplaced: Unplaced;
+  /** The day's entries with times, for the forms that list them. */
+  entries: EntryView[];
 };
 
 type Input = {
   /** The Stundenplan of this date (weekly plan or the day's own). */
   blocks: DayBlock[];
+  /**
+   * The weekly Stundenplan's blocks of this date when the date has a
+   * Stundenplan of its own (else null): their time the day leaves out shows
+   * as a ghost.
+   */
+  weeklyBlocks?: DayBlock[] | null;
+  /**
+   * Whether the child has a Stundenplan at all on this date
+   * (`hasStundenplan`); without one, no time is known. Default: true.
+   */
+  hasPlan?: boolean;
   /** The Zuweisung windows of this date (see `assignmentsOn`). */
   assignments: SerializedAssignment[];
+  /** The same without this date's own changes (`weeklyAssignmentsOn`). */
+  weeklyAssignments?: SerializedAssignment[];
   vertretungen: SerializedVertretung[]; // of this date
   entries: SerializedWorkEvent[]; // of this date
   sickUserIds: Set<string>;
@@ -155,6 +233,18 @@ export function buildChildDay(input: Input): ChildDay {
     ),
   }).coverers;
 
+  const scheduleSpans = blocks.map((b) => ({
+    start: b.startTime,
+    end: b.endTime,
+  }));
+  const ghosts = noWorkPlanned
+    ? []
+    : assignmentGhosts(
+        input.assignments,
+        input.weeklyAssignments ?? input.assignments,
+        scheduleSpans,
+      );
+
   const planBoxes: PlanBox[] = blocks.map((block) => {
     const span = { start: block.startTime, end: block.endTime };
     const inBlock = dayCoverers
@@ -176,7 +266,21 @@ export function buildChildDay(input: Input): ChildDay {
       ).values(),
     ];
     const blockEntries = entries.filter((e) => overlaps(e, span));
-    const fills = fillPlanBlock(span, inBlock, blockEntries, input.pastUntil);
+    // The open time of someone reported sick is theirs, not "ohne
+    // Zuweisung": it shows in warm grey (decided 2026-12-24).
+    const sickOpen = subtractSpans(
+      intersectSpans(
+        dayCoverers.filter((c) => c.sick).flatMap((c) => c.spans),
+        [span],
+      ),
+      inBlock,
+    );
+    const fills = recolour(
+      fillPlanBlock(span, inBlock, blockEntries, input.pastUntil),
+      sickOpen,
+      "planUnassigned",
+      "greyedOut",
+    );
 
     // A substitute replacing two people is one person here.
     const people = new Map<string, BlockPerson>();
@@ -203,6 +307,14 @@ export function buildChildDay(input: Input): ChildDay {
     return {
       ...span,
       block,
+      sections: blockSections(span, dayCoverers, ghosts, {
+        person,
+        assignments: input.assignments,
+      }),
+      sickOpen: subtractSpans(
+        sickOpen,
+        blockEntries.filter((e) => !e.indirect),
+      ),
       coverers,
       people: [...people.entries()].map(([key, p]) => {
         const userId = accounts.get(key) ?? null;
@@ -269,7 +381,65 @@ export function buildChildDay(input: Input): ChildDay {
         (f) => f.kind === "planMissing" || f.kind === "entryOnly",
       ) ||
       box.people.some((p) => p.missing.length > 0) ||
-      box.unassigned.length > 0;
+      box.unassigned.length > 0 ||
+      box.sickOpen.length > 0;
+  }
+
+  const hasPlan = input.hasPlan ?? true;
+  const scheduleGhosts: ScheduleGhost[] =
+    noWorkPlanned || !input.weeklyBlocks
+      ? []
+      : input.weeklyBlocks.flatMap((w) => {
+          const missing = subtractSpans(
+            [{ start: w.startTime, end: w.endTime }],
+            scheduleSpans,
+          );
+          return missing.length > 0
+            ? [{ key: w.id, start: w.startTime, end: w.endTime, missing }]
+            : [];
+        });
+
+  const unplaced: Unplaced = { assignments: [], vertretungen: [] };
+  if (input.absent && !input.holiday) {
+    const reason = "Kind krank, kein Einsatz geplant";
+    unplaced.assignments.push(
+      ...input.assignments.map((a) => ({ ...a, reason })),
+    );
+    unplaced.vertretungen.push(
+      ...input.vertretungen.map((v) => ({ ...v, reason, empty: false })),
+    );
+  } else if (!noWorkPlanned) {
+    const schedule = hasPlan ? { blocks: scheduleSpans } : null;
+    for (const a of input.assignments) {
+      const { spans: time, unknown } = effectiveTime([toWindow(a)], schedule);
+      if (unknown) {
+        unplaced.assignments.push({ ...a, reason: "kein Stundenplan" });
+      } else if (time.length === 0) {
+        unplaced.assignments.push({
+          ...a,
+          reason:
+            blocks.length === 0
+              ? "laut Stundenplan kein Unterricht"
+              : "außerhalb des Stundenplans",
+        });
+      }
+    }
+    for (const v of input.vertretungen) {
+      const c = dayCoverers.find((x) => x.vertretung?.id === v.id);
+      if (c?.empty) {
+        unplaced.vertretungen.push({
+          ...v,
+          reason: "an diesem Tag gibt es nichts zu vertreten",
+          empty: true,
+        });
+      } else if (c?.timeUnknown) {
+        unplaced.vertretungen.push({
+          ...v,
+          reason: "kein Stundenplan",
+          empty: false,
+        });
+      }
+    }
   }
 
   // In the holidays a sick day does not matter: nothing is planned anyway.
@@ -281,7 +451,147 @@ export function buildChildDay(input: Input): ChildDay {
         ? "vertretung"
         : null;
 
-  return { tint, planBoxes, extraBoxes };
+  return { tint, planBoxes, extraBoxes, scheduleGhosts, unplaced, entries };
+}
+
+type Ghost = Span & { profileId: string; name: string; userId: string | null };
+
+/**
+ * Per Schulbegleiter, the time the weekly Zuweisung gives them within the
+ * date's Stundenplan that this date's own Zuweisung does not.
+ */
+function assignmentGhosts(
+  day: SerializedAssignment[],
+  weekly: SerializedAssignment[],
+  schedule: Span[],
+): Ghost[] {
+  const profiles = [...new Set(weekly.map((a) => a.profileId))];
+  return profiles.flatMap((profileId) => {
+    const own = day.filter((a) => a.profileId === profileId);
+    // Unchanged that day: nothing to add back.
+    if (own.length > 0 && own.every((a) => a.source === "plan")) return [];
+    const regular = weekly.filter((a) => a.profileId === profileId);
+    const time = (list: SerializedAssignment[]) =>
+      effectiveTime(list.map(toWindow), { blocks: schedule }).spans;
+    const { userName, userId } = regular[0];
+    return subtractSpans(time(regular), time(own)).map((s) => ({
+      ...s,
+      profileId,
+      name: userName,
+      userId,
+    }));
+  });
+}
+
+type Person = { id: string; userId: string | null; name: string };
+
+/**
+ * The sections of one block (see BlockSection): each person's time by
+ * window or Vertretung, the time nobody is assigned to, and the ghosts.
+ */
+function blockSections(
+  block: Span,
+  coverers: ReturnType<typeof coverDay>["coverers"],
+  ghosts: Ghost[],
+  {
+    person,
+    assignments,
+  }: { person: Map<string, Person>; assignments: SerializedAssignment[] },
+): BlockSection[] {
+  const placed: Omit<BlockSection, "lane" | "lanes">[] = [];
+  for (const c of coverers) {
+    const who = person.get(c.profileId)!;
+    const base = {
+      name: who.name,
+      profileId: c.profileId,
+      userId: who.userId,
+      sick: c.sick,
+    };
+    if (c.role === "substitute") {
+      for (const s of intersectSpans(c.spans, [block])) {
+        placed.push({
+          ...s,
+          ...base,
+          key: `v:${c.vertretung!.id}:${s.start}`,
+          kind: "substitute",
+          assignmentId: null,
+          vertretungId: c.vertretung!.id,
+        });
+      }
+      continue;
+    }
+    // One section per window, so each can be changed on its own.
+    for (const a of assignments.filter((x) => x.profileId === c.profileId)) {
+      const window = toWindow(a);
+      const time =
+        window.start === null || window.end === null
+          ? c.spans
+          : intersectSpans(c.spans, [{ start: window.start, end: window.end }]);
+      for (const s of intersectSpans(time, [block])) {
+        placed.push({
+          ...s,
+          ...base,
+          key: `a:${a.id}:${s.start}`,
+          kind: c.sick ? "sick" : "assigned",
+          assignmentId: a.id,
+          vertretungId: null,
+        });
+      }
+    }
+  }
+  for (const g of ghosts) {
+    for (const s of intersectSpans([g], [block])) {
+      placed.push({
+        ...s,
+        key: `g:${g.profileId}:${s.start}`,
+        kind: "ghost",
+        name: g.name,
+        profileId: g.profileId,
+        userId: g.userId,
+        sick: false,
+        assignmentId: null,
+        vertretungId: null,
+      });
+    }
+  }
+  const open = subtractSpans(
+    [block],
+    placed.filter((p) => p.kind !== "ghost"),
+  ).map((s) => ({
+    ...s,
+    key: `o:${s.start}`,
+    kind: "open" as const,
+    name: "",
+    profileId: null,
+    userId: null,
+    sick: false,
+    assignmentId: null,
+    vertretungId: null,
+  }));
+  return withLanes([...placed, ...open]);
+}
+
+/** Side by side what overlaps: the first free lane, by start. */
+function withLanes(list: Omit<BlockSection, "lane" | "lanes">[]) {
+  const sorted = [...list].sort(
+    (a, b) =>
+      a.start.localeCompare(b.start) ||
+      spanMinutes([b]) - spanMinutes([a]) ||
+      a.key.localeCompare(b.key),
+  );
+  const laneEnds: string[] = [];
+  const placed = sorted.map((s) => {
+    let lane = laneEnds.findIndex((end) => end <= s.start);
+    if (lane === -1) lane = laneEnds.length;
+    laneEnds[lane] = s.end;
+    return { ...s, lane };
+  });
+  // Each section is as wide as the most sections it overlaps allow.
+  return placed.map((s) => ({
+    ...s,
+    lanes:
+      Math.max(...placed.filter((o) => overlaps(o, s)).map((o) => o.lane)) + 1,
+  }));
 }
 
 /**

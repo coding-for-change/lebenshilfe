@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -9,8 +9,9 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { type Fill, type Span } from "@/lib/calendar-fill";
+import { toMin, type Fill, type Span } from "@/lib/calendar-fill";
 import {
+  clampHours,
   timeToHours,
   type PositionedEvent,
 } from "@/components/calendar/week-utils";
@@ -19,6 +20,7 @@ import {
   EntryList,
   FillDeviationLines,
   FillLayer,
+  GHOST_FRAME,
   PLAN_FRAME,
   VERTRETUNG_MARK,
   slotStyle,
@@ -26,14 +28,21 @@ import {
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import { useBlockDrag } from "./use-block-drag";
-import type { BlockPerson } from "../../child-day";
+import { BlockSectionButton, type DayContext } from "./block-sections";
+import { useDeleteEntry } from "./use-delete-entry";
+import type { BlockPerson, BlockSection, ScheduleGhost } from "../../child-day";
+
+/** Height of the block's time on top of its frame, in px. */
+const HEADER = 15;
 
 /**
- * A Stundenplan block of the child calendar: filled by Zuweisung and entries,
- * with a red "!" when something is off (see PlanBox.alert). Who is there is
- * named in the day head, so the block shows only its time; click shows who
- * covers when, what is off, the entries, and lets the block be removed for
- * this date. Drag moves the block on this date only.
+ * A Stundenplan block of the child calendar: the frame, filled by Zuweisung
+ * and entries, with one section per Zuweisung, Vertretung or time without
+ * Zuweisung inside (decided 2026-12-24; see BlockSectionButton). Its time on
+ * top, with a red "!" when something is off (see PlanBox.alert), opens the
+ * Stundenplan's details: the deviations, the entries, back to the weekly
+ * Stundenplan, and removing the block for this date. Dragging the time moves
+ * the block on this date only.
  */
 export function PlanBlockBox({
   ev,
@@ -42,13 +51,16 @@ export function PlanBlockBox({
   blockStart,
   blockEnd,
   fills,
+  sections,
   people,
   unassigned,
+  sickOpen,
   alert,
   dayChanged,
   onResetDay,
   vertretung,
   entries,
+  context,
   onMove,
   onDelete,
 }: {
@@ -60,10 +72,14 @@ export function PlanBlockBox({
   blockStart: string;
   blockEnd: string;
   fills: Fill[];
+  /** Who is there when (see BlockSection). */
+  sections: BlockSection[];
   /** Everyone with time in the block (see BlockPerson). */
   people: BlockPerson[];
   /** Time without Zuweisung (see PlanBox.unassigned). */
   unassigned: Span[];
+  /** Time of a sick Schulbegleiter nobody stands in for. */
+  sickOpen: Span[];
   /** Something off (see PlanBox.alert): shows the red "!". */
   alert: boolean;
   /** The date has its own Stundenplan (changed for this day only). */
@@ -72,6 +88,8 @@ export function PlanBlockBox({
   onResetDay: () => void;
   vertretung: boolean;
   entries: (EntryLike & { userName: string })[];
+  /** What the sections' forms need. */
+  context: DayContext;
   onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>;
   onDelete: () => void;
 }) {
@@ -93,7 +111,8 @@ export function PlanBlockBox({
       justDragged.current = dragged;
     },
   );
-  const boxRef = useHideClipped<HTMLButtonElement>();
+  const headerRef = useHideClipped<HTMLButtonElement>();
+  const deleteEntry = useDeleteEntry(context.onChanged);
 
   // Opens on click (after the browser moved focus to this button), never on
   // pointerdown — otherwise that focus change would close the popover again.
@@ -114,98 +133,202 @@ export function PlanBlockBox({
   }
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
+    <div
+      className={cn(
+        "absolute z-10 overflow-hidden rounded bg-background text-[11px] leading-tight",
+        PLAN_FRAME,
+        vertretung && VERTRETUNG_MARK,
+        dragOffset !== null && "ring-2 ring-primary",
+      )}
+      style={slotStyle(ev, dragOffset)}
+      onPointerDown={(e) => e.stopPropagation()}
     >
-      <PopoverAnchor asChild>
-        <button
-          ref={boxRef}
-          type="button"
-          className={cn(
-            "absolute z-10 flex cursor-grab flex-col overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            PLAN_FRAME,
-            vertretung && VERTRETUNG_MARK,
-            dragOffset !== null && "cursor-grabbing ring-2 ring-primary",
-          )}
-          style={slotStyle(ev, dragOffset)}
-          aria-label={`Stundenplan ${start}–${end}${alert ? ", Abweichung" : ""}`}
-          onPointerDown={handlePointerDown}
-          onClick={handleClick}
-        >
-          <FillLayer
-            start={start}
-            end={end}
-            fills={fills}
-          />
-          <span className="relative flex items-start justify-between gap-1 px-1.5 py-1">
+      <FillLayer
+        start={start}
+        end={end}
+        fills={fills}
+      />
+      {sections.map((section) => (
+        <BlockSectionButton
+          key={section.key}
+          section={section}
+          boxStart={start}
+          boxEnd={end}
+          headerSpace={HEADER}
+          context={context}
+        />
+      ))}
+      <Popover
+        open={open}
+        onOpenChange={setOpen}
+      >
+        <PopoverAnchor asChild>
+          <button
+            ref={headerRef}
+            type="button"
+            className={cn(
+              "absolute inset-x-0 top-0 z-20 flex cursor-grab items-center justify-between gap-1 px-1 text-left text-[10px] hover:bg-sky-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              dragOffset !== null && "cursor-grabbing",
+            )}
+            style={{ height: HEADER }}
+            aria-label={`Stundenplan ${start}–${end}${alert ? ", Abweichung" : ""}`}
+            title="Stundenplan – Details beim Anklicken, Verschieben durch Ziehen"
+            onPointerDown={handlePointerDown}
+            onClick={handleClick}
+          >
             <span
               {...FIT_PART}
-              className="min-w-0 overflow-hidden rounded bg-background/85 px-1 font-semibold whitespace-nowrap tabular-nums"
+              className="min-w-0 overflow-hidden rounded bg-background/85 px-0.5 font-semibold whitespace-nowrap tabular-nums"
             >
               {start}–{end}
             </span>
             {alert ? (
               <DeviationAlert
                 {...FIT_PART}
-                className="ml-auto"
+                className="ml-auto size-3.5"
               />
             ) : null}
-          </span>
-        </button>
-      </PopoverAnchor>
-      <PopoverContent
-        className="w-72 p-3"
-        align="start"
-        onPointerDown={(e) => e.stopPropagation()}
-        onPointerDownOutside={(e) => e.stopPropagation()}
-      >
-        <div className="flex flex-col gap-2 text-sm">
-          <div>
-            <div className="text-xs text-muted-foreground">Stundenplan</div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium tabular-nums">
+          </button>
+        </PopoverAnchor>
+        <PopoverContent
+          className="w-72 p-3"
+          align="start"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerDownOutside={(e) => e.stopPropagation()}
+        >
+          <div className="flex flex-col gap-2 text-sm">
+            <div>
+              <div className="text-xs text-muted-foreground">Stundenplan</div>
+              <div className="font-medium tabular-nums">
                 {blockStart}–{blockEnd}
-              </span>
+              </div>
               {dayChanged ? (
-                <button
-                  type="button"
-                  className="text-xs font-medium text-sky-900 underline-offset-2 hover:underline dark:text-sky-200"
-                  title="Der Stundenplan wurde nur für diesen Tag geändert – wieder den Wochenstundenplan verwenden"
-                  onClick={() => {
-                    setOpen(false);
-                    onResetDay();
-                  }}
-                >
-                  Zurücksetzen
-                </button>
+                <p className="text-[11px] text-muted-foreground">
+                  Nur für diesen Tag geändert.
+                </p>
               ) : null}
             </div>
+            <BlockPeople people={people} />
+            <FillDeviationLines fills={fills} />
+            <PersonMissingLines people={people} />
+            <UnassignedLine spans={unassigned} />
+            <SickOpenLine spans={sickOpen} />
+            {entries.length > 0 ? (
+              <div className="border-t pt-2">
+                <EntryList
+                  entries={entries}
+                  onDelete={deleteEntry}
+                />
+              </div>
+            ) : null}
+            {dayChanged ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setOpen(false);
+                  onResetDay();
+                }}
+              >
+                <Undo2 />
+                Wieder den Wochenstundenplan verwenden
+              </Button>
+            ) : null}
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={(e) => {
+                e.preventDefault();
+                setOpen(false);
+                onDelete();
+              }}
+            >
+              <Trash2 />
+              Block an diesem Tag entfernen
+            </Button>
           </div>
-          <BlockPeople people={people} />
-          <FillDeviationLines fills={fills} />
-          <PersonMissingLines people={people} />
-          <UnassignedLine spans={unassigned} />
-          {entries.length > 0 ? (
-            <div className="border-t pt-2">
-              <EntryList entries={entries} />
-            </div>
-          ) : null}
-          <Button
-            variant="destructive"
-            size="sm"
-            onClick={(e) => {
-              e.preventDefault();
-              setOpen(false);
-              onDelete();
-            }}
-          >
-            <Trash2 />
-            Block an diesem Tag entfernen
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
+/**
+ * A block of the weekly Stundenplan that the date's own Stundenplan leaves
+ * out, entirely or in part: drawn faint and dashed behind the day's blocks,
+ * with "Wieder hinzufügen" (the weekly Stundenplan applies to the date
+ * again) where it is missing. Replaces "Zurücksetzen" (decided 2026-12-24).
+ */
+export function ScheduleGhostBox({
+  ghost,
+  onRestore,
+}: {
+  ghost: ScheduleGhost;
+  onRestore: () => void;
+}) {
+  const ref = useHideClipped<HTMLDivElement>();
+  const s0 = toMin(ghost.start);
+  const length = toMin(ghost.end) - s0;
+  const first = ghost.missing[0];
+  const label = `Wochenstundenplan ${ghost.start}–${ghost.end}: an diesem Tag ${ghost.missing.map((m) => `${m.start}–${m.end}`).join(", ")} nicht im Stundenplan – wieder hinzufügen`;
+  return (
+    <div
+      ref={ref}
+      className={cn("pointer-events-none absolute z-0 rounded", GHOST_FRAME)}
+      style={slotStyle({
+        ...ghostEvent,
+        startHour: clampHours(timeToHours(ghost.start)),
+        endHour: clampHours(timeToHours(ghost.end)),
+      })}
+    >
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        className="pointer-events-auto absolute inset-x-0 flex items-start gap-0.5 overflow-hidden px-1 text-[10px] text-sky-900 hover:bg-sky-500/10 dark:text-sky-200"
+        style={{
+          top: `${((toMin(first.start) - s0) / length) * 100}%`,
+          height: `${((toMin(first.end) - toMin(first.start)) / length) * 100}%`,
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={onRestore}
+      >
+        <Undo2
+          aria-hidden
+          className="mt-0.5 size-3 shrink-0"
+        />
+        <span
+          {...FIT_PART}
+          className="whitespace-nowrap"
+        >
+          Wieder hinzufügen
+        </span>
+      </button>
+    </div>
+  );
+}
+
+const ghostEvent: PositionedEvent = {
+  id: "ghost",
+  layer: "schedule",
+  weekday: 0,
+  startHour: 0,
+  endHour: 0,
+  label: "",
+  col: 0,
+  cols: 1,
+};
+
+/** "Schulbegleiter krank, ohne Vertretung: 08:00–10:00 Uhr". */
+export function SickOpenLine({ spans }: { spans: Span[] }) {
+  if (spans.length === 0) return null;
+  return (
+    <div className="text-xs font-medium text-stone-800 dark:text-stone-200">
+      Schulbegleiter krank, ohne Vertretung:{" "}
+      <span className="tabular-nums">
+        {spans.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
+      </span>
+    </div>
   );
 }
 

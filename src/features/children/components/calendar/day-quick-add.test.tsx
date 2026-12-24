@@ -15,6 +15,7 @@ import type {
   SerializedSchedule,
   SerializedVertretung,
 } from "../../serialize";
+import type { Unplaced } from "../../child-day";
 
 // The "+" menu and the chips in a day of the admin week calendar: Zuweisung,
 // Vertretung and sick day of one child on one day. The calendar passes the
@@ -47,6 +48,13 @@ const actions = vi.hoisted(() => ({
         profileId: string,
         date: string,
       ) => Promise<ActionResult<string[]>>
+    >(),
+  listPlanVersionsFromAction:
+    vi.fn<
+      (
+        childId: string,
+        validFrom: string,
+      ) => Promise<ActionResult<{ weekday: number; validFrom: string }[]>>
     >(),
   createVertretungAction:
     vi.fn<
@@ -130,17 +138,44 @@ function renderDay(
     daySchedules?: SerializedSchedule[];
     sickUserIds?: Set<string>;
     schoolAssistantOptions?: SchoolAssistantOption[];
+    /**
+     * What has no place in a block, as the calendar works it out; left out,
+     * every Zuweisung and Vertretung of the day (each then has its chip).
+     */
+    unplaced?: Unplaced;
   } = {},
 ) {
   const onChanged = vi.fn();
   const user = userEvent.setup();
+  const hasPlan = data.hasPlan ?? (data.daySchedules ?? []).length > 0;
+  const lessons = hasPlan
+    ? (data.daySchedules ?? []).map((b) => ({
+        start: b.startTime,
+        end: b.endTime,
+      }))
+    : null;
+  const unplaced: Unplaced = data.unplaced ?? {
+    assignments: (data.assignments ?? []).map((a) => ({
+      ...a,
+      reason: "außerhalb des Stundenplans",
+    })),
+    vertretungen: (data.vertretungen ?? []).map((v) => ({
+      ...v,
+      reason: "kein Stundenplan",
+      empty: false,
+    })),
+  };
   const day = (absence: SerializedAbsence | null) => (
     <DayQuickAddSection
       isoDate={DATE}
       childId={CHILD_ID}
+      childName="Testkind Eins"
+      lessons={{ day: lessons, weekly: lessons }}
+      unplaced={unplaced}
+      entries={[]}
       assignments={data.assignments ?? []}
       weeklyAssignments={data.weeklyAssignments ?? data.assignments ?? []}
-      hasPlan={data.hasPlan ?? (data.daySchedules ?? []).length > 0}
+      hasPlan={hasPlan}
       absence={absence}
       vertretungen={data.vertretungen ?? []}
       daySchedules={data.daySchedules ?? []}
@@ -192,13 +227,19 @@ function vertretungBlock(
   };
 }
 
-/** The remove button of the chip that shows `label`. */
-function removeButton(label: string) {
-  const chip = screen.getByText(label).closest<HTMLElement>("[title]")!;
-  return within(chip).getByRole("button", {
-    name: "Entfernen",
+/** The chip of a Zuweisung window without a place in a block. */
+const assignmentChip = (name: string, times: string) =>
+  screen.getByRole("button", {
+    name: new RegExp(`^Zuweisung ${name}, ${times}`),
   });
-}
+
+/** The chip of a Vertretung without a place in a block. */
+const vertretungChip = (replaced: string, times = "") =>
+  screen.getByRole("button", {
+    name: new RegExp(
+      `^Vertretung: Testperson Zwei vertritt ${replaced}${times ? ` – ${times}` : ""}`,
+    ),
+  });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -210,6 +251,7 @@ beforeEach(() => {
     ok: true,
     data: [],
   });
+  actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
 });
 
 afterEach(() => {
@@ -400,71 +442,203 @@ describe("DayQuickAddSection", () => {
       );
     });
 
-    it("says when the server cut the times down to the Stundenplan", async () => {
-      actions.changeAssignmentAction.mockResolvedValueOnce({
-        ok: true,
-        data: {
-          success: true,
-          trimmed: true,
-          effective: [{ start: "08:00", end: "09:00" }],
-        },
-      } as Ok);
-      const { user } = renderDay();
+    describe("beyond the Stundenplan", () => {
+      // The day's Stundenplan is 08–12; the admin enters 07–09.
+      const daySchedules = [
+        { id: "s1", weekday: WEEKDAY, startTime: "08:00", endTime: "12:00" },
+      ];
+      const QUESTION =
+        "Der Stundenplan von Testkind Eins an diesem Tag: 08:00–12:00. Die Zuweisung reicht darüber hinaus (07:00–08:00 Uhr).";
 
-      await choose(user, "Zuweisung");
-      await pick(user, "Testperson Eins");
-      const form = await assignmentForm("Neue Zuweisung");
-      await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
-      fireEvent.change(form.getByLabelText("Von"), {
-        target: { value: "07:00" },
-      });
-      fireEvent.change(form.getByLabelText("Bis"), {
-        target: { value: "09:00" },
-      });
-      await user.click(form.getByRole("button", { name: "Anlegen" }));
+      async function enter(
+        user: ReturnType<typeof userEvent.setup>,
+        from: string,
+        to: string,
+      ) {
+        await choose(user, "Zuweisung");
+        await pick(user, "Testperson Eins");
+        const form = await assignmentForm("Neue Zuweisung");
+        await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
+        fireEvent.change(form.getByLabelText("Von"), {
+          target: { value: from },
+        });
+        fireEvent.change(form.getByLabelText("Bis"), {
+          target: { value: to },
+        });
+        return form;
+      }
 
-      await waitFor(() =>
-        expect(toast.info).toHaveBeenCalledWith(
-          "Zuweisung auf den Stundenplan gekürzt.",
-          { description: "Gilt 08:00–09:00." },
-        ),
+      it("asks before saving, and saves nothing until answered", async () => {
+        const { user, onChanged } = renderDay({ daySchedules });
+        const form = await enter(user, "07:00", "09:00");
+
+        expect(form.getByText(QUESTION)).toBeInTheDocument();
+        await user.click(form.getByRole("button", { name: "Anlegen" }));
+
+        expect(
+          form.getByText("Bitte wählen, ob der Stundenplan mit geändert wird."),
+        ).toBeInTheDocument();
+        expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
+        expect(onChanged).not.toHaveBeenCalled();
+      });
+
+      it("saves the Stundenplan with it once the admin says yes, and says so", async () => {
+        actions.changeAssignmentAction.mockResolvedValueOnce({
+          ok: true,
+          data: { success: true, scheduleExtended: true },
+        } as Ok);
+        const { user, onChanged } = renderDay({ daySchedules });
+        const form = await enter(user, "07:00", "09:00");
+
+        await user.click(
+          form.getByRole("radio", {
+            name: "Ja, Stundenplan für diesen Tag auch auf 07:00–12:00 ändern",
+          }),
+        );
+        await user.click(form.getByRole("button", { name: "Anlegen" }));
+
+        expect(actions.changeAssignmentAction).toHaveBeenCalledWith({
+          childId: CHILD_ID,
+          profileId: "profile-1",
+          date: DATE,
+          scope: "day",
+          blocks: [{ startTime: "07:00", endTime: "09:00" }],
+          extendSchedule: true,
+        });
+        await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+        expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.", {
+          description:
+            "Nur am 22.10.2026 – andere Tage bleiben unverändert. Der Stundenplan wurde mit geändert.",
+        });
+      });
+
+      it("keeps the Zuweisung within the Stundenplan when the admin says no, and says what is saved", async () => {
+        const { user } = renderDay({ daySchedules });
+        const form = await enter(user, "07:00", "09:00");
+
+        await user.click(
+          form.getByRole("radio", {
+            name: "Nein, nur innerhalb des Stundenplans zuweisen: 08:00–09:00",
+          }),
+        );
+        await user.click(form.getByRole("button", { name: "Anlegen" }));
+
+        expect(actions.changeAssignmentAction).toHaveBeenCalledWith(
+          expect.objectContaining({
+            blocks: [{ startTime: "08:00", endTime: "09:00" }],
+            extendSchedule: undefined,
+          }),
+        );
+      });
+
+      it("saves nothing when no time stays within the Stundenplan", async () => {
+        const { user } = renderDay({ daySchedules });
+        const form = await enter(user, "13:00", "14:00");
+
+        await user.click(
+          form.getByRole("radio", {
+            name: "Nein – dann bleibt keine Zeit zum Zuweisen",
+          }),
+        );
+        await user.click(form.getByRole("button", { name: "Anlegen" }));
+
+        expect(
+          form.getByText(
+            "Innerhalb des Stundenplans bleibt keine Zeit. Bitte die Zeit ändern.",
+          ),
+        ).toBeInTheDocument();
+        expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
+      });
+
+      it("asks about the weekly Stundenplan from the date on, names the later Stundenplan it replaces, and forgets the answer when the times change", async () => {
+        actions.listPlanVersionsFromAction.mockResolvedValue({
+          ok: true,
+          data: [
+            { weekday: WEEKDAY, validFrom: DATE },
+            { weekday: WEEKDAY, validFrom: "2026-11-05" },
+            { weekday: 0, validFrom: "2026-11-02" },
+          ],
+        });
+        const { user } = renderDay({ daySchedules });
+        const form = await enter(user, "07:00", "09:00");
+        await user.click(
+          form.getByRole("radio", { name: /^Ja, Stundenplan für diesen Tag/ }),
+        );
+
+        await user.click(form.getByRole("radio", { name: /Ab diesem Datum/ }));
+        expect(
+          form.getByText(
+            "Der Stundenplan von Testkind Eins donnerstags ab 22.10.2026: 08:00–12:00. Die Zuweisung reicht darüber hinaus (07:00–08:00 Uhr).",
+          ),
+        ).toBeInTheDocument();
+        const yes = form.getByRole("radio", {
+          name: "Ja, Stundenplan ab diesem Datum auch auf 07:00–12:00 ändern",
+        });
+        expect(yes).not.toBeChecked();
+
+        await user.click(yes);
+        expect(
+          await form.findByText(
+            "Ersetzt auch die geplante Stundenplan-Änderung ab 05.11.2026.",
+          ),
+        ).toBeInTheDocument();
+        expect(actions.listPlanVersionsFromAction).toHaveBeenCalledWith(
+          CHILD_ID,
+          DATE,
+        );
+        fireEvent.change(form.getByLabelText("Von"), {
+          target: { value: "06:30" },
+        });
+        expect(
+          form.getByRole("radio", {
+            name: "Ja, Stundenplan ab diesem Datum auch auf 06:30–12:00 ändern",
+          }),
+        ).not.toBeChecked();
+      });
+
+      it("asks nothing when the times fit the Stundenplan", async () => {
+        const { user } = renderDay({ daySchedules });
+        const form = await enter(user, "09:00", "10:00");
+
+        expect(form.queryByText(/reicht darüber hinaus/)).toBeNull();
+        await user.click(form.getByRole("button", { name: "Anlegen" }));
+
+        await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+        expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.", {
+          description: "Nur am 22.10.2026 – andere Tage bleiben unverändert.",
+        });
+      });
+    });
+
+    it("lists only the windows without a place in a block, with the reason", () => {
+      const outside = slot(
+        "a1",
+        "profile-1",
+        "Testperson Eins",
+        "14:00",
+        "15:00",
       );
-      expect(toast.success).toHaveBeenCalledTimes(1);
-    });
-
-    it("says nothing more when nothing was cut", async () => {
-      const { user } = renderDay();
-
-      await choose(user, "Zuweisung");
-      await pick(user, "Testperson Eins");
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-
-      await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
-      expect(toast.info).not.toHaveBeenCalled();
-    });
-
-    it("greys out a window with no time in the day's Stundenplan", () => {
       renderDay({
         assignments: [
-          slot("a1", "profile-1", "Testperson Eins", "14:00", "15:00"),
+          outside,
           slot("a2", "profile-2", "Testperson Zwei", "08:00", "10:00"),
         ],
         daySchedules: [
           { id: "s1", weekday: WEEKDAY, startTime: "08:00", endTime: "12:00" },
         ],
+        unplaced: {
+          assignments: [{ ...outside, reason: "außerhalb des Stundenplans" }],
+          vertretungen: [],
+        },
       });
 
-      const outside = screen.getByRole("button", {
-        name: "Testperson Eins 14:00–15:00",
-      });
-      expect(outside).toHaveAttribute(
+      expect(assignmentChip("Testperson Eins", "14:00–15:00")).toHaveAttribute(
         "title",
-        "Testperson Eins, 14:00–15:00 – außerhalb des Stundenplans",
+        "Zuweisung Testperson Eins, 14:00–15:00 – außerhalb des Stundenplans",
       );
-      expect(outside).toHaveClass("text-muted-foreground/60");
       expect(
-        screen.getByRole("button", { name: "Testperson Zwei 08:00–10:00" }),
-      ).not.toHaveClass("text-muted-foreground/60");
+        screen.queryByRole("button", { name: /Testperson Zwei/ }),
+      ).toBeNull();
     });
 
     it("offers “Ab diesem Datum” for a past day too, and says what that changes", async () => {
@@ -514,7 +688,7 @@ describe("DayQuickAddSection", () => {
       expect(onChanged).not.toHaveBeenCalled();
     });
 
-    it("shows each window on its chip, with its times unless it is the whole day", () => {
+    it("shows each chip with its times unless it is the whole day, and names why it has no place in a block", () => {
       renderDay({
         assignments: [
           slot("a1", "profile-1", "Testperson Eins", null, null),
@@ -522,14 +696,17 @@ describe("DayQuickAddSection", () => {
         ],
       });
 
-      expect(
-        screen.getByRole("button", { name: "Testperson Eins" }),
-      ).toHaveAttribute("title", "Testperson Eins, Ganzer Tag");
-      expect(
-        screen.getByRole("button", { name: "Testperson Zwei 10:00–12:00" }),
-      ).toHaveAttribute(
+      expect(screen.getByText("Testperson Eins")).toBeInTheDocument();
+      expect(assignmentChip("Testperson Eins", "Ganzer Tag")).toHaveAttribute(
         "title",
-        "Testperson Zwei, 10:00–12:00 – nur an diesem Tag",
+        "Zuweisung Testperson Eins, Ganzer Tag – außerhalb des Stundenplans",
+      );
+      expect(
+        screen.getByText("Testperson Zwei 10:00–12:00"),
+      ).toBeInTheDocument();
+      expect(assignmentChip("Testperson Zwei", "10:00–12:00")).toHaveAttribute(
+        "title",
+        "Zuweisung Testperson Zwei, 10:00–12:00 – außerhalb des Stundenplans – nur an diesem Tag",
       );
     });
 
@@ -541,10 +718,10 @@ describe("DayQuickAddSection", () => {
         ],
       });
 
-      await user.click(
-        screen.getByRole("button", { name: "Testperson Eins 08:00–10:00" }),
+      await user.click(assignmentChip("Testperson Eins", "08:00–10:00"));
+      const form = await assignmentForm(
+        "Zuweisung bearbeiten · Testperson Eins",
       );
-      const form = await assignmentForm("Zuweisung Testperson Eins");
       expect(form.queryByRole("combobox")).toBeNull();
       expect(form.getByLabelText("Von")).toHaveValue("08:00");
       fireEvent.change(form.getByLabelText("Bis"), {
@@ -574,10 +751,10 @@ describe("DayQuickAddSection", () => {
         ],
       });
 
-      await user.click(
-        screen.getByRole("button", { name: "Testperson Eins 11:00–12:00" }),
+      await user.click(assignmentChip("Testperson Eins", "11:00–12:00"));
+      const form = await assignmentForm(
+        "Zuweisung bearbeiten · Testperson Eins",
       );
-      const form = await assignmentForm("Zuweisung Testperson Eins");
       await user.click(form.getByRole("button", { name: "Entfernen" }));
 
       expect(actions.changeAssignmentAction).toHaveBeenCalledWith({
@@ -604,10 +781,10 @@ describe("DayQuickAddSection", () => {
         ],
       });
 
-      await user.click(
-        screen.getByRole("button", { name: "Testperson Eins 08:00–10:00" }),
+      await user.click(assignmentChip("Testperson Eins", "08:00–10:00"));
+      const form = await assignmentForm(
+        "Zuweisung bearbeiten · Testperson Eins",
       );
-      const form = await assignmentForm("Zuweisung Testperson Eins");
       await user.click(form.getByRole("button", { name: "Speichern" }));
 
       expect(
@@ -625,22 +802,21 @@ describe("DayQuickAddSection", () => {
         ],
       });
 
-      await user.click(
-        screen.getByRole("button", { name: "Testperson Eins 08:00–10:00" }),
-      );
+      await user.click(assignmentChip("Testperson Eins", "08:00–10:00"));
       expect(
-        (await assignmentForm("Zuweisung Testperson Eins")).queryByRole(
-          "button",
-          { name: "Zurücksetzen" },
-        ),
+        (
+          await assignmentForm("Zuweisung bearbeiten · Testperson Eins")
+        ).queryByRole("button", { name: "Wieder den Wochenplan verwenden" }),
       ).toBeNull();
       await user.keyboard("{Escape}");
 
-      await user.click(
-        screen.getByRole("button", { name: "Testperson Zwei 10:00–12:00" }),
+      await user.click(assignmentChip("Testperson Zwei", "10:00–12:00"));
+      const form = await assignmentForm(
+        "Zuweisung bearbeiten · Testperson Zwei",
       );
-      const form = await assignmentForm("Zuweisung Testperson Zwei");
-      await user.click(form.getByRole("button", { name: "Zurücksetzen" }));
+      await user.click(
+        form.getByRole("button", { name: "Wieder den Wochenplan verwenden" }),
+      );
 
       expect(actions.resetAssignmentDayAction).toHaveBeenCalledWith(
         CHILD_ID,
@@ -877,57 +1053,52 @@ describe("DayQuickAddSection", () => {
       expect(onChanged).not.toHaveBeenCalled();
     });
 
-    it("shows one chip per Vertretung and strikes through only the replaced Schulbegleiter", () => {
+    it("shows a Vertretung without a place in a block as a chip, with whom it replaces", () => {
       renderDay({
         assignments: assigned,
         vertretungen: [vertretungBlock()],
       });
 
+      expect(vertretungChip("Testperson Eins")).toHaveAttribute(
+        "title",
+        "Vertretung: Testperson Zwei vertritt Testperson Eins – kein Stundenplan",
+      );
       expect(
-        within(
-          screen.getByRole("button", { name: "Testperson Eins" }),
-        ).getByText("Testperson Eins"),
-      ).toHaveClass("line-through");
-      expect(
-        within(
-          screen.getByRole("button", { name: "Testperson Drei 10:00–12:00" }),
-        ).getByText("Testperson Drei 10:00–12:00"),
+        within(vertretungChip("Testperson Eins")).getByText("Testperson Zwei"),
       ).not.toHaveClass("line-through");
-      expect(
-        screen.getByTitle("Testperson Zwei vertritt Testperson Eins"),
-      ).toBeInTheDocument();
     });
 
-    it("shows a sick Schulbegleiter once: red, struck through, still to be changed", async () => {
+    it("shows a sick Schulbegleiter's chip in warm grey, still to be changed", async () => {
       const sick = { ...assigned[0], userId: "user-sick" };
       const { user } = renderDay({
         assignments: [sick, ...assigned.slice(1)],
         sickUserIds: new Set(["user-sick"]),
       });
 
-      const name = screen.getByText(sick.userName);
-      expect(name).toHaveClass("line-through");
-      const chip = screen.getByRole("button", {
-        name: `${sick.userName} krank`,
-      });
-      expect(chip).toHaveClass("bg-red-500/15");
-      expect(screen.getAllByText("krank")).toHaveLength(1);
+      const chip = assignmentChip("Testperson Eins", "Ganzer Tag");
+      expect(chip).toHaveAttribute(
+        "title",
+        "Zuweisung Testperson Eins, Ganzer Tag – außerhalb des Stundenplans – Schulbegleiter krank",
+      );
+      expect(chip).toHaveClass("bg-stone-400/30");
+      expect(assignmentChip("Testperson Drei", "10:00–12:00")).not.toHaveClass(
+        "bg-stone-400/30",
+      );
 
       await user.click(chip);
       expect(await screen.findByRole("dialog")).toBeInTheDocument();
     });
 
-    it("shows a sick substitute in red and struck through as well", () => {
+    it("shows a sick substitute's chip in warm grey as well", () => {
       renderDay({
         assignments: assigned,
         vertretungen: [{ ...vertretungBlock(), substituteUserId: "user-sick" }],
         sickUserIds: new Set(["user-sick"]),
       });
 
-      expect(screen.getByText("Testperson Zwei")).toHaveClass("line-through");
       expect(
         screen.getByTitle(/Testperson Zwei ist krank gemeldet/),
-      ).toHaveClass("bg-red-500/15");
+      ).toHaveClass("bg-stone-400/30");
     });
 
     // Clara 08–10 and Dan 10–12 may share a day.
@@ -937,9 +1108,9 @@ describe("DayQuickAddSection", () => {
         daySchedules: [schedule("08:00", "12:00")],
         vertretungen: [vertretungBlock("08:00", "10:00")],
       });
-      expect(screen.getByTitle(/Testperson Eins, Ganzer Tag/)).toHaveAttribute(
+      expect(assignmentChip("Testperson Eins", "Ganzer Tag")).toHaveAttribute(
         "title",
-        "Testperson Eins, Ganzer Tag – vertreten 08:00–10:00",
+        "Zuweisung Testperson Eins, Ganzer Tag – außerhalb des Stundenplans – vertreten 08:00–10:00",
       );
 
       await choose(user, "Vertretung");
@@ -975,23 +1146,34 @@ describe("DayQuickAddSection", () => {
     });
 
     it("greys out a Vertretung with nothing left to cover, and says so", async () => {
+      const empty = vertretungBlock(null, null, {
+        id: "profile-3",
+        name: "Testperson Drei",
+      });
       const { user } = renderDay({
         assignments: assigned,
         daySchedules: [schedule("13:00", "15:00")],
-        vertretungen: [
-          vertretungBlock(null, null, {
-            id: "profile-3",
-            name: "Testperson Drei",
-          }),
-        ],
+        vertretungen: [empty],
+        unplaced: {
+          assignments: [],
+          vertretungen: [
+            {
+              ...empty,
+              reason: "an diesem Tag gibt es nichts zu vertreten",
+              empty: true,
+            },
+          ],
+        },
       });
 
-      expect(
-        screen.getByTitle(
-          "Testperson Zwei vertritt Testperson Drei – an diesem Tag gibt es nichts zu vertreten",
-        ),
-      ).toHaveClass("text-muted-foreground/60");
-      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      const chip = screen.getByTitle(
+        "Vertretung: Testperson Zwei vertritt Testperson Drei – an diesem Tag gibt es nichts zu vertreten",
+      );
+      expect(chip).toHaveClass("text-muted-foreground");
+      expect(within(chip).getByText("Testperson Zwei")).toHaveClass(
+        "line-through",
+      );
+      await user.click(chip);
       expect(
         await screen.findByText(
           "An diesem Tag gibt es nichts mehr zu vertreten.",
@@ -1008,9 +1190,7 @@ describe("DayQuickAddSection", () => {
         ],
       });
 
-      await user.click(
-        screen.getByRole("button", { name: "Testperson Zwei 11:00–13:00" }),
-      );
+      await user.click(vertretungChip("Testperson Eins", "11:00–13:00"));
       expect(
         await screen.findByText("Vertretung bearbeiten"),
       ).toBeInTheDocument();
@@ -1041,7 +1221,7 @@ describe("DayQuickAddSection", () => {
         vertretungen: [vertretungBlock()],
       });
 
-      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await user.click(vertretungChip("Testperson Eins"));
       await screen.findByText("Vertretung bearbeiten");
       const field = screen.getByRole("combobox");
       expect(field).toHaveTextContent("Testperson Zwei");
@@ -1078,7 +1258,7 @@ describe("DayQuickAddSection", () => {
         error: "Vertretung nicht gefunden.",
       });
 
-      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await user.click(vertretungChip("Testperson Eins"));
       await user.click(
         await screen.findByRole("button", { name: "Speichern" }),
       );
@@ -1096,7 +1276,7 @@ describe("DayQuickAddSection", () => {
         vertretungen: [vertretungBlock()],
       });
 
-      await user.click(screen.getByRole("button", { name: "Testperson Zwei" }));
+      await user.click(vertretungChip("Testperson Eins"));
       await user.click(await screen.findByRole("button", { name: "Löschen" }));
 
       expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
@@ -1159,7 +1339,7 @@ describe("DayQuickAddSection", () => {
       date: DATE,
       note: "Fieber",
     };
-    const EDIT = "Krank – Notiz bearbeiten (Donnerstag, 22.10.)";
+    const EDIT = "Kind krank – Notiz bearbeiten (Donnerstag, 22.10.)";
     const DELETE = "Krankheitstag löschen (Donnerstag, 22.10.)";
     const CHANGED_SINCE =
       "Die Notiz wurde inzwischen geändert. Bitte die Ansicht neu laden.";
@@ -1169,11 +1349,11 @@ describe("DayQuickAddSection", () => {
       return screen.findByRole("dialog", { name: "Notiz bearbeiten" });
     }
 
-    it("opens the note from the Krank label, and names both buttons with the day", async () => {
+    it("opens the note from the Kind krank label, and names both buttons with the day", async () => {
       const { user } = renderDay({ absence: sickDay });
 
       const label = screen.getByRole("button", { name: EDIT });
-      expect(label).toHaveTextContent("Krank");
+      expect(label).toHaveTextContent("Kind krank");
       expect(screen.getByRole("button", { name: DELETE })).toBeInTheDocument();
       // Two separate controls, not one inside the other.
       expect(label).not.toContainElement(
@@ -1428,82 +1608,6 @@ describe("DayQuickAddSection", () => {
       expect(action).not.toHaveBeenCalled();
     }
     expect(onChanged).not.toHaveBeenCalled();
-  });
-
-  describe("removing", () => {
-    const assignment: SerializedAssignment = {
-      id: "assignment-1",
-      profileId: "profile-1",
-      userId: null,
-      userName: "Testperson Eins",
-      weekday: WEEKDAY,
-      startTime: null,
-      endTime: null,
-      source: "plan",
-    };
-    const absence: SerializedAbsence = {
-      id: "absence-1",
-      version: "2026-10-01T08:00:00.000Z",
-      date: DATE,
-      note: null,
-    };
-
-    it.each([
-      [
-        "a Vertretung",
-        "Testperson Zwei",
-        () =>
-          expect(actions.deleteVertretungAction).toHaveBeenCalledWith(
-            "vertretung-profile-1-whole",
-          ),
-        "Vertretung entfernt.",
-      ],
-    ])("removes %s", async (_name, label, expectCall, message) => {
-      const { user, onChanged } = renderDay({
-        assignments: [assignment],
-        absence,
-        vertretungen: [vertretungBlock()],
-      });
-
-      await user.click(removeButton(label));
-
-      expectCall();
-      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-      expect(toast.success).toHaveBeenCalledWith(message);
-      expect(
-        [actions.deleteAbsenceAction, actions.deleteVertretungAction].reduce(
-          (calls, action) => calls + action.mock.calls.length,
-          0,
-        ),
-      ).toBe(1);
-    });
-
-    it.each([
-      ["a Vertretung", "Testperson Zwei", actions.deleteVertretungAction],
-    ])(
-      "shows the server's refusal to remove %s and reports no change",
-      async (_name, label, action) => {
-        const { user, onChanged } = renderDay({
-          assignments: [assignment],
-          absence,
-          vertretungen: [vertretungBlock()],
-        });
-        (
-          action as (typeof actions)["deleteAbsenceAction"]
-        ).mockResolvedValueOnce({
-          ok: false,
-          error: "Schon gelöscht.",
-        });
-
-        await user.click(removeButton(label));
-
-        await waitFor(() =>
-          expect(toast.error).toHaveBeenCalledWith("Schon gelöscht."),
-        );
-        expect(toast.success).not.toHaveBeenCalled();
-        expect(onChanged).not.toHaveBeenCalled();
-      },
-    );
   });
 });
 

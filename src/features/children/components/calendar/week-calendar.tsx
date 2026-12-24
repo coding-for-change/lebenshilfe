@@ -38,13 +38,18 @@ import { formatDate } from "@/lib/utils";
 import { EventCreateForm } from "./event-create-dialog";
 import {
   CalendarLegend,
+  DayChip,
   DayNumber,
   NowLine,
   EntryOnlyBox,
   TINT_COLUMN,
   TINT_HEADER,
 } from "@/components/calendar/plan-boxes";
-import { PlanBlockBox } from "./plan-block-box";
+import { PlanBlockBox, ScheduleGhostBox } from "./plan-block-box";
+import type { DayContext } from "./block-sections";
+import { useDeleteEntry } from "./use-delete-entry";
+import { formLessons, weeklyBlocksOn } from "../../day-lessons";
+import { holidayTitle } from "@/components/calendar/holiday-title";
 import { buildChildDay, type ExtraBox, type PlanBox } from "../../child-day";
 import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
@@ -231,6 +236,8 @@ export function KinderWeekCalendar({
     }
   }
 
+  const deleteEntry = useDeleteEntry(onChanged);
+
   async function resetDay(weekday: number) {
     const { date } = dayPlans[weekday];
     try {
@@ -309,7 +316,13 @@ export function KinderWeekCalendar({
       dayPlans.map((plan, weekday) => {
         const view = buildChildDay({
           blocks: plan.blocks,
+          weeklyBlocks:
+            plan.source === "day"
+              ? weeklyBlocksOn(schedulePlans, plan.date)
+              : null,
+          hasPlan: hasStundenplan(plan),
           assignments: assignmentsByWeekday.get(weekday) ?? [],
+          weeklyAssignments: weeklyAssignmentsOn(assignmentSources, plan.date),
           vertretungen: vertretungenByDate.get(plan.date) ?? [],
           entries: workEventsByDate.get(plan.date) ?? [],
           sickUserIds: sickByDate.get(plan.date) ?? new Set(),
@@ -350,6 +363,8 @@ export function KinderWeekCalendar({
       }),
     [
       dayPlans,
+      schedulePlans,
+      assignmentSources,
       assignmentsByWeekday,
       vertretungenByDate,
       workEventsByDate,
@@ -361,6 +376,23 @@ export function KinderWeekCalendar({
       nowMin,
     ],
   );
+
+  /** What the forms of a column's day need (see DayContext). */
+  const contextOf = (weekday: number): DayContext => {
+    const date = weekDates[weekday];
+    return {
+      childId,
+      childName: childLabel,
+      isoDate: date,
+      lessons: formLessons(schedulePlans, dayPlans[weekday]),
+      assignments: assignmentsByWeekday.get(weekday) ?? [],
+      weeklyAssignments: weeklyAssignmentsOn(assignmentSources, date),
+      vertretungen: vertretungenByDate.get(date) ?? [],
+      entries: dayViews[weekday].view.entries,
+      schoolAssistantOptions,
+      onChanged,
+    };
+  };
 
   // Seven calendar days, not 7 × 24 hours: see week-utils.ts.
   const goPrevWeek = () => setWeekStart((w) => addDays(w, -7));
@@ -537,40 +569,22 @@ export function KinderWeekCalendar({
                     today={isToday}
                   />
                   {dayHoliday ? (
-                    <div
-                      className="w-full truncate rounded bg-emerald-700/20 px-1 py-0.5 text-center text-[10px] font-medium text-emerald-900"
-                      title={`${dayHoliday.name ?? "Schulferien"} · bis ${formatDate(dayHoliday.endDate)}`}
-                    >
-                      {dayHoliday.name ?? "Schulferien"}
-                    </div>
-                  ) : null}
-                  {/* A changed day is reset from a block's details; a day
-                      changed to no school has no block, so it is here. */}
-                  {dayPlan.source === "day" && dayPlan.blocks.length === 0 ? (
-                    <div className="flex w-full items-center justify-between gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-1 py-0.5 text-[10px] text-sky-900 dark:text-sky-200">
-                      <span
-                        className="truncate font-medium"
-                        title="Der Stundenplan wurde nur für diesen Tag geändert."
-                      >
-                        Kein Unterricht · nur dieser Tag
-                      </span>
-                      <button
-                        type="button"
-                        className="shrink-0 underline-offset-2 hover:underline"
-                        title="Wieder den Wochenstundenplan verwenden"
-                        onClick={() => resetDay(weekday)}
-                      >
-                        Zurücksetzen
-                      </button>
-                    </div>
+                    <DayChip
+                      kind="holiday"
+                      title={holidayTitle(dayHoliday)}
+                    />
                   ) : null}
                   {dayHoliday ? null : (
                     <DayQuickAddSection
                       isoDate={isoDate}
                       childId={childId}
+                      childName={childLabel}
+                      lessons={formLessons(schedulePlans, dayPlan)}
                       assignments={dayAssignments}
                       absence={dayAbsence}
                       vertretungen={dayVertretungen}
+                      unplaced={dayViews[weekday].view.unplaced}
+                      entries={dayViews[weekday].view.entries}
                       weeklyAssignments={weeklyAssignmentsOn(
                         assignmentSources,
                         isoDate,
@@ -634,6 +648,13 @@ export function KinderWeekCalendar({
                   ))}
 
                   {dayPlans[weekday].date === todayIso ? <NowLine /> : null}
+                  {dayView.view.scheduleGhosts.map((ghost) => (
+                    <ScheduleGhostBox
+                      key={`ghost-${ghost.key}`}
+                      ghost={ghost}
+                      onRestore={() => resetDay(weekday)}
+                    />
+                  ))}
                   {dayView.items.map(({ ev, plan, extra }) =>
                     plan ? (
                       <PlanBlockBox
@@ -644,13 +665,16 @@ export function KinderWeekCalendar({
                         blockStart={plan.block.startTime}
                         blockEnd={plan.block.endTime}
                         fills={plan.fills}
+                        sections={plan.sections}
                         people={plan.people}
                         unassigned={plan.unassigned}
+                        sickOpen={plan.sickOpen}
                         alert={plan.alert}
                         dayChanged={dayPlans[weekday].source === "day"}
                         onResetDay={() => resetDay(weekday)}
                         vertretung={plan.coverers.some((c) => c.vertretung)}
                         entries={plan.entries}
+                        context={contextOf(weekday)}
                         onMove={(s, e) => handleMoveBlock(ev, s, e)}
                         onDelete={() => handleDeleteBlock(ev.id)}
                       />
@@ -665,6 +689,7 @@ export function KinderWeekCalendar({
                           ...new Set(extra.entries.map((e) => e.userName)),
                         ].join(", ")}
                         alert
+                        onDelete={deleteEntry}
                       />
                     ) : null,
                   )}
@@ -740,8 +765,10 @@ export function KinderWeekCalendar({
         <p className="text-xs text-muted-foreground">
           Tipp: Klicken und ziehen Sie in der Wochenansicht, um für{" "}
           <strong>{childLabel}</strong> an einem Tag einen Block hinzuzufügen.
-          Änderungen im Kalender gelten nur für diesen Tag; den Stundenplan für
-          alle Wochen ändern Sie unter „Wochenstundenplan“.
+          Ein Klick auf einen Abschnitt im Block öffnet „Zuweisung bearbeiten“,
+          ein Klick auf die Uhrzeit oben im Block den Stundenplan. Änderungen im
+          Kalender gelten nur für diesen Tag; den Stundenplan für alle Wochen
+          ändern Sie unter „Wochenstundenplan“.
         </p>
       </div>
 
@@ -749,6 +776,7 @@ export function KinderWeekCalendar({
       <div className="md:hidden">
         <CalendarMobileView
           childId={childId}
+          childName={childLabel}
           weekStart={weekStart}
           onPrevWeek={goPrevWeek}
           onNextWeek={goNextWeek}

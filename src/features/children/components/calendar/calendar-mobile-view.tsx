@@ -10,6 +10,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -30,11 +31,20 @@ import {
   type PlanVersion,
 } from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
-import { PersonMissingLines, UnassignedLine } from "./plan-block-box";
+import {
+  PersonMissingLines,
+  SickOpenLine,
+  UnassignedLine,
+} from "./plan-block-box";
+import { BlockSectionRow, type DayContext } from "./block-sections";
+import { useDeleteEntry } from "./use-delete-entry";
+import { formLessons, weeklyBlocksOn } from "../../day-lessons";
+import { holidayTitle } from "@/components/calendar/holiday-title";
 import { buildChildDay } from "../../child-day";
 import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
 import {
+  DayChip,
   DayNumber,
   DeviationAlert,
   FillDeviationLines,
@@ -42,6 +52,7 @@ import {
   EntryList,
   FILL_CLASSES,
   FillLayer,
+  GHOST_FRAME,
   PLAN_FRAME,
   TINT_HEADER,
   VERTRETUNG_MARK,
@@ -68,6 +79,7 @@ type SchoolAssistantOption = { id: string; name: string };
 
 type Props = {
   childId: string;
+  childName: string;
   /** Monday of the shown week, UTC midnight of its date (see week-utils.ts). */
   weekStart: Date;
   onPrevWeek: () => void;
@@ -104,6 +116,7 @@ type ScheduleSheetState =
  */
 export function CalendarMobileView({
   childId,
+  childName,
   weekStart,
   onPrevWeek,
   onNextWeek,
@@ -176,7 +189,7 @@ export function CalendarMobileView({
       if (dayPlans[wd].blocks.length) dots.push("bg-sky-500");
       if (assignmentsByWeekday.get(wd)?.length) dots.push("bg-primary");
       if (vertretungenByDate.get(iso)?.length) dots.push("bg-amber-500");
-      if (absencesByWeekday.get(wd)) dots.push("bg-red-500");
+      if (absencesByWeekday.get(wd)) dots.push("bg-pink-500");
       out.push(dots);
     }
     return out;
@@ -216,9 +229,16 @@ export function CalendarMobileView({
     holidays.find(
       (h) => selectedIso >= h.startDate && selectedIso <= h.endDate,
     ) ?? null;
+  const weeklyAssignments = weeklyAssignmentsOn(assignmentSources, selectedIso);
   const childDay = buildChildDay({
     blocks: dayPlan.blocks,
+    weeklyBlocks:
+      dayPlan.source === "day"
+        ? weeklyBlocksOn(schedulePlans, selectedIso)
+        : null,
+    hasPlan: hasStundenplan(dayPlan),
     assignments: dayAssignments,
+    weeklyAssignments,
     vertretungen: dayVertretungen,
     entries: workEventsByDate.get(selectedIso) ?? [],
     sickUserIds: sickByDate.get(selectedIso) ?? new Set(),
@@ -229,6 +249,20 @@ export function CalendarMobileView({
       : 0,
   });
   const planBoxById = new Map(childDay.planBoxes.map((p) => [p.block.id, p]));
+  const lessons = formLessons(schedulePlans, dayPlan);
+  const context: DayContext = {
+    childId,
+    childName,
+    isoDate: selectedIso,
+    lessons,
+    assignments: dayAssignments,
+    weeklyAssignments,
+    vertretungen: dayVertretungen,
+    entries: childDay.entries,
+    schoolAssistantOptions,
+    onChanged,
+  };
+  const deleteEntry = useDeleteEntry(onChanged);
 
   return (
     <div className="flex flex-col gap-3">
@@ -302,11 +336,20 @@ export function CalendarMobileView({
         })}
       </div>
 
-      <div className="text-sm font-semibold">
-        {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold">
+          {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
+        </span>
+        {dayHolidayEntry ? (
+          <DayChip
+            kind="holiday"
+            title={holidayTitle(dayHolidayEntry)}
+            className="w-auto"
+          />
+        ) : null}
       </div>
 
-      {/* Whole-day items: assignments, substitutions, sick days. None in
+      {/* The day: sick day, what has no place in a block, and "+". None in
           the holidays: nothing is planned then. */}
       {dayHolidayEntry ? null : (
         <section className="rounded-lg border p-3">
@@ -316,13 +359,14 @@ export function CalendarMobileView({
           <DayQuickAddSection
             isoDate={selectedIso}
             childId={childId}
+            childName={childName}
+            lessons={lessons}
             assignments={dayAssignments}
             absence={dayAbsence}
             vertretungen={dayVertretungen}
-            weeklyAssignments={weeklyAssignmentsOn(
-              assignmentSources,
-              selectedIso,
-            )}
+            unplaced={childDay.unplaced}
+            entries={childDay.entries}
+            weeklyAssignments={weeklyAssignments}
             daySchedules={daySchedules}
             hasPlan={hasStundenplan(dayPlan)}
             sickUserIds={sickByDate.get(selectedIso)}
@@ -365,7 +409,40 @@ export function CalendarMobileView({
             <Plus /> Block
           </Button>
         </div>
-        {dayPlan.source === "day" ? (
+        {/* The weekly Stundenplan where this date's leaves it out: faint,
+            with "Wieder hinzufügen" (decided 2026-12-24). */}
+        {childDay.scheduleGhosts.length > 0 ? (
+          <ul className="mb-2 flex flex-col gap-2">
+            {childDay.scheduleGhosts.map((g) => (
+              <li
+                key={g.key}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
+                  GHOST_FRAME,
+                )}
+              >
+                <span className="text-muted-foreground">
+                  Laut Wochenstundenplan{" "}
+                  <span className="tabular-nums">
+                    {g.start}–{g.end}
+                  </span>
+                  ; an diesem Tag nicht:{" "}
+                  <span className="tabular-nums">
+                    {g.missing.map((m) => `${m.start}–${m.end}`).join(", ")}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={resetDay}
+                >
+                  <Undo2 />
+                  Wieder hinzufügen
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : dayPlan.source === "day" ? (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-900 dark:text-sky-200">
             <span>Nur für diesen Tag geändert.</span>
             <button
@@ -373,7 +450,7 @@ export function CalendarMobileView({
               className="font-medium underline-offset-2 hover:underline"
               onClick={resetDay}
             >
-              Zurücksetzen
+              Wieder den Wochenstundenplan verwenden
             </button>
           </div>
         ) : null}
@@ -386,52 +463,68 @@ export function CalendarMobileView({
             {daySchedules.map((s) => {
               const box = planBoxById.get(s.id);
               return (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setScheduleSheet({ mode: "edit", schedule: s })
-                    }
-                    className={cn(
-                      "flex w-full gap-2 rounded-md border p-2 text-left transition-colors active:brightness-95",
-                      box ? PLAN_FRAME : "border-border text-muted-foreground",
-                      box?.coverers.some((c) => c.vertretung) &&
-                        VERTRETUNG_MARK,
-                    )}
+                <li
+                  key={s.id}
+                  className={cn(
+                    "flex gap-2 rounded-md border p-2",
+                    box ? PLAN_FRAME : "border-border text-muted-foreground",
+                    box?.coverers.some((c) => c.vertretung) && VERTRETUNG_MARK,
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
                   >
-                    <span
-                      aria-hidden
-                      className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
+                    {box ? (
+                      <FillLayer
+                        start={box.start}
+                        end={box.end}
+                        fills={box.fills}
+                      />
+                    ) : null}
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={`Stundenplan ${s.startTime}–${s.endTime} bearbeiten${box?.alert ? ", Abweichung" : ""}`}
+                      onClick={() =>
+                        setScheduleSheet({ mode: "edit", schedule: s })
+                      }
+                      className="flex items-center justify-between gap-2 text-left active:brightness-95"
                     >
-                      {box ? (
-                        <FillLayer
-                          start={box.start}
-                          end={box.end}
-                          fills={box.fills}
-                        />
-                      ) : null}
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col gap-1">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5">
-                          <span className="font-medium tabular-nums">
-                            {s.startTime}–{s.endTime}
-                          </span>
-                          {box?.alert ? <DeviationAlert /> : null}
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-medium tabular-nums">
+                          {s.startTime}–{s.endTime}
                         </span>
-                        <Pencil className="size-4 text-muted-foreground" />
+                        {box?.alert ? <DeviationAlert /> : null}
                       </span>
-                      {!box ? (
-                        <span className="text-xs">Kein Einsatz geplant</span>
-                      ) : box.coverers.length === 0 ? (
-                        <span className="text-xs">Keine Zuweisung</span>
-                      ) : null}
-                      {box ? <FillDeviationLines fills={box.fills} /> : null}
-                      {box ? <PersonMissingLines people={box.people} /> : null}
-                      {box ? <UnassignedLine spans={box.unassigned} /> : null}
-                      {box ? <EntryList entries={box.entries} /> : null}
-                    </span>
-                  </button>
+                      <Pencil className="size-4 text-muted-foreground" />
+                    </button>
+                    {!box ? (
+                      <span className="text-xs">Kein Einsatz geplant</span>
+                    ) : (
+                      <ul className="flex flex-col gap-1">
+                        {box.sections.map((section) => (
+                          <li key={section.key}>
+                            <BlockSectionRow
+                              section={section}
+                              context={context}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {box ? <FillDeviationLines fills={box.fills} /> : null}
+                    {box ? <PersonMissingLines people={box.people} /> : null}
+                    {box ? <UnassignedLine spans={box.unassigned} /> : null}
+                    {box ? <SickOpenLine spans={box.sickOpen} /> : null}
+                    {box ? (
+                      <EntryList
+                        entries={box.entries}
+                        onDelete={deleteEntry}
+                      />
+                    ) : null}
+                  </div>
                 </li>
               );
             })}
@@ -439,7 +532,7 @@ export function CalendarMobileView({
         )}
       </section>
 
-      {/* Recorded time outside the Stundenplan: transparent red. */}
+      {/* Recorded time outside the Stundenplan: Überstunden, violet. */}
       {childDay.extraBoxes.length > 0 ? (
         <section
           className={cn(
@@ -448,8 +541,8 @@ export function CalendarMobileView({
             ENTRY_ONLY_FRAME,
           )}
         >
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-red-700 dark:text-red-300">
-            Einträge ohne Stundenplan
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-violet-800 dark:text-violet-200">
+            Einträge ohne Stundenplan (Überstunden, +)
           </h4>
           <ul className="flex flex-col gap-2">
             {childDay.extraBoxes.map((x) => (
@@ -458,7 +551,10 @@ export function CalendarMobileView({
                   {x.start}–{x.end}
                   <DeviationAlert />
                 </div>
-                <EntryList entries={x.entries} />
+                <EntryList
+                  entries={x.entries}
+                  onDelete={deleteEntry}
+                />
               </li>
             ))}
           </ul>

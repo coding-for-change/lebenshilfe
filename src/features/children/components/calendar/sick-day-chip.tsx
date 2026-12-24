@@ -3,8 +3,9 @@ import { runAction } from "@/lib/run-action";
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { X } from "lucide-react";
+import { Thermometer, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { DAY_CHIPS } from "@/components/calendar/plan-boxes";
 import { cn } from "@/lib/utils";
 import { deleteAbsenceAction } from "../../actions";
 import type { SerializedAbsence } from "../../serialize";
@@ -18,8 +19,9 @@ type Props = {
 };
 
 /**
- * The day's sick day in the admin calendar. The "Krank" label opens
- * "Notiz bearbeiten", like a Vertretung's name opens its popover. The delete
+ * The day's sick day in the admin calendar, pink with a thermometer, "Kind
+ * krank" (decided 2026-12-24: told apart from a sick Schulbegleiter, who is
+ * warm grey). The label opens "Notiz bearbeiten". The delete
  * button is a separate target of at least 24 × 24 px, and asks first: the
  * sick day goes with its note, and a Schulbegleiter's report would become
  * the admin's if entered again. Both buttons name the day, so the seven
@@ -46,26 +48,30 @@ export function SickDayChip({ absence, dayLabel, onChanged }: Props) {
   return (
     <>
       <div
-        title={absence.note ?? "Krank"}
+        title={absence.note ? `Kind krank: ${absence.note}` : "Kind krank"}
         className={cn(
-          "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
-          "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30",
+          "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-tight",
+          DAY_CHIPS.childSick.className,
         )}
       >
+        <Thermometer
+          aria-hidden
+          className="size-3 shrink-0"
+        />
         <button
           type="button"
-          aria-label={`Krank – Notiz bearbeiten (${dayLabel})`}
+          aria-label={`Kind krank – Notiz bearbeiten (${dayLabel})`}
           onClick={() => setEditing(true)}
           // Taller than the text, without making the chip taller.
           className="-my-1 min-w-0 flex-1 truncate py-1 text-left"
         >
-          Krank
+          Kind krank
         </button>
         <button
           type="button"
           aria-label={`Krankheitstag löschen (${dayLabel})`}
           onClick={() => setConfirmingDelete(true)}
-          className="-my-1 -mr-1 ml-1 flex size-6 shrink-0 items-center justify-center rounded opacity-100 transition-opacity hover:bg-red-500/20 focus-visible:opacity-100 md:opacity-0 md:group-hover/chip:opacity-100"
+          className="-my-1 -mr-1 ml-1 flex size-6 shrink-0 items-center justify-center rounded opacity-100 transition-opacity hover:bg-pink-500/20 focus-visible:opacity-100 md:opacity-0 md:group-hover/chip:opacity-100"
         >
           <X className="size-3" />
         </button>

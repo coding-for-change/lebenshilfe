@@ -1,6 +1,14 @@
 "use client";
 
-import { CheckCircle2, Clock3 } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Bed,
+  CheckCircle2,
+  Clock3,
+  Thermometer,
+  TreePalm,
+  type LucideIcon,
+} from "lucide-react";
 import {
   Popover,
   PopoverContent,
@@ -31,6 +39,12 @@ import { FIT_PART, useHideClipped } from "./fit-content";
 // the look of a Stundenplan block's fill, the legend, entry lists, the boxes
 // of entries outside the Stundenplan, the day number and the "now" line.
 // Each feature puts its own boxes together from them.
+//
+// Colours and marks (decided 2026-12-24, always on): blue is the plan;
+// Überstunden violet with "+", Minusstunden violet hatched with "−"; a sick
+// child pink, a sick Schulbegleiter warm grey (stone); holidays green,
+// Vertretungen orange. Each day kind has an icon too, and time without
+// Zuweisung a "!", so nothing rests on colour alone.
 
 // ---------------------------------------------------------------------------
 // Look
@@ -40,33 +54,124 @@ export const FILL_CLASSES: Record<FillKind, string> = {
   planAssigned:
     "bg-[repeating-linear-gradient(135deg,rgb(2_132_199/0.45)_0_6px,rgb(255_255_255/0.9)_6px_12px)]",
   planMissing:
-    "bg-[repeating-linear-gradient(135deg,rgb(239_68_68/0.5)_0_6px,rgb(255_255_255/0.9)_6px_12px)]",
+    "bg-[repeating-linear-gradient(135deg,rgb(124_58_237/0.55)_0_6px,rgb(255_255_255/0.9)_6px_12px)]",
   planUnassigned: "bg-sky-500/15",
-  entryOnly: "bg-red-500/25",
-  greyedOut: "bg-gray-400/40",
+  entryOnly: "bg-violet-500/35",
+  greyedOut: "bg-stone-400/50",
+};
+
+/** The mark of a deviation's fill: "+" Überstunden, "−" Minusstunden. */
+export const FILL_MARKS: Partial<Record<FillKind, string>> = {
+  planMissing: "−",
+  entryOnly: "+",
 };
 
 /** Frame of a Stundenplan block / an entry-only box. */
 export const PLAN_FRAME = "border border-sky-600/70";
-export const GREYED_OUT_FRAME = "border border-gray-400/70";
-export const ENTRY_ONLY_FRAME = "border border-red-500/60";
+export const GREYED_OUT_FRAME = "border border-stone-500/70";
+export const ENTRY_ONLY_FRAME = "border border-violet-600/70";
 export const VERTRETUNG_MARK = "border-l-4 border-l-orange-500";
+/** A ghost: the weekly plan where the day differs (dashed, faint). */
+export const GHOST_FRAME =
+  "border border-dashed border-sky-700/60 bg-background/40";
 
-/** Day column tints: holidays green, sick red, Vertretung orange. */
+/** Day column tints: holidays green, a sick child pink, Vertretung orange. */
 export const TINT_HEADER: Record<NonNullable<DayTint>, string> = {
   holiday: "bg-emerald-600/20",
-  sick: "bg-red-500/15",
+  sick: "bg-pink-500/20",
+  sbSick: "bg-stone-400/30",
   vertretung: "bg-orange-500/20",
 };
 export const TINT_COLUMN: Record<NonNullable<DayTint>, string> = {
   holiday: "bg-emerald-600/[0.08]",
-  sick: "bg-red-500/[0.07]",
+  sick: "bg-pink-500/[0.08]",
+  sbSick: "bg-stone-400/[0.12]",
   vertretung: "bg-orange-500/[0.08]",
 };
 
-export type LegendItem = { label: string; swatch: string };
+/** The chips of a day head, one look per kind, the same in both calendars. */
+export const DAY_CHIPS = {
+  holiday: {
+    icon: TreePalm,
+    label: "Ferien",
+    className:
+      "bg-emerald-700/15 text-emerald-950 dark:text-emerald-100 border-emerald-700/30",
+  },
+  childSick: {
+    icon: Thermometer,
+    label: "Kind krank",
+    className:
+      "bg-pink-500/20 text-pink-950 dark:text-pink-100 border-pink-600/40",
+  },
+  sbSick: {
+    icon: Bed,
+    label: "Schulbegleiter krank",
+    className:
+      "bg-stone-400/30 text-stone-900 dark:text-stone-100 border-stone-500/50",
+  },
+  vertretung: {
+    icon: ArrowLeftRight,
+    label: "Vertretung",
+    className:
+      "bg-orange-500/15 text-orange-950 dark:text-orange-100 border-orange-500/40",
+  },
+} satisfies Record<
+  string,
+  { icon: LucideIcon; label: string; className: string }
+>;
 
-/** Legend in three groups: the plan, deviations (red), the day. */
+export type DayChipKind = keyof typeof DAY_CHIPS;
+
+/**
+ * A chip of a day head: its icon and a short text (`text`, e.g. a child's
+ * name); the full wording goes to the tooltip and screen readers (`title`).
+ */
+export function DayChip({
+  kind,
+  text,
+  title,
+  className,
+}: {
+  kind: DayChipKind;
+  text?: string;
+  title: string;
+  className?: string;
+}) {
+  const { icon: Icon, label, className: look } = DAY_CHIPS[kind];
+  return (
+    <span
+      title={title}
+      className={cn(
+        "flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-tight",
+        look,
+        className,
+      )}
+    >
+      <Icon
+        aria-hidden
+        className="size-3 shrink-0"
+      />
+      <span className="sr-only">{title}</span>
+      <span
+        aria-hidden
+        className="min-w-0 truncate"
+      >
+        {text ?? label}
+      </span>
+    </span>
+  );
+}
+
+export type LegendItem = {
+  label: string;
+  swatch: string;
+  /** "+", "−" or "!" inside the swatch. */
+  mark?: string;
+  /** The icon of a day kind, next to its swatch. */
+  icon?: LucideIcon;
+};
+
+/** Legend in three groups: the plan, deviations (violet), the day. */
 export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
   {
     title: "Plan",
@@ -76,37 +181,53 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
       {
         label: "ohne Zuweisung",
         swatch: cn(FILL_CLASSES.planUnassigned, PLAN_FRAME),
+        mark: "!",
       },
     ],
   },
   {
     title: "Abweichung",
     items: [
-      { label: "Minusstunden", swatch: FILL_CLASSES.planMissing },
+      { label: "Minusstunden", swatch: FILL_CLASSES.planMissing, mark: "−" },
       {
         label: "Überstunden",
         swatch: cn(FILL_CLASSES.entryOnly, ENTRY_ONLY_FRAME),
+        mark: "+",
       },
     ],
   },
   {
     title: "Tag",
     items: [
-      { label: "Ferien", swatch: "bg-emerald-600/40" },
-      { label: "Kind krank", swatch: "bg-red-500/40" },
-      { label: "Vertretung", swatch: "bg-orange-500/60" },
+      {
+        label: "Ferien",
+        swatch: DAY_CHIPS.holiday.className,
+        icon: DAY_CHIPS.holiday.icon,
+      },
+      {
+        label: "Kind krank",
+        swatch: DAY_CHIPS.childSick.className,
+        icon: DAY_CHIPS.childSick.icon,
+      },
+      {
+        label: "Schulbegleiter krank",
+        swatch: cn(FILL_CLASSES.greyedOut, GREYED_OUT_FRAME),
+        icon: DAY_CHIPS.sbSick.icon,
+      },
+      {
+        label: "Vertretung",
+        swatch: DAY_CHIPS.vertretung.className,
+        icon: DAY_CHIPS.vertretung.icon,
+      },
     ],
   },
 ];
 
-export function CalendarLegend({
-  groups = LEGEND_GROUPS,
-}: {
-  groups?: { title: string; items: LegendItem[] }[];
-}) {
+/** The same legend in both calendars. */
+export function CalendarLegend() {
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {groups.map((g) => (
+      {LEGEND_GROUPS.map((g) => (
         <div
           key={g.title}
           className="flex flex-wrap items-center gap-x-2.5 gap-y-1"
@@ -117,7 +238,15 @@ export function CalendarLegend({
               key={i.label}
               className="flex items-center gap-1"
             >
-              <span className={cn("size-2.5 shrink-0 rounded-sm", i.swatch)} />
+              <span
+                aria-hidden
+                className={cn(
+                  "grid size-3.5 shrink-0 place-items-center rounded-sm border text-[10px] font-bold leading-none text-foreground",
+                  i.swatch,
+                )}
+              >
+                {i.icon ? <i.icon className="size-2.5" /> : i.mark}
+              </span>
               {i.label}
             </span>
           ))}
@@ -163,8 +292,8 @@ export function FillDeviationLines({ fills }: { fills: Fill[] }) {
     .map((f) => ({ start: f.start, end: f.end }));
   if (unplanned.length === 0) return null;
   return (
-    <div className="text-xs font-medium text-red-600 dark:text-red-400">
-      Nicht geplant:{" "}
+    <div className="text-xs font-medium text-violet-700 dark:text-violet-300">
+      Nicht geplant (+):{" "}
       <span className="tabular-nums">
         {unplanned.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr (
         {formatDuration(unplanned)})
@@ -190,12 +319,12 @@ export function TotalsLine({
       <span>Geplant {formatMinutes(planned)} h</span>
       <span>· Erfasst {formatMinutes(recorded)} h</span>
       {minus > 0 ? (
-        <span className="font-semibold text-red-600 dark:text-red-400">
+        <span className="font-semibold text-violet-700 dark:text-violet-300">
           · −{formatMinutes(minus)}
         </span>
       ) : null}
       {over > 0 ? (
-        <span className="font-semibold text-red-600 dark:text-red-400">
+        <span className="font-semibold text-violet-700 dark:text-violet-300">
           · +{formatMinutes(over)}
         </span>
       ) : null}
@@ -225,12 +354,21 @@ export function FillLayer({
         <span
           key={f.start}
           aria-hidden
-          className={cn("absolute inset-x-0", FILL_CLASSES[f.kind])}
+          className={cn(
+            "absolute inset-x-0 overflow-hidden",
+            FILL_CLASSES[f.kind],
+          )}
           style={{
             top: `${((toMin(f.start) - s0) / length) * 100}%`,
             height: `${((toMin(f.end) - toMin(f.start)) / length) * 100}%`,
           }}
-        />
+        >
+          {FILL_MARKS[f.kind] ? (
+            <span className="absolute right-0.5 bottom-0 text-[11px] leading-none font-bold text-violet-950 dark:text-violet-100">
+              {FILL_MARKS[f.kind]}
+            </span>
+          ) : null}
+        </span>
       ))}
     </>
   );
@@ -259,8 +397,18 @@ export function EntryConfirmation({ signed }: { signed: boolean }) {
   );
 }
 
-/** Entries with confirmation and Begründung (popover and mobile list). */
-export function EntryList({ entries }: { entries: EntryLike[] }) {
+/**
+ * Entries with confirmation and Begründung (popover and mobile list). With
+ * `onDelete`, each has a "Löschen" button (the admin's soft delete: it can
+ * be restored in the child's history).
+ */
+export function EntryList({
+  entries,
+  onDelete,
+}: {
+  entries: EntryLike[];
+  onDelete?: (entry: EntryLike) => void;
+}) {
   if (entries.length === 0) return null;
   return (
     <ul className="flex flex-col gap-1.5">
@@ -279,6 +427,16 @@ export function EntryList({ entries }: { entries: EntryLike[] }) {
             <span className="ml-auto">
               <EntryConfirmation signed={e.signed} />
             </span>
+            {onDelete ? (
+              <button
+                type="button"
+                className="rounded px-1 font-medium text-destructive underline-offset-2 hover:underline"
+                aria-label={`Eintrag ${e.start}–${e.end}${e.userName ? ` von ${e.userName}` : ""} löschen`}
+                onClick={() => onDelete(e)}
+              >
+                Löschen
+              </button>
+            ) : null}
           </div>
           {e.note ? (
             <p className="mt-0.5 rounded bg-muted px-2 py-1 whitespace-pre-wrap">
@@ -309,7 +467,7 @@ export function DeviationLines({
 }) {
   const { minus, over } = deviations(planned, entries);
   const line = (label: string, list: Span[]) => (
-    <div className="text-xs font-medium text-red-600 dark:text-red-400">
+    <div className="text-xs font-medium text-violet-700 dark:text-violet-300">
       {label}:{" "}
       <span className="tabular-nums">
         {list.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr (
@@ -320,8 +478,8 @@ export function DeviationLines({
   if (minus.length === 0 && over.length === 0) return null;
   return (
     <div className="flex flex-col gap-0.5">
-      {minus.length > 0 ? line("Minusstunden", minus) : null}
-      {over.length > 0 ? line("Überstunden", over) : null}
+      {minus.length > 0 ? line("Minusstunden (−)", minus) : null}
+      {over.length > 0 ? line("Überstunden (+)", over) : null}
     </div>
   );
 }
@@ -352,6 +510,7 @@ export function EntryOnlyBox({
   entries,
   label,
   alert = false,
+  onDelete,
 }: {
   ev: PositionedEvent;
   start: string;
@@ -361,6 +520,8 @@ export function EntryOnlyBox({
   label: string;
   /** With the red "!" (child calendar). */
   alert?: boolean;
+  /** Each entry gets "Löschen" (see EntryList). */
+  onDelete?: (entry: EntryLike) => void;
 }) {
   const allIndirect =
     entries.length > 0 && entries.every((e) => e.indirect === true);
@@ -388,6 +549,12 @@ export function EntryOnlyBox({
                 className="min-w-0 overflow-hidden font-semibold whitespace-nowrap tabular-nums"
               >
                 {start}–{end}
+              </span>
+              <span
+                aria-hidden
+                className="font-bold text-violet-950 dark:text-violet-100"
+              >
+                +
               </span>
               {alert ? (
                 <DeviationAlert
@@ -417,12 +584,15 @@ export function EntryOnlyBox({
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="flex flex-col gap-2 text-sm">
-          <div className="text-xs font-medium text-red-600 dark:text-red-400">
+          <div className="text-xs font-medium text-violet-700 dark:text-violet-300">
             {allIndirect
               ? "Indirekte Leistung außerhalb des Stundenplans"
-              : "Eintrag ohne Stundenplan (Überstunden)"}
+              : "Eintrag ohne Stundenplan (Überstunden, +)"}
           </div>
-          <EntryList entries={entries} />
+          <EntryList
+            entries={entries}
+            onDelete={onDelete}
+          />
         </div>
       </PopoverContent>
     </Popover>

@@ -1,16 +1,18 @@
 /**
  * Shared look of the admin calendars (child and Schulbegleiter) — pure.
  *
- * Blue is the plan, red a deviation. A Stundenplan block is filled per part:
+ * Blue is the plan, violet a deviation (decided 2026-12-24, with a "+" or
+ * "−" mark, so it does not rest on colour alone). A Stundenplan block is
+ * filled per part:
  * - "planEntry":      planned and recorded               → solid blue
  * - "planAssigned":   planned, assigned, not yet due     → blue / white stripes
  * - "planMissing":    planned, assigned, time is over,
- *                     nothing recorded (Minusstunden)    → red / white stripes
+ *                     nothing recorded (Minusstunden)    → violet stripes, "−"
  * - "planUnassigned": planned, nobody assigned           → transparent blue
- * - "greyedOut":      planned, but the Schulbegleiter is sick
- *                     (Schulbegleiter calendar only)     → grey
+ * - "greyedOut":      planned, but the Schulbegleiter is
+ *                     sick                               → warm grey (stone)
  * Recorded time outside the Stundenplan (Überstunden):
- * - "entryOnly":                                         → transparent red
+ * - "entryOnly":                                         → violet, "+"
  * It joins the Stundenplan box it touches; otherwise it is its own box.
  *
  * Times are "HH:MM"; intervals are minutes since midnight, half-open.
@@ -27,11 +29,11 @@ export type FillKind =
 export type Span = { start: string; end: string };
 
 /**
- * Why a whole day column is tinted: whose calendar it is (the child or the
- * Schulbegleiter) is sick, it is a school holiday, or a Vertretung takes
- * place.
+ * Why a whole day column is tinted: the child is sick ("sick", pink), the
+ * Schulbegleiter whose calendar it is is sick ("sbSick", warm grey), it is a
+ * school holiday, or a Vertretung takes place.
  */
-export type DayTint = "sick" | "holiday" | "vertretung";
+export type DayTint = "sick" | "sbSick" | "holiday" | "vertretung";
 export type Fill = Span & { kind: FillKind };
 
 type Iv = [number, number];
@@ -150,6 +152,29 @@ export function unionSpans(list: Span[]): Span[] {
 /** `a` without `b`, as connected spans. */
 export function subtractSpans(a: Span[], b: Span[]): Span[] {
   return spans(subtract(a.map(iv), b.map(iv)));
+}
+
+/**
+ * The fills with the parts of kind `from` inside `within` turned into `to`,
+ * e.g. the open time of a sick Schulbegleiter into "greyedOut".
+ */
+export function recolour(
+  fills: Fill[],
+  within: Span[],
+  from: FillKind,
+  to: FillKind,
+): Fill[] {
+  const w = within.map(iv);
+  return fills
+    .flatMap((f) =>
+      f.kind !== from
+        ? [f]
+        : [
+            ...spans(intersect([iv(f)], w)).map((s) => ({ ...s, kind: to })),
+            ...spans(subtract([iv(f)], w)).map((s) => ({ ...s, kind: from })),
+          ],
+    )
+    .sort((a, b) => a.start.localeCompare(b.start));
 }
 
 /** Minutes per fill kind (for the "−1:00" / "+0:30" chips and totals). */

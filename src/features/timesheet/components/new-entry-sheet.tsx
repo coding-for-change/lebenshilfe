@@ -469,11 +469,12 @@ export function NewEntrySheet({
   // Each opening starts afresh, on `defaultDate`, and so does a new
   // `defaultDate` while the form is open. Adjusted while rendering, when
   // `open` or `defaultDate` changes (React's pattern for adjusting state when
-  // a prop changes), so the effects below that fill the form in already see
-  // the fresh form. Start/End are owned by the Stundenplan seed below and
-  // the child selection by the day's children, not reset here; the markers
-  // of what was filled in are reset in an effect below, as rendering must
-  // not write refs.
+  // a prop changes), so the fill-ins below, which also run while rendering,
+  // see the fresh form; clearing `vertretungFilledKey` here lets the
+  // Vertretung fill-in run again. Start/End are owned by the Stundenplan seed
+  // below and the child selection by the day's children, not reset here; the
+  // Vertretung times kept for a switch back (`vertretungTimesRef`) are reset
+  // in an effect below, as rendering must not write refs.
   const [openedWith, setOpenedWith] = useState({ open, defaultDate });
   if (openedWith.open !== open || openedWith.defaultDate !== defaultDate) {
     setOpenedWith({ open, defaultDate });
@@ -532,9 +533,9 @@ export function NewEntrySheet({
     });
   }
 
-  // The markers of what was filled in start afresh with the form (see
-  // `openedWith` above). Before the effects that fill the form in, which read
-  // and set them.
+  // The Vertretung times kept for a switch back start afresh with the form
+  // (see `openedWith` above). A ref, so reset in an effect rather than while
+  // rendering; only chooseWorkVariant reads it, on a later tap.
   useEffect(() => {
     if (!open) return;
     vertretungTimesRef.current = null;
@@ -595,6 +596,8 @@ export function NewEntrySheet({
   const onlyPlannedBlock = onlyPlanned?.timeBlocks[0] ?? null;
   const vertretungFillKey =
     open &&
+    // Not before the opening reset above has applied: until then the form
+    // still holds the last opening's kind, date and name.
     openedWith.open === open &&
     openedWith.defaultDate === defaultDate &&
     type === EventType.WORK &&

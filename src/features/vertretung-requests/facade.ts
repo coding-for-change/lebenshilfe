@@ -207,7 +207,7 @@ async function ownChildrenNamed(
 /**
  * The refusal of an answer that names a child the Schulbegleiter doesn't see
  * under the typed name that day. The same for every such child, whether or
- * not it exists, so the answer can't be used to ask about other children.
+ * not it exists, so the answer says nothing about other children.
  */
 const ANSWER_OUT_OF_DATE =
   "Die Auswahl des Kindes passt nicht mehr. Bitte laden Sie die Seite neu und versuchen Sie es erneut.";

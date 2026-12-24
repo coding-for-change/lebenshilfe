@@ -12,8 +12,8 @@ import { addSignedWorkEntry, type Seeded } from "../seed";
 import { SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 
 // "Zuweisung bearbeiten" in the child's calendar: a click on the
-// Schulbegleiter's section of the Stundenplan block opens it, with that
-// day's entries. A time beyond the Stundenplan asks first whether the
+// Schulbegleiter's section of the Stundenplan block opens the block's panel
+// with their card open, which holds it, with that day's entries. A time beyond the Stundenplan asks first whether the
 // Stundenplan changes with it; "Ja" saves both. Both tests work on a Monday
 // (the next one, or the last one), so they pass on any day of the week.
 

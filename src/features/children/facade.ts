@@ -124,6 +124,7 @@ import { UserError } from "@/lib/action-result";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { updatedAtOf } from "@/lib/entry-version";
+import { isOpenCorrection } from "@/lib/open-correction";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
@@ -1466,7 +1467,7 @@ export const ChildrenFacade = {
   async findCorrectionsToTakeBack(events: Event[]) {
     const candidates = new Map<string, Event>();
     for (const event of events) {
-      if (!event.deleted && !event.signatureKey && event.replacesEventId) {
+      if (isOpenCorrection(event)) {
         candidates.set(event.id, event);
       }
     }

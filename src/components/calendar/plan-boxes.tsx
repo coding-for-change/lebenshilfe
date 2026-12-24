@@ -284,8 +284,6 @@ export type LegendItem = {
   badge?: BadgeKind;
   /** The chip of a day head it explains (see DAY_CHIPS); it names itself. */
   chip?: DayChipKind;
-  /** The red "!" (see DeviationAlert). */
-  alert?: boolean;
 };
 
 /** Legend in three groups: the plan, deviations (violet), the day. */
@@ -315,7 +313,6 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
         swatch: cn(FILL_CLASSES.entryOnly, ENTRY_ONLY_FRAME),
         badge: "plus",
       },
-      { label: "Ohne eigenen Eintrag", alert: true },
     ],
   },
   {
@@ -366,7 +363,6 @@ export function CalendarLegend() {
                 />
               ) : null}
               {i.badge ? <Badge kind={i.badge} /> : null}
-              {i.alert ? <DeviationAlert label={i.label} /> : null}
               {i.chip ? (
                 <DayChip
                   kind={i.chip}
@@ -381,35 +377,6 @@ export function CalendarLegend() {
         </div>
       ))}
     </div>
-  );
-}
-
-/**
- * The red "!" (child calendar), for now only for what no other mark
- * covers: someone there without an entry of their own while another entry
- * fills the time. Interim: whether this keeps the red "!" or becomes the
- * person's own violet "−" is still open with the developer. In a narrow box
- * it stays when the time has to go.
- */
-export function DeviationAlert({
-  className,
-  label = "Ohne eigenen Eintrag",
-  ...fit
-}: { className?: string; label?: string } & Partial<typeof FIT_PART>) {
-  return (
-    <span
-      {...fit}
-      role="img"
-      aria-label={label}
-      title={`${label} – Details beim Anklicken`}
-      className={cn(
-        "grid shrink-0 place-items-center rounded-full bg-red-600 text-[11px] font-bold leading-none text-white",
-        BADGE_SIZE,
-        className,
-      )}
-    >
-      !
-    </span>
   );
 }
 

@@ -341,8 +341,8 @@ export function missingTimes(list: MissingSpan[]): string {
 /**
  * "Ohne Eintrag von Anna: 08:00–10:00 Uhr" for each Schulbegleiter whose
  * time is over without an entry of their own, also when someone else's
- * entry fills the block: violet with the "−", like the calendar (decided by
- * the developer 2026-12-24).
+ * entry fills the block (then "– erfasst von Ben"): violet with the "−",
+ * like the calendar (decided by the developer 2026-12-24).
  */
 export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
   const missing = people.filter((p) => p.missing.length > 0);
@@ -358,6 +358,7 @@ export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
           <span>
             Ohne Eintrag von {p.name}:{" "}
             <span className="tabular-nums">{missingTimes(p.missing)}</span>
+            {p.filledBy ? ` – erfasst von ${p.filledBy.join(", ")}` : null}
           </span>
         </div>
       ))}

@@ -118,11 +118,12 @@ describe("the marks and the legend", () => {
     for (const label of ["Schulbegleiter krank", "Vertretung"]) {
       expect(item(label).querySelector("[data-badge]")).not.toBeNull();
     }
-    expect(
-      within(item("Ohne eigenen Eintrag") as HTMLElement).getByRole("img", {
-        name: "Ohne eigenen Eintrag",
-      }),
-    ).toHaveClass("bg-red-600");
+    // Someone's time another entry fills is Minusstunden too (decided by
+    // the developer 2026-12-24): no red "!" of its own.
+    expect(items.map((i) => i.textContent)).not.toContain(
+      "Ohne eigenen Eintrag",
+    );
+    expect(container.querySelector(".bg-red-600")).toBeNull();
     for (const i of items) expect(i).toHaveClass("whitespace-nowrap");
   });
 
@@ -148,8 +149,6 @@ describe("the marks and the legend", () => {
         ENTRY_ONLY_FRAME,
         BADGES.plus.className,
       ],
-      // DeviationAlert, the same component in the calendar.
-      "Ohne eigenen Eintrag": ["bg-red-600"],
       Ferien: [
         DAY_CHIPS.holiday.className,
         TINT_HEADER.holiday,

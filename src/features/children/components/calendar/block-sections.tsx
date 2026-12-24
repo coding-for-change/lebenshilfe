@@ -21,7 +21,12 @@ import {
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import { AddBackAssignmentPanel } from "./add-back-assignment";
-import type { BlockSection, EntryView, GhostPart } from "../../child-day";
+import type {
+  BlockSection,
+  EntryView,
+  GhostPart,
+  Unrecorded,
+} from "../../child-day";
 import type {
   SerializedAssignment,
   SerializedVertretung,
@@ -111,11 +116,15 @@ const initials = (name: string) =>
 /**
  * A section's marks, side by side in its top-right corner (decided by the
  * developer 2026-12-24): Minusstunden where its time is over without an
- * entry (`fills`), then what kind of time it is.
+ * entry (`fills`), or without its person's own entry while someone else's
+ * fills it (`unrecorded`), then what kind of time it is.
  */
 export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
   const kinds: BadgeKind[] = [];
-  if (fills.some((f) => f.kind === "planMissing" && overlaps(f, s))) {
+  if (
+    s.unrecorded ||
+    fills.some((f) => f.kind === "planMissing" && overlaps(f, s))
+  ) {
     kinds.push("minus");
   }
   if (s.kind === "open") kinds.push("unassigned");
@@ -134,14 +143,27 @@ export const ghostText = (g: GhostPart) =>
 const gapText = (s: BlockSection) => `ohne Zuweisung, ${s.start}–${s.end}`;
 
 /**
+ * "kein Eintrag – erfasst von Jonas Vogel": the person has no entry of their
+ * own for (part of) the section, while Jonas's entry fills that time.
+ */
+export const unrecordedText = (u: Unrecorded) =>
+  u.by.length > 0
+    ? `kein Eintrag – erfasst von ${u.by.join(", ")}`
+    : "kein Eintrag";
+
+/**
  * What a screen reader and the tooltip say about a section, with the marks
- * its words don't name yet (", Minusstunden") and its ghosts.
+ * its words don't name yet (", Minusstunden", or ", kein Eintrag – erfasst
+ * von …" where someone else's entry fills the time) and its ghosts.
  */
 export function sectionLabel(s: BlockSection, fills: Fill[] = []): string {
   const time = `${s.start}–${s.end}`;
-  const minus = badgeWords(
-    sectionBadges(s, fills).filter((k) => k === "minus"),
+  const overMissing = fills.some(
+    (f) => f.kind === "planMissing" && overlaps(f, s),
   );
+  const minus = `${overMissing ? badgeWords(["minus"]) : ""}${
+    s.unrecorded ? `, ${unrecordedText(s.unrecorded)}` : ""
+  }`;
   const ghosts = s.ghosts.map((g) => `, ${ghostText(g)}`).join("");
   switch (s.kind) {
     case "assigned":

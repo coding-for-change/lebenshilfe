@@ -52,7 +52,6 @@ import {
   Badges,
   DayChip,
   DayNumber,
-  DeviationAlert,
   FillDeviationLines,
   ENTRY_ONLY_FRAME,
   EntryList,
@@ -590,7 +589,6 @@ export function CalendarMobileView({
                           {s.startTime}–{s.endTime}
                         </span>
                         {box ? <Badges kinds={blockBadges(box)} /> : null}
-                        {box?.alert ? <DeviationAlert /> : null}
                       </span>
                       {box ? (
                         <ChevronRight className="size-4 text-muted-foreground" />

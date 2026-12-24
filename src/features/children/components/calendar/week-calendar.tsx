@@ -791,7 +791,6 @@ export function KinderWeekCalendar({
                           people={plan.people}
                           unassigned={plan.unassigned}
                           sickOpen={plan.sickOpen}
-                          alert={plan.alert}
                           dayChanged={dayPlans[weekday].source === "day"}
                           onResetDay={() => resetDay(weekday)}
                           vertretung={plan.coverers.some((c) => c.vertretung)}

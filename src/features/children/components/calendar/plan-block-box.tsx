@@ -18,7 +18,6 @@ import {
   useHourRange,
 } from "@/components/calendar/visible-hours";
 import {
-  DeviationAlert,
   FillLayer,
   GHOST_FRAME,
   PLAN_FRAME,
@@ -46,16 +45,19 @@ const MARK_WIDTH = 18;
 
 /**
  * What a block's label names (decided by the developer 2026-12-24: one
- * mark per meaning): Minusstunden, Überstunden, time without Zuweisung, a
- * sick Schulbegleiter nobody stands in for.
+ * mark per meaning): Minusstunden, also someone's time without an entry of
+ * their own that another's entry fills (see BlockSection.unrecorded),
+ * Überstunden, time without Zuweisung, a sick Schulbegleiter nobody stands
+ * in for.
  */
-export function blockBadges(box: {
-  fills: Fill[];
-  unassigned: Span[];
-  sickOpen: Span[];
-}): BadgeKind[] {
+export function blockBadges(box: Marked): BadgeKind[] {
   const kinds: BadgeKind[] = [];
-  if (box.fills.some((f) => f.kind === "planMissing")) kinds.push("minus");
+  if (
+    box.fills.some((f) => f.kind === "planMissing") ||
+    box.sections.some((s) => s.unrecorded)
+  ) {
+    kinds.push("minus");
+  }
   if (box.fills.some((f) => f.kind === "entryOnly")) kinds.push("plus");
   if (box.unassigned.length > 0) kinds.push("unassigned");
   if (box.sickOpen.length > 0) kinds.push("sbSick");
@@ -64,14 +66,13 @@ export function blockBadges(box: {
 
 type Marked = {
   fills: Fill[];
+  sections: BlockSection[];
   unassigned: Span[];
   sickOpen: Span[];
-  alert: boolean;
 };
 
 /** What a block's label adds for its marks: ", Minusstunden, ohne Zuweisung". */
-export const blockMarkWords = (box: Marked) =>
-  `${badgeWords(blockBadges(box))}${box.alert ? ", Ohne eigenen Eintrag" : ""}`;
+export const blockMarkWords = (box: Marked) => badgeWords(blockBadges(box));
 
 /** "Stundenplan 08:00–12:00, Minusstunden, ohne Zuweisung". */
 export const blockLabel = (span: Span, box: Marked) =>
@@ -98,7 +99,6 @@ export function PlanBlockBox({
   people,
   unassigned,
   sickOpen,
-  alert,
   dayChanged,
   onResetDay,
   vertretung,
@@ -124,9 +124,6 @@ export function PlanBlockBox({
   unassigned: Span[];
   /** Time of a sick Schulbegleiter nobody stands in for. */
   sickOpen: Span[];
-  /** Someone without an entry of their own (see PlanBox.alert): the red
-   *  "!". */
-  alert: boolean;
   /** The date has its own Stundenplan (changed for this day only). */
   dayChanged: boolean;
   /** Back to the weekly Stundenplan for this date. */
@@ -181,7 +178,7 @@ export function PlanBlockBox({
       })();
   const label = blockLabel(
     { start, end },
-    { fills, unassigned, sickOpen, alert },
+    { fills, sections, unassigned, sickOpen },
   );
 
   function openPanel(section: BlockSection | null) {
@@ -300,12 +297,6 @@ export function PlanBlockBox({
               >
                 {start}–{end}
               </span>
-              {alert ? (
-                <DeviationAlert
-                  {...FIT_PART}
-                  className="ml-auto"
-                />
-              ) : null}
             </button>
           </div>
         </div>

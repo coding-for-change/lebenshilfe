@@ -76,14 +76,26 @@ const fills = (d: ReturnType<typeof day>) =>
     p.fills.map((f) => `${f.kind} ${f.start}-${f.end}`),
   );
 
+type Box = ReturnType<typeof buildChildDay>["planBoxes"][number];
+
+/** The sections with time someone else recorded (violet "−"), as text. */
+const unrecorded = (box: Box) =>
+  box.sections.flatMap((s) =>
+    s.unrecorded
+      ? [
+          `${s.name}: ${s.unrecorded.spans.map((m) => `${m.start}-${m.end}`).join(", ")} by ${s.unrecorded.by.join(", ")}`,
+        ]
+      : [],
+  );
+
 /**
- * Whether a block shows a mark: its own red "!" (someone without an entry of
- * their own, `alert`), or the marks of its fills, time without Zuweisung or
- * a sick Schulbegleiter nobody stands in for (decided by the developer
- * 2026-12-24).
+ * Whether a block shows a mark: someone's time another entry fills
+ * (`unrecorded`, the violet "−" on their section), or the marks of its
+ * fills, time without Zuweisung or a sick Schulbegleiter nobody stands in
+ * for (decided by the developer 2026-12-24).
  */
-const marked = (box: ReturnType<typeof buildChildDay>["planBoxes"][number]) =>
-  box.alert ||
+const marked = (box: Box) =>
+  unrecorded(box).length > 0 ||
   box.unassigned.length > 0 ||
   box.sickOpen.length > 0 ||
   box.fills.some((f) => f.kind === "planMissing" || f.kind === "entryOnly");
@@ -306,8 +318,8 @@ describe("buildChildDay", () => {
     (_why, overrides, mark) => {
       const box = day(overrides).planBoxes[0];
       expect(marked(box)).toBe(mark);
-      // Each of these has its own mark; the red "!" is for none of them.
-      expect(box.alert).toBe(false);
+      // Each of these has its own mark; none is time someone else recorded.
+      expect(unrecorded(box)).toEqual([]);
     },
   );
 
@@ -329,7 +341,6 @@ describe("buildChildDay", () => {
       day({ assignments: [], entries: [entry("08:00", "09:00")] }).planBoxes[0],
     ).toMatchObject({
       unassigned: [{ start: "09:00", end: "12:00" }],
-      alert: false,
     });
   });
 
@@ -341,7 +352,6 @@ describe("buildChildDay", () => {
     expect(d.planBoxes[0]).toMatchObject({
       unassigned: [],
       sickOpen: [{ start: "08:00", end: "12:00" }],
-      alert: false,
     });
     expect(marked(d.planBoxes[0])).toBe(true);
     expect(d.planBoxes[0].sections).toMatchObject([
@@ -370,7 +380,11 @@ describe("buildChildDay", () => {
       ["Anna", []],
       ["Carl", [{ start: "08:00", end: "10:00", running: true }]],
     ]);
-    expect(d.planBoxes[0].alert).toBe(true);
+    expect(d.planBoxes[0].people[1].filledBy).toEqual(["Anna"]);
+    // Shown like any missing hours (decided by the developer 2026-12-24):
+    // the violet "−" on Carl's own section, "erfasst von Anna".
+    expect(unrecorded(d.planBoxes[0])).toEqual(["Carl: 08:00-10:00 by Anna"]);
+    expect(marked(d.planBoxes[0])).toBe(true);
   });
 
   // "Ohne Eintrag von Jonas Vogel: 10:00–10:59 (bis jetzt)" (decided by the
@@ -437,7 +451,7 @@ describe("buildChildDay", () => {
     expect(d.planBoxes[0].people.every((p) => p.missing.length === 0)).toBe(
       true,
     );
-    expect(d.planBoxes[0].alert).toBe(false);
+    expect(unrecorded(d.planBoxes[0])).toEqual([]);
   });
 
   it("drops a sick Schulbegleiter from who covers the block", () => {
@@ -550,7 +564,7 @@ describe("buildChildDay", () => {
       { indirect: true, note: "Elterngespräch" },
     ]);
     expect(d.planBoxes[0].people[0].missing).toEqual([]);
-    expect(d.planBoxes[0].alert).toBe(false);
+    expect(unrecorded(d.planBoxes[0])).toEqual([]);
   });
 
   it("ignores entries without times", () => {

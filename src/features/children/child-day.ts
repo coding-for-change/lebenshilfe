@@ -70,7 +70,17 @@ export type BlockPerson = {
   /** Their time already over without an entry of their own (only for
    *  someone there, with an account). */
   missing: MissingSpan[];
+  /** Who recorded in that time instead (another's entry fills it). */
+  filledBy?: string[];
 };
+
+/**
+ * A person's time in a section that is over without an entry of their own
+ * while someone else's entry fills it (`by`: who recorded it). Shown like
+ * any missing hours, the violet "−", with "kein Eintrag – erfasst von …"
+ * (decided by the developer 2026-12-24).
+ */
+export type Unrecorded = { spans: Span[]; by: string[] };
 
 /**
  * Time over without an entry. `running`: it ends now, today, while the
@@ -112,15 +122,6 @@ export type PlanBox = Span & {
    *  date (shown as "!", the colour stays). */
   unassigned: Span[];
   entries: EntryView[];
-  /**
-   * Someone there without an entry of their own while another entry fills
-   * that time: for now the red "!" (interim, still open with the
-   * developer). Everything else off has its own mark (one mark per meaning,
-   * decided by the developer 2026-12-24): Minusstunden and Überstunden
-   * (`fills`), time without Zuweisung (`unassigned`), a sick Schulbegleiter
-   * nobody stands in for (`sickOpen`).
-   */
-  alert: boolean;
 };
 
 export type ExtraBox = Span & { key: string; entries: EntryView[] };
@@ -163,6 +164,9 @@ export type BlockSection = Span & {
   ghosts: GhostPart[];
   lane: number;
   lanes: number;
+  /** Its person's time without an entry of their own that another's entry
+   *  fills (see Unrecorded). */
+  unrecorded?: Unrecorded;
 };
 
 /**
@@ -347,6 +351,41 @@ export function buildChildDay(input: Input): ChildDay {
       accounts.set(key, userId);
     }
 
+    // Entries that count as someone's own: theirs, and a Vertretung someone
+    // reported, which stands in for its own times.
+    const ownEntriesOf = (userId: string | null) =>
+      blockEntries.filter((e) => e.userId === userId || e.reported);
+    const minus = fills.filter((f) => f.kind === "planMissing");
+    /** Who recorded in `spans` instead of `userId`. */
+    const recordedBy = (userId: string | null, spans: Span[]) => [
+      ...new Set(
+        blockEntries
+          .filter(
+            (e) =>
+              e.userId !== userId &&
+              !e.reported &&
+              spans.some((m) => overlaps(m, e)),
+          )
+          .map((e) => e.userName),
+      ),
+    ];
+    /** A section's time without its person's own entry that another fills. */
+    const unrecordedIn = (s: BlockSection): Unrecorded | undefined => {
+      if (s.kind !== "assigned" && s.kind !== "substitute") return undefined;
+      if (s.sick || s.userId === null) return undefined;
+      const spans = subtractSpans(
+        missingEntrySpans(
+          [{ start: s.start, end: s.end }],
+          ownEntriesOf(s.userId),
+          input.pastUntil,
+        ),
+        minus,
+      );
+      return spans.length > 0
+        ? { spans, by: recordedBy(s.userId, spans) }
+        : undefined;
+    };
+
     const blockGhosts = ghosts.flatMap((g) =>
       intersectSpans([g], [span]).map((s) => ({
         ...s,
@@ -361,6 +400,9 @@ export function buildChildDay(input: Input): ChildDay {
       sections: blockSections(span, dayCoverers, blockGhosts, {
         person,
         assignments: input.assignments,
+      }).map((s) => {
+        const unrecorded = unrecordedIn(s);
+        return unrecorded ? { ...s, unrecorded } : s;
       }),
       ghosts: blockGhosts,
       sickOpen: subtractSpans(
@@ -370,23 +412,18 @@ export function buildChildDay(input: Input): ChildDay {
       coverers,
       people: [...people.entries()].map(([key, p]) => {
         const userId = accounts.get(key) ?? null;
-        // A Vertretung someone reported covers its own times for them.
-        const ownEntries = blockEntries.filter(
-          (e) => e.userId === userId || e.reported,
-        );
+        // Someone who is there and can record: what of their time is over
+        // without an entry of their own, even if someone else's entry fills
+        // the block. Only a reported Vertretung stands in.
+        const missing =
+          p.out === null && userId !== null
+            ? missingEntrySpans(p.spans, ownEntriesOf(userId), input.pastUntil)
+            : [];
+        const filledBy = recordedBy(userId, subtractSpans(missing, minus));
         return {
           ...p,
-          // Someone who is there and can record: what of their time is
-          // over without an entry of their own, even if someone else's
-          // entry fills the block. Only a reported Vertretung stands in.
-          missing:
-            p.out === null && userId !== null
-              ? markRunning(
-                  missingEntrySpans(p.spans, ownEntries, input.pastUntil),
-                  p.spans,
-                  input.pastUntil,
-                )
-              : [],
+          missing: markRunning(missing, p.spans, input.pastUntil),
+          ...(filledBy.length > 0 ? { filledBy } : {}),
         };
       }),
       fills,
@@ -395,7 +432,6 @@ export function buildChildDay(input: Input): ChildDay {
         .map((f) => ({ start: f.start, end: f.end })),
       // Listed under its home block only; it still fills every block.
       entries: blockEntries.filter((e) => home.get(e.id) === block.id),
-      alert: false,
     };
   });
 
@@ -429,13 +465,6 @@ export function buildChildDay(input: Input): ChildDay {
       ...range,
       entries: rangeEntries,
     });
-  }
-
-  for (const box of planBoxes) {
-    const minus = box.fills.filter((f) => f.kind === "planMissing");
-    box.alert = box.people.some(
-      (p) => subtractSpans(p.missing, minus).length > 0,
-    );
   }
 
   const hasPlan = input.hasPlan ?? true;

@@ -247,7 +247,7 @@ export function ScheduleExtensionQuestion({
 
 /** Why "ja" is not offered on the child's sick day ("Nur dieser Tag"). */
 export const SICK_DAY_LOCKED =
-  "Kind krank – an diesem Tag kann der Stundenplan nicht geändert werden.";
+  "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.";
 
 /** What the form says when the question is not answered. */
 export const ANSWER_MISSING =

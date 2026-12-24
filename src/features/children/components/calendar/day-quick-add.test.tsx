@@ -618,7 +618,7 @@ describe("DayQuickAddSection", () => {
         expect(form.getByText(QUESTION)).toBeInTheDocument();
         expect(
           form.getByText(
-            "Kind krank – an diesem Tag kann der Stundenplan nicht geändert werden.",
+            "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
           ),
         ).toBeInTheDocument();
         expect(

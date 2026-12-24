@@ -52,10 +52,10 @@ export async function addBackScheduleTime({
   try {
     const saved = await savePlanChange(
       (confirmed) =>
-        runAction(
-          result === null
-            ? resetDayScheduleAction(childId, date, confirmed)
-            : setDayScheduleAction({
+        result === null
+          ? runAction(resetDayScheduleAction(childId, date, confirmed))
+          : runAction(
+              setDayScheduleAction({
                 confirmed,
                 childId,
                 date,
@@ -64,7 +64,7 @@ export async function addBackScheduleTime({
                   endTime: b.end,
                 })),
               }),
-        ),
+            ),
       ask,
     );
     if (!saved) return;

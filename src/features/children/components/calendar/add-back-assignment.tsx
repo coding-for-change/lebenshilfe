@@ -87,10 +87,17 @@ export function AddBackAssignmentPanel({
     try {
       const saved = await savePlanChange(
         (confirmed) =>
-          runAction(
-            result === null
-              ? resetAssignmentDayAction(childId, profileId, isoDate, confirmed)
-              : changeAssignmentAction({
+          result === null
+            ? runAction(
+                resetAssignmentDayAction(
+                  childId,
+                  profileId,
+                  isoDate,
+                  confirmed,
+                ),
+              )
+            : runAction(
+                changeAssignmentAction({
                   confirmed,
                   childId,
                   profileId,
@@ -98,7 +105,7 @@ export function AddBackAssignmentPanel({
                   scope: "day",
                   blocks: result.map(toBlock),
                 }),
-          ),
+              ),
         ask,
       );
       if (!saved) return;

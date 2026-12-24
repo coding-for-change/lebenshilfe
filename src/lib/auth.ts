@@ -9,6 +9,7 @@ import { sendMail } from "./mail";
 import { renderEmail } from "./email/render";
 import { ResetPasswordEmail } from "./email/templates/reset-password-email";
 import { errorFields, logBetterAuth, logger } from "@/lib/logger";
+import { branding } from "@/lib/branding";
 import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
@@ -80,7 +81,7 @@ function sendResetPasswordMail(to: string, resetUrl: string) {
     );
     await sendMail({
       to,
-      subject: "Passwort zurücksetzen – Lebenshilfe München",
+      subject: `Passwort zurücksetzen – ${branding.name}`,
       html,
       text,
     });
@@ -184,7 +185,7 @@ export const auth = betterAuth({
     // better-auth encrypts the TOTP secret at rest with BETTER_AUTH_SECRET; backup
     // codes default to plaintext, so encrypt them too.
     twoFactor({
-      issuer: "Lebenshilfe München",
+      issuer: branding.name,
       backupCodeOptions: { storeBackupCodes: "encrypted" },
     }),
     // Sign-in events for the audit log. Must stay after twoFactor (see there).

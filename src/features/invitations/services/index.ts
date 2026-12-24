@@ -8,6 +8,7 @@ import { sendMail } from "@/lib/mail";
 import { renderEmail } from "@/lib/email/render";
 import { InvitationEmail } from "@/lib/email/templates/invitation-email";
 import { recordAudit, type AuditActor } from "@/lib/audit";
+import { branding } from "@/lib/branding";
 
 // The audit record refers to the invitation by id; the email stays in the
 // invitation row and out of the log. Every other open invitation for the email
@@ -82,9 +83,9 @@ export async function expireInvitationById(id: string, actor: AuditActor) {
 }
 
 const SUBJECTS: Record<Role, string> = {
-  SCHOOL_ASSISTANT: "Einladung: Willkommen bei der Lebenshilfe München",
-  ADMIN: "Einladung als Admin – Lebenshilfe München",
-  OWNER: "Einladung als Hauptadmin – Lebenshilfe München",
+  SCHOOL_ASSISTANT: `Einladung: Willkommen bei der ${branding.name}`,
+  ADMIN: `Einladung als Admin – ${branding.name}`,
+  OWNER: `Einladung als Hauptadmin – ${branding.name}`,
 };
 
 export async function processNewInvitation(

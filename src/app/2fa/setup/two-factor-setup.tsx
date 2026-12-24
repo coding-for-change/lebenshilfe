@@ -7,6 +7,7 @@ import { unstable_rethrow } from "next/navigation";
 import QRCode from "qrcode";
 
 import { authClient } from "@/lib/auth-client";
+import { branding } from "@/lib/branding";
 import {
   confirmTwoFactorBackupCodesAction,
   prepareTwoFactorSetupAction,
@@ -115,7 +116,7 @@ export function TwoFactorSetup({ backupCodes: savedCodes }: Props) {
   function downloadCodes() {
     const payload = JSON.stringify(
       {
-        service: "Lebenshilfe München",
+        service: branding.name,
         type: "2fa-backup-codes",
         codes: backupCodes,
       },

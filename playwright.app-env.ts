@@ -32,6 +32,7 @@ export const E2E_APP_ENV_NAMES = [
   "NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID",
   "LOG_PRETTY",
   "NEXT_PUBLIC_LOG_LEVEL",
+  "NEXT_PUBLIC_ORG",
 
   // Read by Better Auth.
   "BETTER_AUTH_SECRET",

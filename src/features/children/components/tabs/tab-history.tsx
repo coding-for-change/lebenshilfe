@@ -57,7 +57,11 @@ import {
   type RestoreWithdrawal,
 } from "../../restore-question";
 import { plannedSchoolAssistant } from "../../planned-assistant";
-import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
+import {
+  formatEntryDayAndTime,
+  formatMonthYearLong,
+  formatShortDateWithWeekday,
+} from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 import {
@@ -436,15 +440,17 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     setDialogOpen(true);
   };
 
-  const handleDelete = (id: string) =>
+  // The question names whose entry it is, the day and the time, so the admin
+  // sees which of two similar rows goes.
+  const handleDelete = (e: WorkEvent) =>
     ask({
       title: "Eintrag löschen?",
-      description: "Eintrag wirklich löschen?",
+      description: `Eintrag von ${e.userName} am ${formatEntryDayAndTime(e.date, e.startTime, e.endTime)} löschen? Er lässt sich hier wiederherstellen.`,
       confirmLabel: "Löschen",
       variant: "destructive",
       run: async () => {
         try {
-          await runAction(deleteWorkEventAsAdminAction(id));
+          await runAction(deleteWorkEventAsAdminAction(e.id));
         } catch (err) {
           toast.error(
             err instanceof Error ? err.message : "Fehler beim Löschen.",
@@ -821,7 +827,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                 size="icon"
                                 className="h-8 w-8 text-destructive hover:bg-destructive/10"
                                 aria-label="Eintrag löschen"
-                                onClick={() => handleDelete(r.id)}
+                                onClick={() => handleDelete(r)}
                               >
                                 <Trash className="h-4 w-4" />
                               </Button>

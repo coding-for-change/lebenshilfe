@@ -18,7 +18,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
+import { parseIsoDate } from "@/lib/dates";
+import { cn, formatEntryDayAndTime } from "@/lib/utils";
 import {
   createVertretungAction,
   deleteWorkEventAsAdminAction,
@@ -357,9 +358,12 @@ function VertretungQuickAction({
  * times it names none, as the item then says "Arbeitszeit".
  */
 function deleteQuestion(flag: ChildAbsentWorkBookedFlag): string {
-  const time =
-    flag.workStart && flag.workEnd ? `, ${flag.workStart}–${flag.workEnd}` : "";
-  return `Arbeitszeit von ${flag.workUserName} bei ${flag.childName} am ${formatDayWithWeekday(flag.date)}${time} wirklich löschen?`;
+  const when = formatEntryDayAndTime(
+    parseIsoDate(flag.date),
+    flag.workStart,
+    flag.workEnd,
+  );
+  return `Arbeitszeit von ${flag.workUserName} bei ${flag.childName} am ${when} wirklich löschen?`;
 }
 
 function DeleteWorkQuickAction({ flag }: { flag: ChildAbsentWorkBookedFlag }) {

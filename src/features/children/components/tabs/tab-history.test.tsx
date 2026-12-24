@@ -266,7 +266,9 @@ describe("TabHistory: deleting an entry", () => {
   it("asks in the app's own dialog, then deletes and loads the history again", async () => {
     const question = await askToDelete();
 
-    expect(questionText(question)).toBe("Eintrag wirklich löschen?");
+    expect(questionText(question)).toBe(
+      "Eintrag von Sam Muster am Mo 02.11.2026, 08:00–12:00 löschen? Er lässt sich hier wiederherstellen.",
+    );
     expect(deleteEntry).not.toHaveBeenCalled();
     await answer(userEvent, question, "Löschen");
 
@@ -274,6 +276,42 @@ describe("TabHistory: deleting an entry", () => {
     expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht.");
     await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(question).not.toBeInTheDocument());
+  });
+
+  it("names the row the admin clicked: whose entry, the day and the time", async () => {
+    showHistory([
+      liveEntry({ id: "monday", date: "2026-11-02" }),
+      liveEntry({
+        id: "tuesday",
+        date: "2026-11-03",
+        startTime: "13:00",
+        endTime: "15:30",
+      }),
+    ]);
+    const deleteButtons = await screen.findAllByRole("button", {
+      name: "Eintrag löschen",
+    });
+    expect(deleteButtons).toHaveLength(2);
+
+    await userEvent.click(deleteButtons[1]);
+    const question = await findQuestion("Eintrag löschen?");
+
+    expect(questionText(question)).toBe(
+      "Eintrag von Sam Muster am Di 03.11.2026, 13:00–15:30 löschen? Er lässt sich hier wiederherstellen.",
+    );
+    await answer(userEvent, question, "Löschen");
+    await waitFor(() => expect(deleteEntry).toHaveBeenCalledWith("tuesday"));
+  });
+
+  it("names no time for an entry without one", async () => {
+    showHistory([liveEntry({ startTime: null, endTime: null })]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Eintrag löschen" }),
+    );
+
+    expect(questionText(await findQuestion("Eintrag löschen?"))).toBe(
+      "Eintrag von Sam Muster am Mo 02.11.2026 löschen? Er lässt sich hier wiederherstellen.",
+    );
   });
 
   it("deletes nothing when the admin cancels", async () => {

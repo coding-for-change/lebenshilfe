@@ -900,7 +900,7 @@ describe("TabDay: a child's sick report", () => {
     createdByUserId: "user-2",
   };
 
-  it("takes back the Schulbegleiter's own report, by the report's id", async () => {
+  it("takes back the Schulbegleiter's own report, by the report's id, after asking", async () => {
     const user = userEvent.setup();
     renderDay({ childAbsences: [OWN, COLLEAGUE] });
 
@@ -912,6 +912,12 @@ describe("TabDay: a child's sick report", () => {
     expect(withdraw[0].parentElement).toHaveTextContent("Lina Beispielkind");
 
     await user.click(withdraw[0]);
+    // The app's own dialog, naming the child and the day (decided
+    // 2026-12-24).
+    const question = await findQuestion("Krankmeldung zurücknehmen?");
+    expect(questionText(question)).toBe("Lina Beispielkind, Mo 02.11.2026");
+    expect(actions.cancelChildSick).not.toHaveBeenCalled();
+    await answer(user, question, "Zurücknehmen");
 
     expect(actions.cancelChildSick).toHaveBeenCalledTimes(1);
     expect(actions.cancelChildSick).toHaveBeenCalledWith("absence-own");
@@ -920,6 +926,22 @@ describe("TabDay: a child's sick report", () => {
         "Krankmeldung zurückgenommen.",
       ),
     );
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+  });
+
+  it("takes back nothing when the Schulbegleiter cancels the question", async () => {
+    const user = userEvent.setup();
+    renderDay({ childAbsences: [OWN] });
+
+    await user.click(screen.getByRole("button", { name: "Zurücknehmen" }));
+    const question = await findQuestion("Krankmeldung zurücknehmen?");
+    await answer(user, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(actions.cancelChildSick).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Lina Beispielkind ist krank gemeldet"),
+    ).toBeVisible();
   });
 
   it("shows the server's message when the report can no longer be taken back", async () => {
@@ -934,7 +956,10 @@ describe("TabDay: a child's sick report", () => {
       screen.getByText("Lina Beispielkind ist krank gemeldet"),
     ).toBeVisible();
     expect(screen.getByText("Fieber")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Zurücknehmen" }));
+    const withdraw = screen.getByRole("button", { name: "Zurücknehmen" });
+    await user.click(withdraw);
+    const question = await findQuestion("Krankmeldung zurücknehmen?");
+    await answer(user, question, "Zurücknehmen");
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
@@ -942,7 +967,12 @@ describe("TabDay: a child's sick report", () => {
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Zurücknehmen" })).toBeEnabled();
+    // The question stays open, like every refused question in the app.
+    expect(question).toBeInTheDocument();
+    expect(
+      within(question).getByRole("button", { name: "Zurücknehmen" }),
+    ).toBeEnabled();
+    expect(withdraw).toBeEnabled();
   });
 });
 

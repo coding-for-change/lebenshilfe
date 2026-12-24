@@ -61,10 +61,14 @@ type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
 };
 
-/** The question before a delete: what goes, and the delete itself. */
-type DeleteQuestion = {
+/**
+ * The question before a delete or a take-back: what goes, the red button
+ * that names the action, and the change itself.
+ */
+type Question = {
   title: string;
   description: string;
+  confirmLabel: "Löschen" | "Zurücknehmen";
   run: () => Promise<void>;
 };
 
@@ -126,15 +130,14 @@ export function TabDay({
   const [busyId, setBusyId] = useState<string | null>(null);
   // The correction whose "Ablehnen" asks first (RejectCorrectionDialog).
   const [askingRejectId, setAskingRejectId] = useState<string | null>(null);
-  // Every "Löschen" asks first. The question stays set while the dialog
-  // closes, so its text does not vanish during the fade.
-  const [deleteQuestion, setDeleteQuestion] = useState<DeleteQuestion | null>(
-    null,
-  );
-  const [askingDelete, setAskingDelete] = useState(false);
-  const askToDelete = (question: DeleteQuestion) => {
-    setDeleteQuestion(question);
-    setAskingDelete(true);
+  // Every "Löschen", and "Zurücknehmen" on a child's sick report, asks
+  // first. The question stays set while the dialog closes, so its text does
+  // not vanish during the fade.
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [asking, setAsking] = useState(false);
+  const ask = (next: Question) => {
+    setQuestion(next);
+    setAsking(true);
   };
 
   const dayEvents = useMemo(
@@ -278,24 +281,43 @@ export function TabDay({
     [pendingIndirectRequests, selectedDateIso],
   );
 
-  // A delete the Schulbegleiter has confirmed. A refusal shows its message
+  // A change the Schulbegleiter has confirmed. A refusal shows its message
   // and throws, so the question stays open (ConfirmDialog).
-  const runDelete = async (
+  const runConfirmed = async (
     id: string,
-    remove: () => Promise<unknown>,
+    change: () => Promise<unknown>,
     done: string,
+    failed = "Löschen fehlgeschlagen.",
   ) => {
     setBusyId(id);
     try {
-      await remove();
+      await change();
       toast.success(done);
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Löschen fehlgeschlagen.");
+      toast.error(e instanceof Error ? e.message : failed);
       throw e;
     } finally {
       setBusyId(null);
     }
   };
+
+  // Only the Schulbegleiter's own report (see canCancel below). It goes with
+  // its note, so the question names the child and the day first.
+  const handleCancelChildSick = (
+    a: ChildAbsenceItem & { child: ChildOption },
+  ) =>
+    ask({
+      title: "Krankmeldung zurücknehmen?",
+      description: `${a.child.firstName} ${a.child.lastName}, ${formatDateWithWeekday(parseIsoDate(a.date))}`,
+      confirmLabel: "Zurücknehmen",
+      run: () =>
+        runConfirmed(
+          a.id,
+          () => runAction(cancelChildSickAction(a.id)),
+          "Krankmeldung zurückgenommen.",
+          "Rücknahme fehlgeschlagen.",
+        ),
+    });
 
   // "Mo 14.12.2026, 08:00–12:00": the selected day, and the times if given.
   const dayAndTime = (startTime?: string | null, endTime?: string | null) =>
@@ -307,11 +329,12 @@ export function TabDay({
     req: PendingVertretungRequestItem | PendingIndirectRequestItem,
     what: "Vertretung" | "Indirekte Leistung",
   ) =>
-    askToDelete({
+    ask({
       title: `${what} löschen?`,
       description: `${what} bei „${req.childNameText}“ am ${dayAndTime(req.startTime, req.endTime)} löschen?`,
+      confirmLabel: "Löschen",
       run: () =>
-        runDelete(
+        runConfirmed(
           req.id,
           () => runAction(deleteOwnVertretungRequestAction(req.id)),
           "Antrag gelöscht.",
@@ -323,15 +346,16 @@ export function TabDay({
     childName: string;
     timeBlocks: { startTime: string; endTime: string }[];
   }) =>
-    askToDelete({
+    ask({
       title: "Vertretung löschen?",
       description: `Vertretung bei ${g.childName} am ${formatDateWithWeekday(
         parseIsoDate(selectedDateIso),
       )}, ${g.timeBlocks
         .map((b) => `${b.startTime}–${b.endTime}`)
         .join(", ")} löschen?`,
+      confirmLabel: "Löschen",
       run: () =>
-        runDelete(
+        runConfirmed(
           g.sbRequestId,
           () => runAction(deleteOwnVertretungAction(g.sbRequestId)),
           "Vertretung gelöscht.",
@@ -393,11 +417,12 @@ export function TabDay({
         "Eintrag löschen?",
         `Eintrag${childName ? ` bei ${childName}` : ""} am ${dayAndTime(ev.startTime, ev.endTime)} löschen?`,
       ]);
-    askToDelete({
+    ask({
       title,
       description,
+      confirmLabel: "Löschen",
       run: () =>
-        runDelete(
+        runConfirmed(
           ev.id,
           () => runAction(deleteEventAction(ev.id)),
           "Eintrag gelöscht.",
@@ -483,21 +508,7 @@ export function TabDay({
                         variant="ghost"
                         className="shrink-0 text-rose-700 hover:text-rose-900 hover:bg-rose-500/10"
                         disabled={busyId === a.id}
-                        onClick={async () => {
-                          setBusyId(a.id);
-                          try {
-                            await runAction(cancelChildSickAction(a.id));
-                            toast.success("Krankmeldung zurückgenommen.");
-                          } catch (e: unknown) {
-                            toast.error(
-                              e instanceof Error
-                                ? e.message
-                                : "Rücknahme fehlgeschlagen.",
-                            );
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
+                        onClick={() => handleCancelChildSick(a)}
                       >
                         Zurücknehmen
                       </Button>
@@ -946,14 +957,14 @@ export function TabDay({
         onBusyChange={setBusyId}
       />
       <ConfirmDialog
-        open={askingDelete}
-        onOpenChange={setAskingDelete}
-        title={deleteQuestion?.title ?? ""}
-        description={deleteQuestion?.description}
-        confirmLabel="Löschen"
+        open={asking}
+        onOpenChange={setAsking}
+        title={question?.title ?? ""}
+        description={question?.description}
+        confirmLabel={question?.confirmLabel}
         variant="destructive"
         onConfirm={async () => {
-          await deleteQuestion?.run();
+          await question?.run();
         }}
       />
     </div>

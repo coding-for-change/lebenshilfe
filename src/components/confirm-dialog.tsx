@@ -56,9 +56,12 @@ export function ConfirmDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
+          {/* pre-line: the line breaks of a text show, so a question can
+              have paragraphs and a list (the restore's in a child's
+              history). */}
           {description ? (
             <DialogDescription asChild>
-              <div>{description}</div>
+              <div className="whitespace-pre-line">{description}</div>
             </DialogDescription>
           ) : null}
         </DialogHeader>

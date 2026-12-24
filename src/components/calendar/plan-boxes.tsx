@@ -54,7 +54,7 @@ export const FILL_CLASSES: Record<FillKind, string> = {
   planAssigned:
     "bg-[repeating-linear-gradient(135deg,rgb(2_132_199/0.45)_0_6px,rgb(255_255_255/0.9)_6px_12px)]",
   planMissing:
-    "bg-[repeating-linear-gradient(135deg,rgb(124_58_237/0.55)_0_6px,rgb(255_255_255/0.9)_6px_12px)]",
+    "bg-[repeating-linear-gradient(135deg,rgb(124_58_237/0.7)_0_6px,rgb(255_255_255/0.9)_6px_12px)]",
   planUnassigned: "bg-sky-500/15",
   entryOnly: "bg-violet-500/35",
   greyedOut: "bg-stone-400/50",
@@ -68,7 +68,7 @@ export const FILL_MARKS: Partial<Record<FillKind, string>> = {
 
 /** Frame of a Stundenplan block / an entry-only box. */
 export const PLAN_FRAME = "border border-sky-600/70";
-export const GREYED_OUT_FRAME = "border border-stone-500/70";
+export const GREYED_OUT_FRAME = "border border-stone-500/85";
 export const ENTRY_ONLY_FRAME = "border border-violet-600/70";
 export const VERTRETUNG_MARK = "border-l-4 border-l-orange-500";
 /** A ghost: the weekly plan where the day differs (dashed, faint). */

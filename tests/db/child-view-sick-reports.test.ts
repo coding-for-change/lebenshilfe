@@ -29,7 +29,8 @@ import {
 
 // What a Schulbegleiter reports about the children in their care: a child's
 // sick day (health data about a minor). A Schulbegleiter may only reach children assigned to them, on an assigned
-// weekday or on the date of a Vertretung an admin planned or checked.
+// weekday or on the date of a Vertretung, but not one whose typed-name match
+// still waits for an admin's check.
 //
 // The reporter may withdraw a report up to and including the day of the
 // absence, or on the day the report was made (#362). The rule is tested with
@@ -167,9 +168,9 @@ describeDb("a Schulbegleiter's sick reports", () => {
       ]);
     });
 
-    // Decided 2026-12-24: as for direct work by a child's id, only a
-    // Vertretung an admin has planned or checked counts. One whose typed name
-    // matched the child waits for an admin's check (decided 2026-12-23).
+    // Since 2026-12-24, as for direct work by a child's id: a Vertretung
+    // whose typed-name match waits for an admin's check (decided 2026-12-23)
+    // doesn't count until it is checked.
     it("refuses a substitute whose Vertretung, matched by its typed name, an admin has not checked yet, until it is checked", async () => {
       actAs(sb);
       expect(

@@ -303,11 +303,10 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       await expectNothingStored();
     });
 
-    // Decided 2026-12-24: direct work by a child's id counts only Vertretungen
-    // an admin has planned (the test above with Ole and Ben) or checked. A
-    // Vertretung whose typed name matched one child waits for an admin's
-    // check, and the Schulbegleiter doesn't see it until then (decided
-    // 2026-12-23).
+    // Since 2026-12-24: direct work by a child's id doesn't count a
+    // Vertretung whose typed-name match still waits for an admin's check.
+    // The Schulbegleiter doesn't see such a Vertretung until then (decided
+    // 2026-12-23). Every other Vertretung counts, as the tests above show.
     describe("for a child whose Vertretung was matched by its typed name", () => {
       beforeEach(async () => {
         actAs(sb);
@@ -332,6 +331,24 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         work({ childIds: [ole], startTime: "10:00", endTime: "12:00" });
 
       it("is refused while an admin has not checked the match, and changes nothing", async () => {
+        const before = await databaseSnapshot();
+
+        expect(await createEventAction(laterThatDay())).toEqual({
+          ok: false,
+          error: NOT_ASSIGNED,
+        });
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      // As in the day view, which leaves out the child's Vertretung of that
+      // day until the match is checked.
+      it("is refused while the match waits, also when an admin plans a Vertretung for the child that day", async () => {
+        await createVertretung(ole, profileId, {
+          date: MONDAY,
+          startTime: "12:00",
+          endTime: "14:00",
+        });
         const before = await databaseSnapshot();
 
         expect(await createEventAction(laterThatDay())).toEqual({
@@ -377,33 +394,74 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       });
     });
 
+    // A Vertretung for a child they see is saved at once, without a check
+    // (decided 2026-12-23), and counts like any other.
+    it("counts a Vertretung their own save wrote at once for a child of theirs", async () => {
+      actAs(sb);
+      expect(
+        ok(
+          await createVertretungRequestAction({
+            childNameText: "Ben Beispiel",
+            date: WEDNESDAY,
+            startTime: "08:00",
+            endTime: "10:00",
+            signaturePngBase64: SIGNATURE,
+          }),
+        ),
+      ).toEqual({ status: "CREATED" });
+
+      const result = ok(
+        await createEventAction(
+          work({ date: WEDNESDAY, startTime: "10:00", endTime: "12:00" }),
+        ),
+      );
+
+      expect(result.createdCount).toBe(1);
+    });
+
+    /** A Vertretung by the child's name, as the entry form sends it. */
+    const vertretungByName = (date: string) => ({
+      childNameText: "Ole Probe",
+      date,
+      startTime: "08:00",
+      endTime: "10:00",
+      signaturePngBase64: SIGNATURE,
+    });
+
     it.each([
       {
-        whose: "another Schulbegleiter's match that day",
-        matcher: async () => (await createSchoolAssistant()).user,
-        date: MONDAY,
+        whose: "another Schulbegleiter's Vertretung matched that day",
+        match: async () => {
+          actAs((await createSchoolAssistant()).user);
+          return createVertretungRequestAction(vertretungByName(MONDAY));
+        },
       },
       {
-        whose: "their own match on another day",
-        matcher: async () => sb,
-        date: TUESDAY,
+        whose: "their own Vertretung matched on another day",
+        match: async () => {
+          actAs(sb);
+          return createVertretungRequestAction(vertretungByName(TUESDAY));
+        },
+      },
+      {
+        whose: "their own indirect service matched that day",
+        match: async () => {
+          actAs(sb);
+          return createIndirectEventByNameAction({
+            childNameText: "Ole Probe",
+            date: MONDAY,
+            startTime: "13:00",
+            endTime: "14:00",
+            note: NOTE,
+            signaturePngBase64: SIGNATURE,
+          });
+        },
       },
     ])(
       "still counts an admin's Vertretung when $whose waits for the check",
-      async ({ matcher, date }) => {
+      async ({ match }) => {
+        expect(ok(await match())).toEqual({ status: "QUEUED" });
         await createVertretung(ole, profileId, { date: MONDAY });
-        actAs(await matcher());
-        expect(
-          ok(
-            await createVertretungRequestAction({
-              childNameText: "Ole Probe",
-              date,
-              startTime: "08:00",
-              endTime: "10:00",
-              signaturePngBase64: SIGNATURE,
-            }),
-          ),
-        ).toEqual({ status: "QUEUED" });
         actAs(sb);
 
         const result = ok(
@@ -415,7 +473,13 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         expect(result.createdCount).toBe(1);
         expect(
           await prisma.event.count({
-            where: { userId: sb.id, childId: ole, date: dateOnly(MONDAY) },
+            where: {
+              userId: sb.id,
+              childId: ole,
+              date: dateOnly(MONDAY),
+              type: "WORK",
+              requestId: null,
+            },
           }),
         ).toBe(1);
       },

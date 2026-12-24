@@ -37,7 +37,7 @@ type Db = Prisma.TransactionClient;
  * The blocks such a match wrote don't count as a Vertretung planned for them
  * until then: the planned blocks the entry form gets (vertretung-requests)
  * and the check of direct work and a child's sick report by the child's id
- * (children) leave them out, as the day view does (decided 2026-12-24).
+ * (children) leave them out, as the day view does (since 2026-12-24).
  */
 export async function uncheckedVertretungMatchChildIds(
   db: Db,

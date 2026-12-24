@@ -166,9 +166,9 @@ export async function replaceVertretungBlocksOnWeekday(
 }
 
 /**
- * The given children with a Vertretung for userId on the date that an admin
- * planned or checked. Blocks a typed name's match wrote that an admin has
- * not checked yet don't count (uncheckedVertretungMatchChildIds).
+ * The given children with a Vertretung for userId on the date, except those
+ * whose Vertretung that day comes from a typed name's match an admin has
+ * not checked yet (uncheckedVertretungMatchChildIds).
  */
 export async function getVertretungCoverage(
   userId: string,

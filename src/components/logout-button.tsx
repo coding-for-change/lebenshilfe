@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { authClient } from "@/lib/auth-client";
+import { signOutOfApp } from "@/lib/sign-out";
 import { useRouter } from "next/navigation";
 
 export function LogoutButton() {
@@ -11,11 +11,7 @@ export function LogoutButton() {
     <Button
       variant="outline"
       className="text-muted-foreground"
-      onClick={async () => {
-        await authClient.signOut();
-        router.push("/login");
-        router.refresh();
-      }}
+      onClick={() => signOutOfApp(router)}
     >
       Abmelden
     </Button>

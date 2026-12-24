@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  clampHours,
-  END_HOUR,
   hoursToTime,
   packEvents,
   parseTime,
   snapHours,
-  START_HOUR,
   type CalendarEvent,
 } from "./week-utils";
 
@@ -161,14 +158,5 @@ describe("hours of the grid", () => {
     [8.9, 9],
   ])("snaps %f hours to the quarter hour %f", (hours, snapped) => {
     expect(snapHours(hours)).toBe(snapped);
-  });
-
-  it("keeps a dragged time inside the visible hours, 06:00 to 21:00", () => {
-    expect([START_HOUR, END_HOUR]).toEqual([6, 21]);
-    expect(clampHours(5.5)).toBe(6);
-    expect(clampHours(6)).toBe(6);
-    expect(clampHours(14.25)).toBe(14.25);
-    expect(clampHours(21)).toBe(21);
-    expect(clampHours(22.75)).toBe(21);
   });
 });

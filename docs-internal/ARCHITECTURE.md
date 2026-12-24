@@ -140,6 +140,14 @@ What the server writes to its output reaches the log collector. It says what hap
   - A stack frame's function name comes from the code, but can be data where code names a function from it.
 - **In the browser** the logger writes to the browser's console only, on the person's own device; the formatters and the console guard apply on the server.
 
+## Settings the browser remembers (`src/lib/browser-prefs.tsx`)
+
+Some settings of a screen stay in the browser for the signed-in user, such as the calendar's "Früher" and "Später" (`useHourExpanders` in `src/components/calendar/visible-hours.tsx`).
+
+- **Where.** `localStorage`, under `lebenshilfe:<user id>:<name>`, as JSON. `BrowserPrefsProvider` gives the hooks the user's id; the admin layout sets it. Without it (or when the browser refuses storage) a setting lasts only while the screen is open.
+- **What.** Settings of the screen only, such as two yes/no values: never a name, a note or anything about a child.
+- **Gone on signing out.** Every sign-out goes through `signOutOfApp` (`src/lib/sign-out.ts`), which removes all `lebenshilfe:` keys of every user before it ends the session.
+
 ## Health check (`src/app/api/health/route.ts`)
 
 The container healthcheck asks `GET /api/health` whether the app can reach its database.

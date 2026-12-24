@@ -9,12 +9,12 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { PLAN_FRAME } from "@/components/calendar/plan-boxes";
+import { HOUR_HEIGHT, parseTime } from "@/components/calendar/week-utils";
 import {
-  HOUR_HEIGHT,
-  START_HOUR,
-  parseTime,
-  clampHours,
-} from "@/components/calendar/week-utils";
+  clampToRange,
+  hourTop,
+  useHourRange,
+} from "@/components/calendar/visible-hours";
 import { runAction } from "@/lib/run-action";
 import { cn } from "@/lib/utils";
 import { getChildDayAction, getPlanningChildrenAction } from "../../actions";
@@ -193,6 +193,7 @@ export function PlacingColumnLayer({
   notice?: AssignmentNotice;
   onChanged: () => void;
 }) {
+  const range = useHourRange();
   if (!loaded?.day) return null;
   const { view, context } = childDayView(
     loaded.day,
@@ -205,11 +206,10 @@ export function PlacingColumnLayer({
   return (
     <>
       {view.planBoxes.map((box) => {
-        const top =
-          (clampHours(parseTime(box.start)) - START_HOUR) * HOUR_HEIGHT;
+        const from = clampToRange(parseTime(box.start), range);
+        const top = hourTop(from, range);
         const height =
-          (clampHours(parseTime(box.end)) - clampHours(parseTime(box.start))) *
-          HOUR_HEIGHT;
+          (clampToRange(parseTime(box.end), range) - from) * HOUR_HEIGHT;
         return (
           <div
             key={box.block.id}

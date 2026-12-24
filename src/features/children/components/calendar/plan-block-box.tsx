@@ -10,10 +10,13 @@ import {
 import { cn } from "@/lib/utils";
 import { toMin, type Fill, type Span } from "@/lib/calendar-fill";
 import {
-  clampHours,
   timeToHours,
   type PositionedEvent,
 } from "@/components/calendar/week-utils";
+import {
+  clampToRange,
+  useHourRange,
+} from "@/components/calendar/visible-hours";
 import {
   DeviationAlert,
   FillLayer,
@@ -144,6 +147,7 @@ export function PlanBlockBox({
     section: BlockSection | null;
   } | null>(null);
   const justDragged = useRef(false);
+  const range = useHourRange();
   const placingHere = context.placing?.date === context.isoDate;
   // The box, which may be longer than the block (joined Überstunden), stays
   // inside the grid; what moves is the Stundenplan block.
@@ -213,7 +217,7 @@ export function PlanBlockBox({
             vertretung && VERTRETUNG_MARK,
             dragOffset !== null && "ring-2 ring-primary",
           )}
-          style={slotStyle(ev, dragOffset)}
+          style={slotStyle(ev, range, dragOffset)}
           onPointerDown={(e) => e.stopPropagation()}
           // Where no section is (Überstunden joined to the block): the panel
           // with every card collapsed.
@@ -354,6 +358,7 @@ export function ScheduleGhostBox({
   onRestore: () => void;
 }) {
   const ref = useHideClipped<HTMLDivElement>();
+  const range = useHourRange();
   const s0 = toMin(ghost.start);
   const length = toMin(ghost.end) - s0;
   const first = ghost.missing[0];
@@ -362,11 +367,14 @@ export function ScheduleGhostBox({
     <div
       ref={ref}
       className={cn("pointer-events-none absolute z-0 rounded", GHOST_FRAME)}
-      style={slotStyle({
-        ...ghostEvent,
-        startHour: clampHours(timeToHours(ghost.start)),
-        endHour: clampHours(timeToHours(ghost.end)),
-      })}
+      style={slotStyle(
+        {
+          ...ghostEvent,
+          startHour: clampToRange(timeToHours(ghost.start), range),
+          endHour: clampToRange(timeToHours(ghost.end), range),
+        },
+        range,
+      )}
     >
       <button
         type="button"

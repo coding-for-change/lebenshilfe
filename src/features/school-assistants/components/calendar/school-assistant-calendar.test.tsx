@@ -857,6 +857,52 @@ describe("SchoolAssistantCalendar", () => {
     ).toBeInTheDocument();
   });
 
+  // Decided by the developer (2026-12-24), as in the child's calendar.
+  it("shows 06:00–17:00, widened to an entry in the evening, with „Früher“ and „Später“", async () => {
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => {
+        const week = weekOf(weekStart);
+        return {
+          ok: true,
+          data: {
+            ...week,
+            entries: [
+              ...week.entries,
+              {
+                id: "evening",
+                childId: "tom",
+                date: "2026-11-19",
+                startTime: "18:00",
+                endTime: "19:30",
+                signed: false,
+                indirect: false,
+                note: null,
+              },
+            ],
+          },
+        };
+      },
+    );
+    const { user, container } = renderCalendar();
+    const { desktop } = await views(container);
+    const hours = () =>
+      Array.from(
+        desktop.getByText("06:00", { exact: true }).parentElement!.children,
+        (c) => c.textContent,
+      );
+
+    expect(desktop.getByText("18:00–19:30")).toBeInTheDocument();
+    expect([hours()[0], hours().at(-1)]).toEqual(["06:00", "19:00"]);
+    await user.click(
+      desktop.getByRole("button", { name: "Früher (00:00–06:00)" }),
+    );
+    expect(hours()[0]).toBe("00:00");
+    await user.click(
+      desktop.getByRole("button", { name: "Später (20:00–24:00)" }),
+    );
+    expect(hours()).toHaveLength(24);
+  });
+
   it("says why a week could not be loaded", async () => {
     actions.getSchoolAssistantWeekAction.mockResolvedValue({
       ok: false,

@@ -532,6 +532,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** Red meant three things (a sick child, a sick Schulbegleiter, a deviation), and colour alone fails colour-blind admins.
 - **Status:** Built in #TBD (calendar feedback). A "colour-blind mode" setting was not needed: the marks are always there.
 
+### The week grids show 06:00–17:00, widened to what lies outside
+
+- **Date:** 2026-12-24 (decided by the developer, from partner feedback)
+- **Decision:** Both desktop week calendars (child and Schulbegleiter) show 06:00–17:00 by default, instead of 06:00–21:00. A week widens by itself, to the full hour, to anything drawn outside that range: a Stundenplan block, an entry, a ghost of the weekly plan, a child's Stundenplan behind the Schulbegleiter's blocks, and while placing a Zuweisung the child's blocks (a Zuweisung or Vertretung is drawn only inside the Stundenplan, so the blocks cover it). Example: an entry until 17:45 shows that week up to 18:00; the next week, without it, ends at 17:00 again. Nothing is ever cut at the edge any more. "Früher (00:00–06:00)" above the hours and "Später (17:00–24:00)" below open the rest of the night and the evening, each with "ausblenden" when open. The browser remembers both for the signed-in admin (localStorage under the user's id, two yes/no values and nothing else, removed on signing out); "Heute" and the week arrows keep them. A block moves and a new block is dragged out only within the hours shown, so moving one into the evening needs "Später" first. The line for "now" shows only inside the hours shown. The phones show the day as a list without a time axis, so nothing changes there.
+- **Why:** The hours after 17:00 were almost always empty and pushed the school day into a small part of the screen; cutting a block at the edge hid time silently.
+- **Status:** Built in #TBD (calendar feedback).
+
 ### "Geplant" is the time the Schulbegleiter was expected to work
 
 - **Date:** 2026-12-24

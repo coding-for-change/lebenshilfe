@@ -18,8 +18,7 @@ import {
 import { formatIsoDateUtc } from "@/lib/utils";
 
 export const HOUR_HEIGHT = 48; // px
-export const START_HOUR = 6; // 06:00
-export const END_HOUR = 21; // exclusive — last visible band starts 20:00
+// The hours a week shows: visible-hours.tsx.
 export const DAY_LABELS_DE = [
   "Montag",
   "Dienstag",
@@ -93,11 +92,6 @@ export function snapHours(h: number): number {
   return Math.round(h * 4) / 4;
 }
 
-// Clamp into the visible window [START_HOUR, END_HOUR].
-export function clampHours(h: number): number {
-  return Math.max(START_HOUR, Math.min(END_HOUR, h));
-}
-
 export type EventLayer = "schedule" | "absence" | "event";
 export type EventKind = "work" | "indirect";
 
@@ -105,8 +99,8 @@ export type CalendarEvent = {
   layer: EventLayer;
   // The column the event is drawn in (the calendar shows one week).
   weekday: number; // 0..6 (Mon..Sun)
-  startHour: number; // for full-day absences: START_HOUR
-  endHour: number; // for full-day absences: END_HOUR
+  startHour: number;
+  endHour: number;
   // Reference back to the underlying record id.
   id: string;
   // Display fields

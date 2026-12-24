@@ -16,10 +16,7 @@ import { cn } from "@/lib/utils";
 import {
   DAY_LABELS_DE,
   DAY_SHORT_DE,
-  END_HOUR,
   HOUR_HEIGHT,
-  START_HOUR,
-  clampHours,
   currentWeekStart,
   germanWeekRangeLabel,
   hoursToTime,
@@ -29,6 +26,15 @@ import {
   weekIsoDates,
   type CalendarEvent,
 } from "@/components/calendar/week-utils";
+import {
+  HourExpander,
+  HourRangeProvider,
+  clampToRange,
+  hourTop,
+  hoursOf,
+  useHourExpanders,
+  visibleHourRange,
+} from "@/components/calendar/visible-hours";
 import {
   addDays,
   minutesInBerlin,
@@ -113,11 +119,6 @@ type DragState = {
   startHour: number;
   endHour: number;
 } | null;
-
-const HOURS = Array.from(
-  { length: END_HOUR - START_HOUR + 1 },
-  (_, i) => START_HOUR + i,
-);
 
 export function KinderWeekCalendar({
   childId,
@@ -363,16 +364,16 @@ export function KinderWeekCalendar({
           ...view.planBoxes.map((p) => ({
             layer: "schedule" as const,
             weekday,
-            startHour: clampHours(parseTime(p.start)),
-            endHour: clampHours(parseTime(p.end)),
+            startHour: parseTime(p.start),
+            endHour: parseTime(p.end),
             id: p.block.id,
             label: "",
           })),
           ...view.extraBoxes.map((x) => ({
             layer: "event" as const,
             weekday,
-            startHour: clampHours(parseTime(x.start)),
-            endHour: clampHours(parseTime(x.end)),
+            startHour: parseTime(x.start),
+            endHour: parseTime(x.end),
             id: x.key,
             label: "",
           })),
@@ -401,6 +402,23 @@ export function KinderWeekCalendar({
       nowMin,
     ],
   );
+
+  // The week's hours reach everything drawn in it (visible-hours.tsx), so
+  // the boxes above need no cutting.
+  const [expanders, setExpanders] = useHourExpanders();
+  const range = useMemo(
+    () =>
+      visibleHourRange(
+        dayViews.flatMap(({ view }) => [
+          ...view.planBoxes,
+          ...view.extraBoxes,
+          ...view.scheduleGhosts,
+        ]),
+        expanders,
+      ),
+    [dayViews, expanders],
+  );
+  const hours = hoursOf(range);
 
   /** What the forms of a column's day need (see DayContext). */
   const contextOf = (weekday: number): DayContext => {
@@ -450,12 +468,12 @@ export function KinderWeekCalendar({
       col.setPointerCapture(e.pointerId);
       const rect = col.getBoundingClientRect();
       const yToHour = (clientY: number) =>
-        snapHours(START_HOUR + (clientY - rect.top) / HOUR_HEIGHT);
-      const startHour = clampHours(yToHour(e.clientY));
+        snapHours(range.start + (clientY - rect.top) / HOUR_HEIGHT);
+      const startHour = clampToRange(yToHour(e.clientY), range);
       setDrag({ weekday, startHour, endHour: startHour + 0.5 });
 
       const onMove = (ev: PointerEvent) => {
-        const next = clampHours(yToHour(ev.clientY));
+        const next = clampToRange(yToHour(ev.clientY), range);
         setDrag((prev) =>
           prev
             ? {
@@ -481,7 +499,7 @@ export function KinderWeekCalendar({
       col.addEventListener("pointerup", onUp);
       col.addEventListener("pointercancel", onUp);
     },
-    [],
+    [range],
   );
 
   // The grid shows Stundenplan blocks only; changing one changes that date.
@@ -601,269 +619,281 @@ export function KinderWeekCalendar({
 
         <CalendarLegend />
 
-        <div
-          className="overflow-hidden rounded-md border bg-card"
-          ref={gridRef}
-        >
-          <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b bg-muted/40 text-xs">
-            <div />
-            {DAY_LABELS_DE.map((label, weekday) => {
-              const isoDate = weekDates[weekday];
-              const isToday = isoDate === todayIso;
-              const dayAssignments = assignmentsByWeekday.get(weekday) ?? [];
-              const dayAbsence = absencesByWeekday.get(weekday) ?? null;
-              const dayHoliday = holidayByWeekday.get(weekday) ?? null;
-              const dayVertretungen = vertretungenByDate.get(isoDate) ?? [];
-              const dayPlan = dayPlans[weekday];
-              const daySchedules = dayPlan.blocks.map((b) => ({
-                ...b,
-                weekday,
-              }));
-              return (
-                <div
-                  key={label}
-                  inert={placing !== undefined && placing.date !== isoDate}
-                  className={cn(
-                    "flex min-w-0 flex-col items-center gap-1 border-l px-1.5 py-2 first:border-l-0",
-                    isToday && "text-primary",
-                    dayViews[weekday].view.tint &&
-                      TINT_HEADER[dayViews[weekday].view.tint!],
-                    placing && placing.date !== isoDate && "opacity-40",
-                  )}
-                >
-                  <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                    {DAY_SHORT_DE[weekday]}
-                  </div>
-                  <DayNumber
-                    isoDate={isoDate}
-                    today={isToday}
-                  />
-                  {dayHoliday ? (
-                    <DayChip
-                      kind="holiday"
-                      title={holidayTitle(dayHoliday)}
-                    />
-                  ) : null}
-                  {dayHoliday ? null : (
-                    <DayQuickAddSection
+        <HourRangeProvider value={range}>
+          <div
+            className="overflow-hidden rounded-md border bg-card"
+            ref={gridRef}
+          >
+            <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b bg-muted/40 text-xs">
+              <div />
+              {DAY_LABELS_DE.map((label, weekday) => {
+                const isoDate = weekDates[weekday];
+                const isToday = isoDate === todayIso;
+                const dayAssignments = assignmentsByWeekday.get(weekday) ?? [];
+                const dayAbsence = absencesByWeekday.get(weekday) ?? null;
+                const dayHoliday = holidayByWeekday.get(weekday) ?? null;
+                const dayVertretungen = vertretungenByDate.get(isoDate) ?? [];
+                const dayPlan = dayPlans[weekday];
+                const daySchedules = dayPlan.blocks.map((b) => ({
+                  ...b,
+                  weekday,
+                }));
+                return (
+                  <div
+                    key={label}
+                    inert={placing !== undefined && placing.date !== isoDate}
+                    className={cn(
+                      "flex min-w-0 flex-col items-center gap-1 border-l px-1.5 py-2 first:border-l-0",
+                      isToday && "text-primary",
+                      dayViews[weekday].view.tint &&
+                        TINT_HEADER[dayViews[weekday].view.tint!],
+                      placing && placing.date !== isoDate && "opacity-40",
+                    )}
+                  >
+                    <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                      {DAY_SHORT_DE[weekday]}
+                    </div>
+                    <DayNumber
                       isoDate={isoDate}
-                      childId={childId}
-                      childName={childLabel}
-                      lessons={formLessons(schedulePlans, dayPlan)}
-                      assignments={dayAssignments}
-                      absence={dayAbsence}
-                      vertretungen={dayVertretungen}
-                      unplaced={dayViews[weekday].view.unplaced}
-                      entries={dayViews[weekday].view.entries}
-                      weeklyAssignments={weeklyAssignmentsOn(
-                        assignmentSources,
-                        isoDate,
-                      )}
-                      daySchedules={daySchedules}
-                      hasPlan={hasStundenplan(dayPlan)}
-                      sickUserIds={sickByDate.get(isoDate)}
-                      schoolAssistantOptions={schoolAssistantOptions}
-                      onPlace={startPlacing(isoDate)}
-                      placing={placing}
-                      onChanged={onChanged}
+                      today={isToday}
                     />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-[64px_repeat(7,1fr)]">
-            {/* Hours gutter */}
-            <div className="relative">
-              {HOURS.map((h) => (
-                <div
-                  key={h}
-                  style={{ height: HOUR_HEIGHT }}
-                  className="border-b pr-2 text-right text-[11px] text-muted-foreground"
-                >
-                  {String(h).padStart(2, "0")}:00
-                </div>
-              ))}
+                    {dayHoliday ? (
+                      <DayChip
+                        kind="holiday"
+                        title={holidayTitle(dayHoliday)}
+                      />
+                    ) : null}
+                    {dayHoliday ? null : (
+                      <DayQuickAddSection
+                        isoDate={isoDate}
+                        childId={childId}
+                        childName={childLabel}
+                        lessons={formLessons(schedulePlans, dayPlan)}
+                        assignments={dayAssignments}
+                        absence={dayAbsence}
+                        vertretungen={dayVertretungen}
+                        unplaced={dayViews[weekday].view.unplaced}
+                        entries={dayViews[weekday].view.entries}
+                        weeklyAssignments={weeklyAssignmentsOn(
+                          assignmentSources,
+                          isoDate,
+                        )}
+                        daySchedules={daySchedules}
+                        hasPlan={hasStundenplan(dayPlan)}
+                        sickUserIds={sickByDate.get(isoDate)}
+                        schoolAssistantOptions={schoolAssistantOptions}
+                        onPlace={startPlacing(isoDate)}
+                        placing={placing}
+                        onChanged={onChanged}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
-            {DAY_LABELS_DE.map((label, weekday) => {
-              const dayView = dayViews[weekday];
-              const placingHere = placing?.date === weekDates[weekday];
-              return (
-                <div
-                  key={label}
-                  inert={placing !== undefined && !placingHere}
-                  className={cn(
-                    "relative border-l select-none",
-                    dayView.view.tint && TINT_COLUMN[dayView.view.tint],
-                    placing && !placingHere && "opacity-40",
-                  )}
-                  onPointerDown={(e) => {
-                    // While placing, a tap goes to a section, not a new block.
-                    if (placing) return;
-                    // Nothing is planned on sick days or in the holidays: the
-                    // Stundenplan is hidden there, so it can't be changed.
-                    const tint = dayView.view.tint;
-                    if (tint === "sick" || tint === "holiday") {
-                      if (e.button === 0) toast.info(NO_EDIT_MESSAGE[tint]);
-                      return;
-                    }
-                    handlePointerDown(e, weekday);
-                  }}
-                  style={{
-                    height: HOURS.length * HOUR_HEIGHT,
-                    touchAction: "none",
-                  }}
-                >
-                  {HOURS.map((h) => (
-                    <div
-                      key={h}
-                      style={{ height: HOUR_HEIGHT }}
-                      className="border-b border-border/50"
-                    />
-                  ))}
-
-                  {dayPlans[weekday].date === todayIso ? <NowLine /> : null}
+            <HourExpander
+              edge="earlier"
+              range={range}
+              open={expanders}
+              onChange={setExpanders}
+            />
+            <div className="grid grid-cols-[64px_repeat(7,1fr)]">
+              {/* Hours gutter */}
+              <div className="relative">
+                {hours.map((h) => (
                   <div
-                    inert={placingHere}
-                    className={cn(placingHere && "opacity-30")}
+                    key={h}
+                    style={{ height: HOUR_HEIGHT }}
+                    className="border-b pr-2 text-right text-[11px] text-muted-foreground"
                   >
-                    {dayView.view.scheduleGhosts.map((ghost) => (
-                      <ScheduleGhostBox
-                        key={`ghost-${ghost.key}`}
-                        ghost={ghost}
-                        onRestore={() =>
-                          addBackScheduleTime({
-                            childId,
-                            date: dayPlans[weekday].date,
-                            blocks: dayPlans[weekday].blocks,
-                            weeklyBlocks:
-                              weeklyBlocksOn(
-                                schedulePlans,
-                                dayPlans[weekday].date,
-                              ) ?? [],
-                            missing: ghost.missing,
-                            onChanged,
-                            ask,
-                          })
-                        }
+                    {String(h).padStart(2, "0")}:00
+                  </div>
+                ))}
+              </div>
+
+              {DAY_LABELS_DE.map((label, weekday) => {
+                const dayView = dayViews[weekday];
+                const placingHere = placing?.date === weekDates[weekday];
+                return (
+                  <div
+                    key={label}
+                    inert={placing !== undefined && !placingHere}
+                    className={cn(
+                      "relative border-l select-none",
+                      dayView.view.tint && TINT_COLUMN[dayView.view.tint],
+                      placing && !placingHere && "opacity-40",
+                    )}
+                    onPointerDown={(e) => {
+                      // While placing, a tap goes to a section, not a new block.
+                      if (placing) return;
+                      // Nothing is planned on sick days or in the holidays: the
+                      // Stundenplan is hidden there, so it can't be changed.
+                      const tint = dayView.view.tint;
+                      if (tint === "sick" || tint === "holiday") {
+                        if (e.button === 0) toast.info(NO_EDIT_MESSAGE[tint]);
+                        return;
+                      }
+                      handlePointerDown(e, weekday);
+                    }}
+                    style={{
+                      height: hours.length * HOUR_HEIGHT,
+                      touchAction: "none",
+                    }}
+                  >
+                    {hours.map((h) => (
+                      <div
+                        key={h}
+                        style={{ height: HOUR_HEIGHT }}
+                        className="border-b border-border/50"
                       />
                     ))}
-                  </div>
-                  {dayView.items.map(({ ev, plan, extra }) =>
-                    plan ? (
-                      <PlanBlockBox
-                        key={`plan-${ev.id}`}
-                        ev={ev}
-                        start={plan.start}
-                        end={plan.end}
-                        blockStart={plan.block.startTime}
-                        blockEnd={plan.block.endTime}
-                        fills={plan.fills}
-                        sections={plan.sections}
-                        people={plan.people}
-                        unassigned={plan.unassigned}
-                        sickOpen={plan.sickOpen}
-                        alert={plan.alert}
-                        dayChanged={dayPlans[weekday].source === "day"}
-                        onResetDay={() => resetDay(weekday)}
-                        vertretung={plan.coverers.some((c) => c.vertretung)}
-                        entries={plan.entries}
-                        context={contextOf(weekday)}
-                        onMove={(s, e) => handleMoveBlock(ev, s, e)}
-                        onEditSchedule={() =>
-                          setEditingBlock({ weekday, id: ev.id })
-                        }
-                        onDelete={() => handleDeleteBlock(ev.id)}
-                      />
-                    ) : extra ? (
-                      <div
-                        key={ev.id}
-                        inert={placingHere}
-                        className={cn(placingHere && "opacity-30")}
-                      >
-                        <EntryOnlyBox
-                          ev={ev}
-                          start={extra.start}
-                          end={extra.end}
-                          entries={extra.entries}
-                          label={[
-                            ...new Set(extra.entries.map((e) => e.userName)),
-                          ].join(", ")}
-                          onDelete={deleteEntry}
-                        />
-                      </div>
-                    ) : null,
-                  )}
 
-                  {dragSelection && dragSelection.weekday === weekday ? (
-                    <Popover
-                      open={createOpen}
-                      onOpenChange={(next) => {
-                        if (!next) {
-                          setCreateOpen(false);
-                          setDrag(null);
-                        }
-                      }}
+                    {dayPlans[weekday].date === todayIso ? <NowLine /> : null}
+                    <div
+                      inert={placingHere}
+                      className={cn(placingHere && "opacity-30")}
                     >
-                      <PopoverAnchor asChild>
-                        <div
-                          className="pointer-events-none absolute inset-x-1 z-30 rounded border-2 border-sky-500 bg-sky-500/15"
-                          style={{
-                            top:
-                              (dragSelection.startHour - START_HOUR) *
-                              HOUR_HEIGHT,
-                            height: Math.max(
-                              12,
-                              (dragSelection.endHour -
-                                dragSelection.startHour) *
-                                HOUR_HEIGHT,
-                            ),
-                          }}
-                        >
-                          <div className="absolute -top-5 left-0 rounded bg-sky-500 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                            {hoursToTime(dragSelection.startHour)}–
-                            {hoursToTime(dragSelection.endHour)}
-                          </div>
-                        </div>
-                      </PopoverAnchor>
-                      <PopoverContent
-                        side="right"
-                        align="start"
-                        sideOffset={8}
-                        collisionPadding={12}
-                        className="w-72 p-3"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onPointerDownOutside={(e) => e.stopPropagation()}
-                      >
-                        <EventCreateForm
-                          childId={childId}
-                          scheduleDate={dayPlans[dragSelection.weekday].date}
-                          scheduleDayBlocks={
-                            dayPlans[dragSelection.weekday].blocks
+                      {dayView.view.scheduleGhosts.map((ghost) => (
+                        <ScheduleGhostBox
+                          key={`ghost-${ghost.key}`}
+                          ghost={ghost}
+                          onRestore={() =>
+                            addBackScheduleTime({
+                              childId,
+                              date: dayPlans[weekday].date,
+                              blocks: dayPlans[weekday].blocks,
+                              weeklyBlocks:
+                                weeklyBlocksOn(
+                                  schedulePlans,
+                                  dayPlans[weekday].date,
+                                ) ?? [],
+                              missing: ghost.missing,
+                              onChanged,
+                              ask,
+                            })
                           }
-                          weekday={dragSelection.weekday}
-                          startHour={dragSelection.startHour}
-                          endHour={dragSelection.endHour}
-                          onSaved={() => {
-                            setCreateOpen(false);
-                            setDrag(null);
-                            onChanged();
-                          }}
-                          onCancel={() => {
-                            setCreateOpen(false);
-                            setDrag(null);
-                          }}
                         />
-                      </PopoverContent>
-                    </Popover>
-                  ) : null}
-                </div>
-              );
-            })}
+                      ))}
+                    </div>
+                    {dayView.items.map(({ ev, plan, extra }) =>
+                      plan ? (
+                        <PlanBlockBox
+                          key={`plan-${ev.id}`}
+                          ev={ev}
+                          start={plan.start}
+                          end={plan.end}
+                          blockStart={plan.block.startTime}
+                          blockEnd={plan.block.endTime}
+                          fills={plan.fills}
+                          sections={plan.sections}
+                          people={plan.people}
+                          unassigned={plan.unassigned}
+                          sickOpen={plan.sickOpen}
+                          alert={plan.alert}
+                          dayChanged={dayPlans[weekday].source === "day"}
+                          onResetDay={() => resetDay(weekday)}
+                          vertretung={plan.coverers.some((c) => c.vertretung)}
+                          entries={plan.entries}
+                          context={contextOf(weekday)}
+                          onMove={(s, e) => handleMoveBlock(ev, s, e)}
+                          onEditSchedule={() =>
+                            setEditingBlock({ weekday, id: ev.id })
+                          }
+                          onDelete={() => handleDeleteBlock(ev.id)}
+                        />
+                      ) : extra ? (
+                        <div
+                          key={ev.id}
+                          inert={placingHere}
+                          className={cn(placingHere && "opacity-30")}
+                        >
+                          <EntryOnlyBox
+                            ev={ev}
+                            start={extra.start}
+                            end={extra.end}
+                            entries={extra.entries}
+                            label={[
+                              ...new Set(extra.entries.map((e) => e.userName)),
+                            ].join(", ")}
+                            onDelete={deleteEntry}
+                          />
+                        </div>
+                      ) : null,
+                    )}
+
+                    {dragSelection && dragSelection.weekday === weekday ? (
+                      <Popover
+                        open={createOpen}
+                        onOpenChange={(next) => {
+                          if (!next) {
+                            setCreateOpen(false);
+                            setDrag(null);
+                          }
+                        }}
+                      >
+                        <PopoverAnchor asChild>
+                          <div
+                            className="pointer-events-none absolute inset-x-1 z-30 rounded border-2 border-sky-500 bg-sky-500/15"
+                            style={{
+                              top: hourTop(dragSelection.startHour, range),
+                              height: Math.max(
+                                12,
+                                (dragSelection.endHour -
+                                  dragSelection.startHour) *
+                                  HOUR_HEIGHT,
+                              ),
+                            }}
+                          >
+                            <div className="absolute -top-5 left-0 rounded bg-sky-500 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                              {hoursToTime(dragSelection.startHour)}–
+                              {hoursToTime(dragSelection.endHour)}
+                            </div>
+                          </div>
+                        </PopoverAnchor>
+                        <PopoverContent
+                          side="right"
+                          align="start"
+                          sideOffset={8}
+                          collisionPadding={12}
+                          className="w-72 p-3"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerDownOutside={(e) => e.stopPropagation()}
+                        >
+                          <EventCreateForm
+                            childId={childId}
+                            scheduleDate={dayPlans[dragSelection.weekday].date}
+                            scheduleDayBlocks={
+                              dayPlans[dragSelection.weekday].blocks
+                            }
+                            weekday={dragSelection.weekday}
+                            startHour={dragSelection.startHour}
+                            endHour={dragSelection.endHour}
+                            onSaved={() => {
+                              setCreateOpen(false);
+                              setDrag(null);
+                              onChanged();
+                            }}
+                            onCancel={() => {
+                              setCreateOpen(false);
+                              setDrag(null);
+                            }}
+                          />
+                        </PopoverContent>
+                      </Popover>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+            <HourExpander
+              edge="later"
+              range={range}
+              open={expanders}
+              onChange={setExpanders}
+            />
           </div>
-        </div>
+        </HourRangeProvider>
 
         <p className="text-xs text-muted-foreground">
           Tipp: Klicken und ziehen Sie in der Wochenansicht, um für{" "}

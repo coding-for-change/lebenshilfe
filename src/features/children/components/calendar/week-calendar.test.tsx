@@ -30,6 +30,7 @@ import type {
   SerializedWorkEvent,
 } from "../../serialize";
 import { HOUR_HEIGHT } from "@/components/calendar/week-utils";
+import { BrowserPrefsProvider } from "@/lib/browser-prefs";
 import { describeInEachTimeZone } from "../../../../../tests/time-zone";
 
 // The admin week calendar of a child (#398). It must show Monday to Sunday of
@@ -227,6 +228,8 @@ function renderCalendar(
     }[];
     sick?: { userId: string; date: string }[];
   } = {},
+  /** The signed-in admin, whose settings this browser remembers. */
+  userId?: string,
 ) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
   actions.listChildWeekEntriesAction.mockResolvedValue({
@@ -235,7 +238,7 @@ function renderCalendar(
   });
   const onChanged = vi.fn();
   const user = userEvent.setup();
-  const { container } = render(
+  const calendar = (
     <KinderWeekCalendar
       childId={CHILD_ID}
       childLabel="Kind Eins"
@@ -252,16 +255,29 @@ function renderCalendar(
       vertretungen={data.vertretungen ?? []}
       schoolAssistantOptions={SCHOOL_ASSISTANTS}
       onChanged={onChanged}
-    />,
+    />
+  );
+  const { container, unmount } = render(
+    userId ? (
+      <BrowserPrefsProvider userId={userId}>{calendar}</BrowserPrefsProvider>
+    ) : (
+      calendar
+    ),
   );
   // The desktop grid comes first, then the mobile view.
   const [desktopRoot, mobileRoot] = Array.from(container.children);
   const desktop = within(desktopRoot as HTMLElement);
   const mobile = within(mobileRoot as HTMLElement);
-  return { user, onChanged, desktop, mobile };
+  return { user, onChanged, desktop, mobile, container, unmount };
 }
 
 type View = ReturnType<typeof renderCalendar>["desktop"];
+
+/** The labels of the desktop grid's hour gutter, top to bottom. */
+function gutterHours(desktop: View) {
+  const gutter = desktop.getByText("06:00", { exact: true }).parentElement!;
+  return Array.from(gutter.children, (c) => c.textContent);
+}
 
 /** The head of a desktop day column ("Mo" … "So") with its chips and "+". */
 function desktopDay(desktop: View, day: string) {
@@ -775,8 +791,9 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
 // up or down and removed from the popover a click opens; a new block is
 // dragged out in an empty part of a day column. Every change is saved as the
 // Stundenplan of that one date (setDayScheduleAction); other dates keep the
-// weekly plan. Moves snap to quarter hours and stay inside the grid's
-// 06:00–21:00. A block with an entry moves and is removed the same way.
+// weekly plan. Moves snap to quarter hours and stay inside the hours the
+// grid shows (06:00–17:00 here). A block with an entry moves and is removed
+// the same way.
 //
 // Wednesday 21 Oct 2026, 10:00 in Berlin: the week of Monday 19 Oct.
 const WEEK_OF_19_OCT = "2026-10-21T08:00:00Z";
@@ -858,7 +875,7 @@ describeInEachTimeZone(
         );
       });
 
-      it("never leaves 06:00–21:00: a drop beyond the edge saves the block at the edge", async () => {
+      it("never leaves the hours shown: a drop beyond the edge saves the block at the edge", async () => {
         const { block } = await renderMondayBlock();
 
         drag(block, [600, 600 - 10 * HOUR_HEIGHT]);
@@ -868,7 +885,7 @@ describeInEachTimeZone(
 
         drag(block, [100, 100 + 20 * HOUR_HEIGHT]);
         expect(actions.setDayScheduleAction).toHaveBeenLastCalledWith(
-          mondaySaved(["17:00", "21:00"]),
+          mondaySaved(["13:00", "17:00"]),
         );
         expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(2);
       });
@@ -2203,12 +2220,11 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
   });
 });
 
-// The grid shows 06:00–21:00 and cuts a Stundenplan block that starts earlier
-// or ends later at its edge. Moving such a block must still move the times
-// the child has, keeping the block's length, not the cut ones. It moves no
-// further outside than it is: the drawn block stays inside the grid.
+// The grid shows 06:00–17:00, widened to every block of the week (decided by
+// the developer 2026-12-24): a block outside shows whole, never cut. Moving it
+// keeps its length and stops at the edge of the hours shown.
 describeInEachTimeZone(
-  "KinderWeekCalendar, moving a block that reaches outside 06:00–21:00",
+  "KinderWeekCalendar, a block outside 06:00–17:00",
   () => {
     describe.each([
       ["a Stundenplan block", false],
@@ -2222,7 +2238,10 @@ describeInEachTimeZone(
             : [],
         });
         await act(async () => {});
-        return desktopGrip(desktop, `${startTime}–${endTime}`);
+        return {
+          desktop,
+          block: desktopGrip(desktop, `${startTime}–${endTime}`),
+        };
       }
 
       it.each([
@@ -2234,7 +2253,7 @@ describeInEachTimeZone(
           "06:30",
           "09:00",
         ],
-        ["ends after 21:00", "19:00", "22:00", -HOUR_HEIGHT, "18:00", "21:00"],
+        ["ends after 17:00", "16:00", "18:30", -HOUR_HEIGHT, "15:00", "17:30"],
         [
           "lies wholly before 06:00",
           "04:00",
@@ -2246,7 +2265,7 @@ describeInEachTimeZone(
       ])(
         "keeps the length of a block that %s",
         async (_case, startTime, endTime, dy, newStart, newEnd) => {
-          const block = await renderMondayBlock(startTime, endTime);
+          const { block } = await renderMondayBlock(startTime, endTime);
 
           drag(block, [400, 400 + dy]);
 
@@ -2258,36 +2277,198 @@ describeInEachTimeZone(
       );
 
       it.each([
-        ["starts before 06:00", "05:30", "08:00", "3px"],
-        ["ends after 21:00", "19:00", "22:00", `${13 * HOUR_HEIGHT + 3}px`],
+        ["starts before 06:00", "05:30", "08:00", "05:00", "16:00", "27px"],
+        [
+          "ends after 17:00",
+          "16:00",
+          "18:30",
+          "06:00",
+          "18:00",
+          `${10 * HOUR_HEIGHT + 3}px`,
+        ],
       ])(
-        "draws a block that %s cut at the edge of the grid",
-        async (_case, startTime, endTime, top) => {
-          const block = await renderMondayBlock(startTime, endTime);
+        "shows a block that %s whole, with the week's hours widened to it",
+        async (_case, startTime, endTime, first, last, top) => {
+          const { desktop, block } = await renderMondayBlock(
+            startTime,
+            endTime,
+          );
 
-          // Two hours inside the grid, less the gap of 3px above and below.
+          const hours = gutterHours(desktop);
+          expect([hours[0], hours.at(-1)]).toEqual([first, last]);
+          // Two and a half hours, less the gap of 3px above and below.
           const frame = frameOf(block);
           expect(frame.style.top).toBe(top);
-          expect(frame.style.height).toBe(`${2 * HOUR_HEIGHT - 6}px`);
+          expect(frame.style.height).toBe(`${2.5 * HOUR_HEIGHT - 6}px`);
         },
       );
 
       it.each([
-        ["starts before 06:00, dragged up", "05:30", "08:00", -HOUR_HEIGHT],
-        ["ends after 21:00, dragged down", "19:00", "22:00", HOUR_HEIGHT],
+        [
+          "starts before 06:00, dragged up",
+          "05:30",
+          "08:00",
+          -HOUR_HEIGHT,
+          "05:00",
+          "07:30",
+        ],
+        [
+          "ends after 17:00, dragged down",
+          "16:00",
+          "18:30",
+          HOUR_HEIGHT,
+          "16:30",
+          "19:00",
+        ],
       ])(
-        "saves nothing for a block that %s",
-        async (_case, startTime, endTime, dy) => {
-          const block = await renderMondayBlock(startTime, endTime);
+        "stops a block that %s at the edge of the hours shown",
+        async (_case, startTime, endTime, dy, newStart, newEnd) => {
+          const { block } = await renderMondayBlock(startTime, endTime);
 
           drag(block, [400, 400 + dy]);
 
-          expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
+          expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+            mondaySaved([newStart, newEnd]),
+          );
         },
       );
     });
   },
 );
+
+// Decided by the developer (2026-12-24): 06:00–17:00 by default; a week widens
+// by itself to anything outside; "Früher" and "Später" open the night and the
+// evening, and this browser remembers them for the signed-in admin.
+describe("KinderWeekCalendar, the hours shown", () => {
+  afterEach(() => localStorage.clear());
+
+  it("shows 06:00–17:00 by default, with „Früher“ and „Später“ to open the rest", async () => {
+    const { desktop } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00")],
+    });
+    await act(async () => {});
+
+    expect(gutterHours(desktop)).toEqual(
+      Array.from(
+        { length: 11 },
+        (_, i) => `${String(6 + i).padStart(2, "0")}:00`,
+      ),
+    );
+    expect(
+      desktop.getByRole("button", { name: "Früher (00:00–06:00)" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      desktop.getByRole("button", { name: "Später (17:00–24:00)" }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("widens a week to an entry before 06:00 and one after 17:00, and the next week starts from 06:00–17:00 again", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00")],
+      workEvents: [
+        einsatz("2026-10-20", "05:15", "06:30"),
+        einsatz("2026-10-22", "17:00", "18:45"),
+      ],
+    });
+    await desktop.findByRole("button", {
+      name: /^Ohne Stundenplan 05:15–06:30/,
+    });
+
+    const hours = gutterHours(desktop);
+    expect([hours[0], hours.at(-1)]).toEqual(["05:00", "18:00"]);
+    expect(
+      desktop.getByRole("button", { name: /^Ohne Stundenplan 17:00–18:45/ }),
+    ).toBeInTheDocument();
+    // What stays hidden is the rest of the night and the evening.
+    expect(
+      desktop.getByRole("button", { name: "Früher (00:00–05:00)" }),
+    ).toBeInTheDocument();
+    expect(
+      desktop.getByRole("button", { name: "Später (19:00–24:00)" }),
+    ).toBeInTheDocument();
+
+    await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
+    await act(async () => {});
+    const next = gutterHours(desktop);
+    expect([next[0], next.at(-1)]).toEqual(["06:00", "16:00"]);
+  });
+
+  it("opens the night and the evening, keeps them across weeks and „Heute“, and hides them again", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00")],
+    });
+    await act(async () => {});
+
+    await user.click(
+      desktop.getByRole("button", { name: "Früher (00:00–06:00)" }),
+    );
+    await user.click(
+      desktop.getByRole("button", { name: "Später (17:00–24:00)" }),
+    );
+    expect(gutterHours(desktop)).toHaveLength(24);
+    expect([gutterHours(desktop)[0], gutterHours(desktop).at(-1)]).toEqual([
+      "00:00",
+      "23:00",
+    ]);
+
+    await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
+    await user.click(desktop.getByRole("button", { name: "Heute" }));
+    expect(gutterHours(desktop)).toHaveLength(24);
+
+    const hideEarlier = desktop.getByRole("button", {
+      name: "Früher ausblenden",
+    });
+    expect(hideEarlier).toHaveAttribute("aria-expanded", "true");
+    await user.click(hideEarlier);
+    expect(gutterHours(desktop)[0]).toBe("06:00");
+    await user.click(
+      desktop.getByRole("button", { name: "Später ausblenden" }),
+    );
+    expect(gutterHours(desktop).at(-1)).toBe("16:00");
+  });
+
+  it("remembers „Früher“ and „Später“ in this browser for the signed-in admin only, as two yes/no values", async () => {
+    const first = renderCalendar(WEEK_OF_19_OCT, {}, "admin-1");
+    await act(async () => {});
+    await first.user.click(
+      first.desktop.getByRole("button", { name: "Später (17:00–24:00)" }),
+    );
+    expect(
+      JSON.parse(localStorage.getItem("lebenshilfe:admin-1:calendar-hours")!),
+    ).toEqual({ earlier: false, later: true });
+    first.unmount();
+
+    const again = renderCalendar(WEEK_OF_19_OCT, {}, "admin-1");
+    await act(async () => {});
+    expect(gutterHours(again.desktop).at(-1)).toBe("23:00");
+    again.unmount();
+
+    // Another admin on the same browser starts with 06:00–17:00.
+    const other = renderCalendar(WEEK_OF_19_OCT, {}, "admin-2");
+    await act(async () => {});
+    expect(gutterHours(other.desktop).at(-1)).toBe("16:00");
+  });
+
+  it.each([
+    ["10:00", "2026-10-21T08:00:00Z", true],
+    ["19:30", "2026-10-21T17:30:00Z", false],
+  ])(
+    "draws the line for now (%s) only inside the hours shown",
+    async (_time, now, shown) => {
+      const { user, desktop, container } = renderCalendar(now, {
+        schedules: [schedule(2, "08:00", "12:00")],
+      });
+      await act(async () => {});
+      const line = () => container.querySelector("[data-now-line]");
+
+      expect(line() !== null).toBe(shown);
+      await user.click(
+        desktop.getByRole("button", { name: "Später (17:00–24:00)" }),
+      );
+      expect(line()).not.toBeNull();
+    },
+  );
+});
 
 describe("KinderWeekCalendar, loading the week's entries", () => {
   // The whole Monday is assigned, and recorded in every week.

@@ -27,12 +27,8 @@ import {
   type FillKind,
   type Span,
 } from "@/lib/calendar-fill";
-import {
-  END_HOUR,
-  HOUR_HEIGHT,
-  START_HOUR,
-  type PositionedEvent,
-} from "./week-utils";
+import { HOUR_HEIGHT, type PositionedEvent } from "./week-utils";
+import { hourTop, useHourRange, type HourRange } from "./visible-hours";
 import { FIT_PART, useHideClipped } from "./fit-content";
 
 // The building blocks shared by the admin calendars of a child
@@ -633,11 +629,13 @@ export function DeviationLines({
   );
 }
 
+/** Where an event sits in a day column that shows `range` (useHourRange). */
 export function slotStyle(
   ev: PositionedEvent,
+  range: HourRange,
   dragOffset: number | null = null,
 ): React.CSSProperties {
-  const top = (ev.startHour - START_HOUR) * HOUR_HEIGHT;
+  const top = hourTop(ev.startHour, range);
   const height = Math.max(20, (ev.endHour - ev.startHour) * HOUR_HEIGHT);
   const width = 100 / ev.cols;
   return {
@@ -673,6 +671,7 @@ export function EntryOnlyBox({
     entries.length > 0 && entries.every((e) => e.indirect === true);
   const kind = allIndirect ? "Indirekte Leistung" : "Ohne Stundenplan";
   const boxRef = useHideClipped<HTMLButtonElement>();
+  const range = useHourRange();
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -685,7 +684,7 @@ export function EntryOnlyBox({
             FILL_CLASSES.entryOnly,
             ENTRY_ONLY_FRAME,
           )}
-          style={slotStyle(ev)}
+          style={slotStyle(ev, range)}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <span className="flex flex-col gap-0.5 px-1.5 py-1">
@@ -766,13 +765,15 @@ export function DayNumber({
  * open Stundenplan time counts as Minusstunden.
  */
 export function NowLine() {
+  const range = useHourRange();
   const hours = minutesInBerlin() / 60;
-  if (hours < START_HOUR || hours > END_HOUR) return null;
+  if (hours < range.start || hours > range.end) return null;
   return (
     <div
       aria-hidden
+      data-now-line=""
       className="pointer-events-none absolute inset-x-0 z-20 flex items-center"
-      style={{ top: (hours - START_HOUR) * HOUR_HEIGHT }}
+      style={{ top: hourTop(hours, range) }}
     >
       <span className="-ml-1 size-2 rounded-full bg-primary" />
       <span className="h-0.5 flex-1 bg-primary" />

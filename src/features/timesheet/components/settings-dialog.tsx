@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { authClient } from "@/lib/auth-client";
+import { signOutOfApp } from "@/lib/sign-out";
 import { useRouter } from "next/navigation";
 
 type Section = "profil" | "konto";
@@ -36,9 +36,7 @@ export function SettingsDialog({ open, onOpenChange, name, email }: Props) {
   const handleSignOut = async () => {
     setSigningOut(true);
     try {
-      await authClient.signOut();
-      router.push("/login");
-      router.refresh();
+      await signOutOfApp(router);
     } finally {
       setSigningOut(false);
     }

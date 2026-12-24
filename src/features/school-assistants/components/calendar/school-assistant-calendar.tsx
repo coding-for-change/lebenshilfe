@@ -31,10 +31,7 @@ import {
 import {
   DAY_LABELS_DE,
   DAY_SHORT_DE,
-  END_HOUR,
   HOUR_HEIGHT,
-  START_HOUR,
-  clampHours,
   germanWeekRangeLabel,
   packEvents,
   currentWeekStart,
@@ -81,6 +78,14 @@ import {
   type SchoolAssistantOption,
   type SchoolAssistantPlacing,
 } from "@/features/children";
+import {
+  HourExpander,
+  HourRangeProvider,
+  hoursOf,
+  useHourExpanders,
+  useHourRange,
+  visibleHourRange,
+} from "@/components/calendar/visible-hours";
 import { getSchoolAssistantWeekAction } from "../../actions";
 import { minutesOf, toMin } from "@/lib/calendar-fill";
 import type { SerializedSchoolAssistantWeek } from "../../serialize";
@@ -91,11 +96,6 @@ import {
   type SbNote,
   type SbPlanBox,
 } from "../../week";
-
-const HOURS = Array.from(
-  { length: END_HOUR - START_HOUR + 1 },
-  (_, i) => START_HOUR + i,
-);
 
 /** The Schulbegleiter is sick that day and recorded none of the block. */
 const isGreyedOut = (box: SbPlanBox) =>
@@ -627,6 +627,7 @@ function SbPlanBlock({
 }) {
   const [open, setOpen] = useState(false);
   const boxRef = useHideClipped<HTMLButtonElement>();
+  const range = useHourRange();
   return (
     <Popover
       open={open}
@@ -645,7 +646,7 @@ function SbPlanBlock({
               : PLAN_FRAME,
             box.vertretung && VERTRETUNG_MARK,
           )}
-          style={slotStyle(ev)}
+          style={slotStyle(ev, range)}
         >
           <FillLayer
             start={box.start}
@@ -769,6 +770,7 @@ function SbGhostBlock({
   planning: Planning;
   ev: CalendarEvent & { col: number; cols: number };
 }) {
+  const range = useHourRange();
   return (
     <GhostPopover
       ghost={ghost}
@@ -783,7 +785,7 @@ function SbGhostBlock({
             "absolute z-[5] flex flex-col items-start gap-0.5 overflow-hidden rounded px-1.5 py-1 text-left text-[10px] leading-tight text-sky-900 hover:bg-sky-500/10 dark:text-sky-200",
             GHOST_FRAME,
           )}
-          style={slotStyle(ev)}
+          style={slotStyle(ev, range)}
         >
           <span className="max-w-full truncate text-muted-foreground">
             {ghost.childName}
@@ -810,72 +812,108 @@ function DesktopWeek({
   planning: Planning;
 }) {
   const todayIso = todayIsoBerlin();
+  // The week's hours reach everything drawn in it (visible-hours.tsx),
+  // also the child's Stundenplan while placing a Zuweisung.
+  const [expanders, setExpanders] = useHourExpanders();
+  const placingBlocks = planning.placing
+    ? (planning.placingDay?.day?.blocks ?? [])
+    : [];
+  const range = visibleHourRange(
+    [
+      ...days.flatMap((d) => [
+        ...d.planBoxes,
+        ...d.extraBoxes,
+        ...d.lessons,
+        ...d.ghosts,
+      ]),
+      ...placingBlocks.map((b) => ({ start: b.startTime, end: b.endTime })),
+    ],
+    expanders,
+  );
+  const hours = hoursOf(range);
   return (
-    <div className="overflow-hidden rounded-md border bg-card">
-      <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b bg-muted/40 text-xs">
-        <div />
-        {days.map((day) => (
-          <div
-            key={day.date}
-            inert={
-              planning.placing !== undefined &&
-              planning.placing.date !== day.date
-            }
-            className={cn(
-              "flex min-w-0 flex-col items-center gap-1 border-l px-1.5 py-2",
-              day.date === todayIso && "text-primary",
-              day.tint && TINT_HEADER[day.tint],
-              planning.placing &&
-                planning.placing.date !== day.date &&
-                "opacity-40",
-            )}
-          >
-            <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-              {DAY_SHORT_DE[day.weekday]}
-            </div>
-            <DayNumber
-              isoDate={day.date}
-              today={day.date === todayIso}
-            />
-            <DayNotes notes={day.notes} />
-            <AddAssignment
-              day={day}
-              planning={planning}
-            />
-          </div>
-        ))}
-      </div>
-      <div className="grid grid-cols-[64px_repeat(7,1fr)]">
-        <div>
-          {HOURS.map((h) => (
+    <HourRangeProvider value={range}>
+      <div className="overflow-hidden rounded-md border bg-card">
+        <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b bg-muted/40 text-xs">
+          <div />
+          {days.map((day) => (
             <div
-              key={h}
-              style={{ height: HOUR_HEIGHT }}
-              className="border-b pr-2 text-right text-[11px] text-muted-foreground"
+              key={day.date}
+              inert={
+                planning.placing !== undefined &&
+                planning.placing.date !== day.date
+              }
+              className={cn(
+                "flex min-w-0 flex-col items-center gap-1 border-l px-1.5 py-2",
+                day.date === todayIso && "text-primary",
+                day.tint && TINT_HEADER[day.tint],
+                planning.placing &&
+                  planning.placing.date !== day.date &&
+                  "opacity-40",
+              )}
             >
-              {String(h).padStart(2, "0")}:00
+              <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                {DAY_SHORT_DE[day.weekday]}
+              </div>
+              <DayNumber
+                isoDate={day.date}
+                today={day.date === todayIso}
+              />
+              <DayNotes notes={day.notes} />
+              <AddAssignment
+                day={day}
+                planning={planning}
+              />
             </div>
           ))}
         </div>
-        {days.map((day) => (
-          <DayColumn
-            key={day.date}
-            day={day}
-            planning={planning}
-          />
-        ))}
+        <HourExpander
+          edge="earlier"
+          range={range}
+          open={expanders}
+          onChange={setExpanders}
+        />
+        <div className="grid grid-cols-[64px_repeat(7,1fr)]">
+          <div>
+            {hours.map((h) => (
+              <div
+                key={h}
+                style={{ height: HOUR_HEIGHT }}
+                className="border-b pr-2 text-right text-[11px] text-muted-foreground"
+              >
+                {String(h).padStart(2, "0")}:00
+              </div>
+            ))}
+          </div>
+          {days.map((day) => (
+            <DayColumn
+              key={day.date}
+              day={day}
+              planning={planning}
+            />
+          ))}
+        </div>
+        <HourExpander
+          edge="later"
+          range={range}
+          open={expanders}
+          onChange={setExpanders}
+        />
       </div>
-    </div>
+    </HourRangeProvider>
   );
 }
 
 function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
   const { deleteEntry, dialog: entryDialog } = useDeleteEntry(planning.onSaved);
+  const range = useHourRange();
+  const hours = hoursOf(range);
+  // The week's hours reach every box (DesktopWeek): no cutting needed.
   const toEv = (key: string, start: string, end: string): CalendarEvent => ({
     layer: "event",
     weekday: day.weekday,
-    startHour: clampHours(parseTime(start)),
-    endHour: clampHours(parseTime(end)),
+    startHour: parseTime(start),
+    endHour: parseTime(end),
     id: key,
     label: "",
   });
@@ -886,8 +924,8 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
     const ev = (key: string, start: string, end: string): CalendarEvent => ({
       layer: "event",
       weekday: day.weekday,
-      startHour: clampHours(parseTime(start)),
-      endHour: clampHours(parseTime(end)),
+      startHour: parseTime(start),
+      endHour: parseTime(end),
       id: key,
       label: "",
     });
@@ -913,10 +951,10 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
         day.tint && TINT_COLUMN[day.tint],
         placing && !placingHere && "opacity-40",
       )}
-      style={{ height: HOURS.length * HOUR_HEIGHT }}
+      style={{ height: hours.length * HOUR_HEIGHT }}
     >
       {entryDialog}
-      {HOURS.map((h) => (
+      {hours.map((h) => (
         <div
           key={h}
           style={{ height: HOUR_HEIGHT }}
@@ -931,11 +969,10 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
           aria-hidden
           title={`Stundenplan ${l.childName} ${l.start}–${l.end}`}
           className="pointer-events-none absolute z-0 rounded border border-sky-700/25 bg-sky-500/[0.07]"
-          style={slotStyle({
-            ...toEv(l.key, l.start, l.end),
-            col: 0,
-            cols: 1,
-          })}
+          style={slotStyle(
+            { ...toEv(l.key, l.start, l.end), col: 0, cols: 1 },
+            range,
+          )}
         />
       ))}
       {placing && placingHere ? (

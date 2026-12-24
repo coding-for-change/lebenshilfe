@@ -44,7 +44,6 @@ flowchart LR
   uc_create_indirect_event_by_name --> f_vertretung_requests
   uc_create_indirect_event_by_name -->|"schemas"| f_timesheet
   uc_create_indirect_event_by_name -.-> uc_create_timesheet_event
-  uc_create_indirect_event_by_name -.-> uc_get_assigned_children
   uc_create_school_assistant --> f_invitations
   uc_create_school_assistant --> f_school_assistants
   uc_create_school_assistant --> f_users
@@ -82,18 +81,18 @@ flowchart LR
 
 ## Use case → features
 
-| Use case                             | Features (facade)                                                                                                 | Other feature files           | Database (src/lib) | Calls use cases                                   |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------ | ------------------------------------------------- |
-| `create-indirect-event-by-name`      | `vertretung-requests`                                                                                             | `timesheet/schemas`           | —                  | `create-timesheet-event`, `get-assigned-children` |
-| `create-school-assistant`            | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                                                 |
-| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                                                 |
-| `delete-school-assistant`            | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                                                 |
-| `export-child-data`                  | `children`, `data-subject-export`, `vertretung-requests`                                                          | `data-subject-export/schemas` | —                  | —                                                 |
-| `export-person-data`                 | `consent`, `data-subject-export`, `invitations`, `school-assistants`, `timesheet`, `users`, `vertretung-requests` | `data-subject-export/schemas` | —                  | —                                                 |
-| `get-assigned-children`              | `children`, `timesheet`, `vertretung-requests`                                                                    | —                             | —                  | —                                                 |
-| `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                                                 |
-| `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                  | —                                                 |
-| `list-own-entries`                   | `timesheet`, `vertretung-requests`                                                                                | —                             | —                  | —                                                 |
-| `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                                                 |
+| Use case                             | Features (facade)                                                                                                 | Other feature files           | Database (src/lib) | Calls use cases          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------ | ------------------------ |
+| `create-indirect-event-by-name`      | `vertretung-requests`                                                                                             | `timesheet/schemas`           | —                  | `create-timesheet-event` |
+| `create-school-assistant`            | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
+| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
+| `delete-school-assistant`            | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
+| `export-child-data`                  | `children`, `data-subject-export`, `vertretung-requests`                                                          | `data-subject-export/schemas` | —                  | —                        |
+| `export-person-data`                 | `consent`, `data-subject-export`, `invitations`, `school-assistants`, `timesheet`, `users`, `vertretung-requests` | `data-subject-export/schemas` | —                  | —                        |
+| `get-assigned-children`              | `children`, `timesheet`, `vertretung-requests`                                                                    | —                             | —                  | —                        |
+| `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
+| `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                  | —                        |
+| `list-own-entries`                   | `timesheet`, `vertretung-requests`                                                                                | —                             | —                  | —                        |
+| `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
 
 Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `health-check`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.

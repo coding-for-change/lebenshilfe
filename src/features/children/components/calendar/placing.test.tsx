@@ -505,7 +505,7 @@ describe("“Vertretung eintragen” from a person's section", () => {
     expect(panel.getByText("Wer fällt aus?")).toBeInTheDocument();
     expect(
       panel.getByText("Lea Hoffmann", { selector: "span" }).parentElement,
-    ).toHaveTextContent("Für Lea Hoffmann · 08:00–10:00");
+    ).toHaveTextContent("Lea Hoffmann · 08:00–10:00");
     // Only one person assigned: nothing to change.
     expect(panel.queryByRole("button", { name: /ändern/ })).toBeNull();
 
@@ -593,7 +593,7 @@ describe("“Vertretung eintragen” from a person's section", () => {
     await user.click(panel.getByRole("radio", { name: /Jonas Vogel/ }));
     expect(
       panel.getByText("Jonas Vogel", { selector: "span" }).parentElement,
-    ).toHaveTextContent("Für Jonas Vogel · 10:00–12:30");
+    ).toHaveTextContent("Jonas Vogel · 10:00–12:30");
   });
 
   it("is offered on a sick person's section instead of pointing to the “+”", async () => {

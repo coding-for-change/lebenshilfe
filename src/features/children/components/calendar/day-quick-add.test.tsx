@@ -1081,9 +1081,9 @@ describe("DayQuickAddSection", () => {
         await screen.findByText("Vertretung bearbeiten"),
       ).toBeInTheDocument();
       expect(screen.getByText("Wer fällt aus?")).toBeInTheDocument();
-      expect(screen.getByText(/^Für/, { selector: "p" })).toHaveTextContent(
-        "Für Testperson Eins · 11:00–13:00",
-      );
+      expect(
+        screen.getByText("Wer fällt aus?").nextElementSibling,
+      ).toHaveTextContent("Testperson Eins · 11:00–13:00");
       expect(screen.getByLabelText("Von")).toHaveValue("11:00");
       await pick(user, "Testperson Drei");
       fireEvent.change(screen.getByLabelText("Bis"), {

@@ -532,7 +532,7 @@ describe("a Vertretung's section", () => {
     expect(panel.getByText("Wer fällt aus?")).toBeInTheDocument();
     expect(
       panel.getByText("Lea Hoffmann (krank)").parentElement,
-    ).toHaveTextContent("Für Lea Hoffmann (krank) · die ganze Zeit");
+    ).toHaveTextContent("Lea Hoffmann (krank) · die ganze Zeit");
     expect(panel.getByText("Wer springt ein?")).toBeInTheDocument();
     expect(panel.getByRole("combobox")).toHaveTextContent("Mira Albers");
     expect(panel.queryByText("Vertreter")).toBeNull();

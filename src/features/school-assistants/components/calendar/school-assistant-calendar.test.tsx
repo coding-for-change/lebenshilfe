@@ -1219,7 +1219,7 @@ describe("SchoolAssistantCalendar", () => {
         await mobile.findByText(
           (_, el) =>
             el?.tagName === "P" &&
-            el.textContent === "Für Anna Schmidt · 08:00–12:00",
+            el.textContent === "Anna Schmidt · 08:00–12:00",
         ),
       ).toBeInTheDocument();
       await pick(user, mobile.getByRole("combobox"), "Ben Krause");

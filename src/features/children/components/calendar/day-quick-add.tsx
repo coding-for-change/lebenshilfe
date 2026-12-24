@@ -732,7 +732,6 @@ export function VertretungForm({
       <div className="flex flex-col gap-0.5">
         <span className="text-xs text-muted-foreground">Wer fällt aus?</span>
         <p className="text-xs">
-          Für{" "}
           <span className="font-medium">
             {vertretung.replacedUserName}
             {replaced?.sick ? " (krank)" : ""}

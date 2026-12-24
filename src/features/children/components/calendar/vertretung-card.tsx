@@ -103,8 +103,8 @@ const optionText = (p: AssignedOnDay) =>
     .join(" · ");
 
 /**
- * "Wer fällt aus?": one line for the person chosen ("Für Lea Hoffmann
- * (krank) · 08:00–10:00"), with "ändern" when someone else could be meant;
+ * "Wer fällt aus?": one line for the person chosen ("Lea Hoffmann (krank)
+ * · 08:00–10:00"), with "ändern" when someone else could be meant;
  * the list of everyone assigned that day once it is opened. Without
  * `onChange` the line is all (a saved Vertretung keeps whom it replaces).
  */
@@ -126,7 +126,6 @@ export function ReplacedPicker({
       <div className="flex flex-col gap-0.5">
         <span className="text-xs text-muted-foreground">Wer fällt aus?</span>
         <p className="text-xs">
-          Für{" "}
           <span className="font-medium">
             {chosen.userName}
             {chosen.sick ? " (krank)" : ""}

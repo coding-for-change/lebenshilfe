@@ -477,6 +477,11 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
         error: "Für eine indirekte Leistung genau ein Kind auswählen.",
       },
       {
+        what: "without a list of children",
+        overrides: () => ({ childIds: undefined }),
+        error: "Für eine indirekte Leistung genau ein Kind auswählen.",
+      },
+      {
         what: "without times",
         overrides: () => ({ startTime: undefined, endTime: undefined }),
         error: "Startzeit fehlt.",

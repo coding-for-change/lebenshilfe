@@ -4,6 +4,7 @@ import { prisma, withTransaction, type Db } from "@/lib/prisma";
 import { EventType, type Event, type Prisma } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
 import { updatedAtOf } from "@/lib/entry-version";
+import { OPEN_CORRECTION } from "@/lib/open-correction";
 import { deleteObjects } from "@/lib/storage";
 import { signatureKeysInUse } from "@/lib/signature-references";
 import {
@@ -698,10 +699,10 @@ export async function findHolidayOfPool(
   return findPoolHoliday(db, poolId, date);
 }
 
-/** The live, unsigned entries that replace one of `ids` (open corrections). */
+/** The open corrections (isOpenCorrection) that replace one of `ids`. */
 export async function listOpenCorrectionsOf(ids: string[]) {
   return prisma.event.findMany({
-    where: { replacesEventId: { in: ids }, deleted: false, signatureKey: null },
+    where: { AND: [OPEN_CORRECTION, { replacesEventId: { in: ids } }] },
   });
 }
 

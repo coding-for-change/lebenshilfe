@@ -3,9 +3,11 @@ import { twMerge } from "tailwind-merge";
 import {
   ANY_YEAR,
   BERLIN_TIME_ZONE,
+  WEEKDAYS_SHORT,
   isValidIsoDate,
   parseIsoDate,
   startOfDayUtc,
+  weekdayIndex,
   type IsoDate,
 } from "./dates";
 
@@ -101,6 +103,27 @@ export function formatDate(value: IsoDate | Date): string {
 /** "Dezember 2026" of a calendar date: `YYYY-MM-DD` or a UTC-midnight Date. */
 export function formatMonthYearLong(value: IsoDate | Date): string {
   return monthYearLongFormatter.format(toCalendarDate(value));
+}
+
+/** "Mo 14.12.2026" of a calendar date: `YYYY-MM-DD` or a UTC-midnight Date. */
+export function formatDateWithWeekday(value: IsoDate | Date): string {
+  const day = toCalendarDate(value);
+  return `${WEEKDAYS_SHORT[weekdayIndex(day)]} ${dateFormatter.format(day)}`;
+}
+
+/**
+ * "Mo 14.12.2026, 08:00–12:00": the day of an entry with its weekday, and its
+ * times when it has both (a whole-day entry such as a sick day has none). For
+ * a question that must name one entry among similar ones, such as "Eintrag
+ * löschen?".
+ */
+export function formatEntryDayAndTime(
+  date: IsoDate | Date,
+  startTime: string | null | undefined,
+  endTime: string | null | undefined,
+): string {
+  const day = formatDateWithWeekday(date);
+  return startTime && endTime ? `${day}, ${startTime}–${endTime}` : day;
 }
 
 /** "Di., 01.12." of a calendar date: `YYYY-MM-DD` or a UTC-midnight Date. */

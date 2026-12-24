@@ -369,6 +369,91 @@ describe("tapping while placing a Zuweisung", () => {
     );
   });
 
+  it("says that Lea's planned change stays when Jonas replaces her from the date on", async () => {
+    actions.listAssignmentVersionsFromAction.mockImplementation(
+      async (_child: string, profileId: string) => ({
+        ok: true,
+        data: profileId === "profile-lea" ? ["2026-11-05"] : [],
+      }),
+    );
+    const { user } = renderSection(
+      LEA_SECTION,
+      context({ placing: placingOf("assignment", JONAS) }),
+    );
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00: hier eintragen",
+      }),
+    );
+    const card = within(await screen.findByRole("dialog"));
+    const hint =
+      "Die geplante Zuweisung von Lea Hoffmann ab 05.11.2026 bleibt; ersetzt wird nur die Zeit bis dahin.";
+    expect(card.queryByText(hint)).toBeNull();
+
+    await user.click(card.getByRole("radio", { name: /Ab diesem Datum/ }));
+    expect(await card.findByText(hint)).toBeInTheDocument();
+    // Jonas's own later versions are what "Ab diesem Datum" replaces.
+    expect(card.queryByText(/Ersetzt die bereits geplante/)).toBeNull();
+
+    await user.click(
+      card.getByRole("radio", { name: /zusätzlich zu Lea Hoffmann/ }),
+    );
+    expect(card.queryByText(hint)).toBeNull();
+  });
+
+  it("warns before replacing Lea for time she has recorded already, and keeps her entry", async () => {
+    const entry = {
+      id: "entry-lea",
+      start: "08:00",
+      end: "09:00",
+      userId: "user-lea",
+      userName: "Lea Hoffmann",
+      indirect: false,
+      reported: false,
+      signed: true,
+      note: null,
+    };
+    const other = { ...entry, id: "entry-jonas", userId: "user-jonas" };
+    const { user } = renderSection(
+      LEA_SECTION,
+      context({
+        entries: [entry, other],
+        placing: placingOf("assignment", JONAS),
+      }),
+    );
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00: hier eintragen",
+      }),
+    );
+    const card = within(await screen.findByRole("dialog"));
+    const warning =
+      "Lea Hoffmann hat an diesem Tag schon 08:00–09:00 erfasst. Der Eintrag bleibt und zählt dann als Überstunden.";
+    expect(card.getByText(warning)).toBeInTheDocument();
+
+    // Not for time she keeps, nor when Jonas only comes in addition.
+    await user.clear(card.getByLabelText("Von"));
+    await user.type(card.getByLabelText("Von"), "09:00");
+    expect(card.queryByText(warning)).toBeNull();
+    await user.clear(card.getByLabelText("Von"));
+    await user.type(card.getByLabelText("Von"), "08:00");
+    expect(card.getByText(warning)).toBeInTheDocument();
+    await user.click(
+      card.getByRole("radio", { name: /zusätzlich zu Lea Hoffmann/ }),
+    );
+    expect(card.queryByText(warning)).toBeNull();
+    await user.click(
+      card.getByRole("radio", { name: /Lea Hoffmann ersetzen/ }),
+    );
+
+    await user.click(card.getByRole("button", { name: "Anlegen" }));
+    await waitFor(() =>
+      expect(actions.changeAssignmentAction).toHaveBeenCalledTimes(1),
+    );
+    // Entries are never part of the plan change.
+    expect(actions.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
+  });
+
   it("adds Jonas next to Lea when “zusätzlich” is chosen, and leaves Lea alone", async () => {
     const { user } = renderSection(
       LEA_SECTION,

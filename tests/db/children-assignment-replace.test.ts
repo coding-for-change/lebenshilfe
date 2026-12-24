@@ -30,6 +30,7 @@ import {
 const MONDAY = "2026-11-23";
 const MONDAY_BEFORE = "2026-11-16";
 const MONDAY_AFTER = "2026-11-30";
+const MONDAY_LATER = "2026-12-07";
 
 /**
  * One Schulbegleiter's Zuweisung with a child on a date, as [start, end]:
@@ -185,9 +186,72 @@ describeDb("children: a Zuweisung that replaces another", () => {
     ).toEqual([]);
   });
 
+  it("keeps the replaced person's later planned Zuweisung: theirs runs from the date until it", async () => {
+    // Lea's Mondays change to 08:00–11:00 from 07.12., planned already.
+    const f = await fixture();
+    await prisma.assignmentPlan.create({
+      data: {
+        childId: f.child.id,
+        profileId: f.lea.profile.id,
+        weekday: 0,
+        validFrom: dateOnly(MONDAY_LATER),
+        blocks: { create: { startTime: "08:00", endTime: "11:00" } },
+      },
+    });
+
+    ok(await replaceLea(f, "from", ["08:00", "10:00"], ["10:00", "12:00"]));
+
+    expect(
+      await prisma.assignmentPlan.findMany({
+        where: { childId: f.child.id, profileId: f.lea.profile.id },
+        select: { validFrom: true, blocks: { select: { startTime: true } } },
+        orderBy: { validFrom: "asc" },
+      }),
+    ).toEqual(
+      [
+        ["2000-01-01", "08:00"],
+        [MONDAY, "10:00"],
+        [MONDAY_LATER, "08:00"],
+      ].map(([date, startTime]) => ({
+        validFrom: dateOnly(date),
+        blocks: [{ startTime }],
+      })),
+    );
+    expect(
+      await zuweisungOn(f.child.id, f.lea.profile.id, MONDAY_AFTER),
+    ).toEqual([["10:00", "12:00"]]);
+    expect(
+      await zuweisungOn(f.child.id, f.lea.profile.id, MONDAY_LATER),
+    ).toEqual([["08:00", "11:00"]]);
+    // Jonas's from the date on, also after Lea's planned change.
+    expect(
+      await zuweisungOn(f.child.id, f.jonas.profile.id, MONDAY_LATER),
+    ).toEqual([["08:00", "10:00"]]);
+  });
+
   describe("refuses, and saves neither", () => {
     it("when it changes the replaced person's handed-over month", async () => {
       const f = await fixture();
+      await createMonthlyReport(f.lea.user.id, { month: 11 });
+      const before = await databaseSnapshot();
+
+      expect(
+        await replaceLea(f, "day", ["08:00", "10:00"], ["10:00", "12:00"]),
+      ).toEqual({
+        ok: false,
+        error: `Nicht gespeichert: Die Änderung betrifft einen Monat, der bereits an die Lehrkraft übergeben und gesperrt ist (${f.lea.profile.name}: November 2026).`,
+      });
+
+      expect(await databaseSnapshot()).toEqual(before);
+    });
+
+    it("when it would give the replaced person time in their handed-over month they no longer have", async () => {
+      // A stale view: Lea's Zuweisung was removed meanwhile, but the card
+      // still sends what she would keep. Only her own month lock sees it.
+      const f = await fixture();
+      await prisma.assignmentPlan.deleteMany({
+        where: { profileId: f.lea.profile.id },
+      });
       await createMonthlyReport(f.lea.user.id, { month: 11 });
       const before = await databaseSnapshot();
 

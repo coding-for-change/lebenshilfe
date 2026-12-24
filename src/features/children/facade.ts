@@ -81,6 +81,7 @@ import {
   listPlanVersionsFrom,
   listAssignmentPlanVersionsFrom,
   saveAssignmentPlanVersion,
+  insertAssignmentPlanVersion,
   listLaterAssignmentVersions,
   listChildrenForPlanning,
   listChildNames,
@@ -1187,7 +1188,8 @@ export const ChildrenFacade = {
    * same scope are saved in the same transaction, after the same checks
    * (without extending the Stundenplan): both or neither, under both
    * profiles' locks, and the handed-over months and the emptied-Vertretung
-   * question cover both.
+   * question cover both. From a date, the replaced person's windows run
+   * until their next version, which stays (insertAssignmentPlanVersion).
    */
   async changeAssignment(
     input: AssignmentChangeInput,
@@ -1249,7 +1251,12 @@ export const ChildrenFacade = {
             await setAssignmentDay({ childId, profileId, date, blocks }, tx);
             continue;
           }
-          await saveAssignmentPlanVersion(
+          // The one assigned replaces their later versions; the one they
+          // replace keeps theirs (a version runs until the next one).
+          const save = primary
+            ? saveAssignmentPlanVersion
+            : insertAssignmentPlanVersion;
+          await save(
             {
               childId,
               profileId,

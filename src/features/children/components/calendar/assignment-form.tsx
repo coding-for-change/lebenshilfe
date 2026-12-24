@@ -127,9 +127,9 @@ export function AssignmentForm({
   person?: { id: string; name: string };
   /**
    * Someone else's Zuweisung at the time tapped: the form asks "ersetzen"
-   * or "zusätzlich" (see AssignmentEditor).
+   * or "zusätzlich" (see AssignmentEditor), with their entries of the day.
    */
-  replacing?: { profileId: string; name: string };
+  replacing?: { profileId: string; name: string; entries?: Span[] };
   /** A hint about the windows entered, e.g. two children at once. */
   notice?: AssignmentNotice;
   /** The child is sick that day: its Stundenplan can't change then. */
@@ -287,13 +287,15 @@ export function AssignmentEditor({
   /**
    * Someone else assigned at the time entered (tap-to-place): their windows
    * on the date (`day`) and weekly on its weekday (`weekly`). The form asks
-   * whether the new Zuweisung replaces them for that time.
+   * whether the new Zuweisung replaces them for that time. `entries` are
+   * their entries with the child on the date.
    */
   replacing?: {
     profileId: string;
     name: string;
     day: Window[];
     weekly: Window[];
+    entries?: Span[];
   };
   onSaved: () => void;
   onCancel: () => void;
@@ -362,6 +364,20 @@ export function AssignmentEditor({
       ? { childId, date: isoDate, profileId }
       : null,
   );
+  // Those of the person replaced stay: theirs runs until the next one.
+  const replacedLater = useLaterVersions(
+    scope === "from" && replacing && mode === "replace" && childId
+      ? { childId, date: isoDate, profileId: replacing.profileId }
+      : null,
+  );
+  // What the person replaced recorded in that time stays (decided by the
+  // developer 2026-12-24): say so before saving.
+  const replacedEntries =
+    replacing && mode === "replace"
+      ? (replacing.entries ?? []).filter((e) =>
+          windowsOverlap(e, toWindow(time.value)),
+        )
+      : [];
 
   /**
    * "Ersetzen": the other person's windows in the scope less the time
@@ -524,6 +540,23 @@ export function AssignmentEditor({
               : `jeden ${weekday} ab ${dateLabel}`
           }
         />
+      ) : null}
+      {replacedEntries.length > 0 ? (
+        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
+          {replacing!.name} hat an diesem Tag schon{" "}
+          {replacedEntries.map((e) => `${e.start}–${e.end}`).join(", ")}{" "}
+          erfasst.{" "}
+          {replacedEntries.length === 1
+            ? "Der Eintrag bleibt und zählt dann als Überstunden."
+            : "Die Einträge bleiben und zählen dann als Überstunden."}
+        </p>
+      ) : null}
+      {replacedLater.length > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          Die geplante Zuweisung von {replacing!.name} ab{" "}
+          {formatDate(parseIsoDate(replacedLater[0]))} bleibt; ersetzt wird nur
+          die Zeit bis dahin.
+        </p>
       ) : null}
       {scope === "from" && past ? (
         <p className="text-xs text-muted-foreground">{PAST_START_HINT}</p>

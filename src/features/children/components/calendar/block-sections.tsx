@@ -662,7 +662,11 @@ export function PlacementCard({
       : undefined;
   const someoneElse =
     section.kind !== "open" && !own && section.profileId
-      ? { profileId: section.profileId, name: section.name }
+      ? {
+          profileId: section.profileId,
+          name: section.name,
+          entries: context.entries.filter((e) => e.userId === section.userId),
+        }
       : undefined;
   return (
     <AssignmentForm

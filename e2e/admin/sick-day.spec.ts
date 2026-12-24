@@ -57,7 +57,7 @@ test("a sick day the admin enters waits for the Schulbegleiter's signature, then
     .getByRole("list", { name: `Krankheitstage ${day.year}` })
     .getByRole("listitem");
   await expect(entered).toHaveCount(1);
-  await expect(entered).toContainText("Bestätigung ausstehend");
+  await expect(entered).toContainText("Unterschrift ausstehend");
   await expect(entered).toContainText("Anruf am Morgen");
 
   // The Schulbegleiter, on a phone.

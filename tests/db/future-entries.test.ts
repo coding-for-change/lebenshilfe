@@ -25,6 +25,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  yesFor,
 } from "./helpers";
 
 // Entries for a future day (issue #391). Work is recorded once it has
@@ -159,6 +160,7 @@ describeDb("entries for a future day", () => {
           endTime: "14:00",
           note: NOTE,
           signaturePngBase64: SIGNATURE,
+          ...yesFor(child.id),
         }),
       stored: async () =>
         (await prisma.event.findMany({ where: { type: "INDIRECT" } })).map(

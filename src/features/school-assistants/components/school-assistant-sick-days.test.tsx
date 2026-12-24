@@ -9,6 +9,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
 import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
+import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../tests/confirm-dialog";
 
 // A Schulbegleiter's own sick days on their page (decided 2026-12-21): the
 // admin enters them, changes their day and note, deletes them and takes back
@@ -135,8 +140,8 @@ describe("SchoolAssistantSickDays: the list", () => {
     expect(actions.list).toHaveBeenCalledWith(PROFILE_ID, YEAR);
     expect(items).toHaveLength(3);
     expect(items[0]).toHaveTextContent("UnterschriebenGrippe");
-    expect(items[1]).toHaveTextContent("Bestätigung ausstehend");
-    expect(items[2]).toHaveTextContent("Korrektur · Bestätigung ausstehend");
+    expect(items[1]).toHaveTextContent("Unterschrift ausstehend");
+    expect(items[2]).toHaveTextContent("Korrektur · Unterschrift ausstehend");
     // A correction is taken back, not deleted: deleting it would leave the
     // signed original withdrawn too.
     expect(
@@ -157,11 +162,10 @@ describe("SchoolAssistantSickDays: the list", () => {
   it("labels a correction that can't be taken back as one, and says before deleting it that the original stays withdrawn", async () => {
     actions.list.mockResolvedValue(listed([STUCK_CORRECTION]));
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderList();
 
     const stuck = within(await list()).getByRole("listitem");
-    expect(stuck).toHaveTextContent("Korrektur · Bestätigung ausstehend");
+    expect(stuck).toHaveTextContent("Korrektur · Unterschrift ausstehend");
     expect(
       within(stuck).queryByRole("button", { name: /zurücknehmen/ }),
     ).not.toBeInTheDocument();
@@ -171,9 +175,11 @@ describe("SchoolAssistantSickDays: the list", () => {
       }),
     );
 
-    expect(ask).toHaveBeenCalledWith(
-      `Korrektur am 06.03.${YEAR} löschen?\n\nDer ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.`,
+    const question = await findQuestion(`Korrektur am 06.03.${YEAR} löschen?`);
+    expect(questionText(question)).toBe(
+      "Der ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.",
     );
+    await answer(user, question, "Löschen");
     await waitFor(() =>
       expect(actions.remove).toHaveBeenCalledWith(STUCK_CORRECTION.id),
     );
@@ -442,42 +448,51 @@ describe("SchoolAssistantSickDays: entering and changing", () => {
   });
 });
 
+// The questions are the app's own dialog, never the browser's box (decided
+// 2026-12-24).
 describe("SchoolAssistantSickDays: deleting and taking back", () => {
   it("deletes a sick day after asking", async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderList();
 
     await user.click(
       within(await row("Grippe")).getByRole("button", { name: /löschen/ }),
     );
 
-    expect(window.confirm).toHaveBeenCalledWith(
+    const question = await findQuestion("Krankheitstag löschen?");
+    expect(questionText(question)).toBe(
       `Krankheitstag am 02.03.${YEAR} löschen?`,
     );
+    expect(actions.remove).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
     await waitFor(() => expect(actions.remove).toHaveBeenCalledWith(SIGNED.id));
     expect(toast.success).toHaveBeenCalledWith("Krankheitstag gelöscht.");
     await waitFor(() => expect(actions.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(question).not.toBeInTheDocument());
   });
 
-  it("deletes nothing when the admin says no, and shows a refusal", async () => {
+  it("deletes nothing when the admin cancels, and shows a refusal with the question still open", async () => {
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderList();
     const signed = await row("Grippe");
 
     await user.click(within(signed).getByRole("button", { name: /löschen/ }));
+    const cancelled = await findQuestion("Krankheitstag löschen?");
+    await answer(user, cancelled, "Abbrechen");
+    await waitFor(() => expect(cancelled).not.toBeInTheDocument());
     expect(actions.remove).not.toHaveBeenCalled();
 
-    ask.mockReturnValue(true);
     actions.remove.mockResolvedValue({ ok: false, error: "Nein." });
     await user.click(within(signed).getByRole("button", { name: /löschen/ }));
+    const refused = await findQuestion("Krankheitstag löschen?");
+    await answer(user, refused, "Löschen");
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Nein."));
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(refused).toBeInTheDocument();
   });
 
   it("takes back a correction after asking", async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     renderList();
     const items = within(await list()).getAllByRole("listitem");
 
@@ -485,20 +500,23 @@ describe("SchoolAssistantSickDays: deleting and taking back", () => {
       within(items[2]).getByRole("button", { name: /zurücknehmen/ }),
     );
 
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining(`${NAME} muss nichts neu bestätigen`),
+    const question = await findQuestion("Korrektur zurücknehmen?");
+    expect(questionText(question)).toBe(
+      `Die Änderung wird verworfen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder; ${NAME} muss nichts neu bestätigen.`,
     );
+    expect(actions.takeBack).not.toHaveBeenCalled();
+    await answer(user, question, "Zurücknehmen");
     await waitFor(() =>
       expect(actions.takeBack).toHaveBeenCalledWith(CORRECTION.id),
     );
     expect(toast.success).toHaveBeenCalledWith(
       "Korrektur zurückgenommen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder.",
     );
+    await waitFor(() => expect(actions.list).toHaveBeenCalledTimes(2));
   });
 
-  it("takes back nothing when the admin says no, and shows a refusal", async () => {
+  it("takes back nothing when the admin cancels, and shows a refusal with the question still open", async () => {
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderList();
     const items = within(await list()).getAllByRole("listitem");
     const takeBack = within(items[2]).getByRole("button", {
@@ -506,16 +524,22 @@ describe("SchoolAssistantSickDays: deleting and taking back", () => {
     });
 
     await user.click(takeBack);
+    const cancelled = await findQuestion("Korrektur zurücknehmen?");
+    await answer(user, cancelled, "Abbrechen");
+    await waitFor(() => expect(cancelled).not.toBeInTheDocument());
     expect(actions.takeBack).not.toHaveBeenCalled();
 
-    ask.mockReturnValue(true);
     actions.takeBack.mockResolvedValue({
       ok: false,
       error: "Schon bestätigt.",
     });
     await user.click(takeBack);
+    const refused = await findQuestion("Korrektur zurücknehmen?");
+    await answer(user, refused, "Zurücknehmen");
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Schon bestätigt."),
     );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(refused).toBeInTheDocument();
   });
 });

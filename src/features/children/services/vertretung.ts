@@ -186,7 +186,10 @@ export async function deleteVertretung(
 
 /**
  * Which of the children the account covers on a date without a Zuweisung: by
- * a planned Vertretung, or by one it reported itself that day.
+ * a Vertretung an admin planned, or by one it reported itself that day. A
+ * reported one whose typed name's match an admin has not checked yet doesn't
+ * count until then (#645): listReportedVertretungen leaves it out, and a
+ * match plans nothing, so it is never among the planned ones.
  */
 export async function getVertretungCoverage(
   userId: string,

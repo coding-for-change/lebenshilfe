@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import {
   AlertTriangle,
   CalendarOff,
@@ -11,12 +11,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
+import { parseIsoDate } from "@/lib/dates";
+import { cn, formatEntryDayAndTime } from "@/lib/utils";
 import { deleteWorkEventAsAdminAction } from "@/features/children/actions";
 import {
   SickDayVertretung,
@@ -341,37 +343,49 @@ function VertretungQuickAction({
  * times it names none, as the item then says "Arbeitszeit".
  */
 function deleteQuestion(flag: ChildAbsentWorkBookedFlag): string {
-  const time =
-    flag.workStart && flag.workEnd ? `, ${flag.workStart}–${flag.workEnd}` : "";
-  return `Arbeitszeit von ${flag.workUserName} bei ${flag.childName} am ${formatDayWithWeekday(flag.date)}${time} wirklich löschen?`;
+  const when = formatEntryDayAndTime(
+    parseIsoDate(flag.date),
+    flag.workStart,
+    flag.workEnd,
+  );
+  return `Arbeitszeit von ${flag.workUserName} bei ${flag.childName} am ${when} wirklich löschen?`;
 }
 
 function DeleteWorkQuickAction({ flag }: { flag: ChildAbsentWorkBookedFlag }) {
-  const [pending, startTransition] = useTransition();
+  const [asking, setAsking] = useState(false);
 
-  const handleDelete = () => {
-    if (!confirm(deleteQuestion(flag))) return;
-    startTransition(async () => {
-      try {
-        await runAction(deleteWorkEventAsAdminAction(flag.workEventId));
-        toast.success("Arbeitszeit gelöscht.");
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-        );
-      }
-    });
-  };
+  // Throws on a refusal, so the question stays open (ConfirmDialog).
+  async function deleteWork() {
+    try {
+      await runAction(deleteWorkEventAsAdminAction(flag.workEventId));
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
+      );
+      throw err;
+    }
+    toast.success("Arbeitszeit gelöscht.");
+  }
 
   return (
-    <Button
-      size="sm"
-      variant="destructive"
-      className="w-full sm:w-auto"
-      onClick={handleDelete}
-      disabled={pending}
-    >
-      <Stethoscope className="size-3.5" /> Arbeitszeit löschen
-    </Button>
+    <>
+      <Button
+        size="sm"
+        variant="destructive"
+        className="w-full sm:w-auto"
+        onClick={() => setAsking(true)}
+      >
+        <Stethoscope className="size-3.5" /> Arbeitszeit löschen
+      </Button>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Arbeitszeit löschen?"
+        description={deleteQuestion(flag)}
+        confirmLabel="Löschen"
+        variant="destructive"
+        onConfirm={deleteWork}
+      />
+    </>
   );
 }

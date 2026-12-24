@@ -65,5 +65,8 @@ test("the Hauptadmin adds an entry for a Schulbegleiter in the child's Historie"
     .getByRole("listitem")
     .filter({ hasText: "14:00 – 15:00" });
   await expect(added).toContainText(SCHULBEGLEITER.name);
-  await expect(added).toContainText("Admin");
+  // Made by the Verwaltung, so it waits for the Schulbegleiter's signature.
+  await expect(added).toContainText(
+    "Von der VerwaltungUnterschrift ausstehend",
+  );
 });

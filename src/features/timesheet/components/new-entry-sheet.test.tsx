@@ -22,6 +22,7 @@ import type { ComponentProps } from "react";
 import { toast } from "sonner";
 import { todayIsoBerlin } from "@/lib/dates";
 import {
+  describeInEachTimeZone,
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
 } from "../../../../tests/time-zone";
@@ -1011,10 +1012,13 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
       sheet.openOn(TUESDAY);
       await user.click(screen.getByRole("button", { name: "Indirekt" }));
 
-      // The day's child is filled in; the note is required.
+      // The day's child is filled in, picked from the user's own list, so
+      // the form doesn't ask about it (decided 2026-12-24); the note is
+      // required.
       expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
         "Lina Beispielkind",
       );
+      expect(screen.queryByRole("radiogroup")).toBeNull();
       expect(saveButton()).toBeDisabled();
       setTime("Start", "14:00");
       setTime("Ende", "15:30");
@@ -1041,6 +1045,7 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
         endTime: "15:30",
         note: "Elterngespräch",
         signaturePngBase64: SIGNATURE_PNG,
+        ownChildAnswer: { answer: "yes", childId: CHILD.id },
       });
       expect(save.createEvent).not.toHaveBeenCalled();
       expect(toast.success).toHaveBeenCalledWith(message);
@@ -2193,6 +2198,16 @@ describe("NewEntrySheet on a day the child's school is off", () => {
 
     expect(screen.getByText(OFF)).toBeVisible();
     expect(saveButton()).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: "Ja" }));
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+
+    // Another child of that name: the admin's decision checks the day.
+    await user.click(
+      screen.getByRole("radio", { name: "Nein, ein anderes Kind" }),
+    );
+    expect(screen.queryByText(OFF)).toBeNull();
+    expect(saveButton()).toBeEnabled();
   });
 
   // The form knows nothing about any other child: whether the name is that of
@@ -2211,6 +2226,514 @@ describe("NewEntrySheet on a day the child's school is off", () => {
     expect(saveButton()).toBeEnabled();
   });
 });
+
+// A name typed for a Vertretung or for indirect service that is the name of a
+// child the Schulbegleiter sees anyway (a child of a Zuweisung, or one with a
+// Vertretung planned for them that day): the form asks before it saves, and
+// sends the answer (decided 2026-12-24). It holds nothing about any other
+// child, so whether another child has the name changes nothing here. The
+// day's children and their times come from the date, so on any device.
+describeInEachTimeZone(
+  "NewEntrySheet: the question for a name of the Schulbegleiter's own child",
+  () => {
+    const MIA: ChildOption = {
+      ...TOM,
+      id: "child-mia",
+      firstName: "Mia",
+      lastName: "Vertretungskind",
+    };
+    const LINA_TOO: ChildOption = { ...CHILD, id: "child-lina-2" };
+    const linaTuesday: DatedBlock = {
+      id: "lina-tue",
+      childId: CHILD.id,
+      date: TUESDAY,
+      weekday: 1, // Tuesday (Mon = 0)
+      startTime: "08:00",
+      endTime: "12:00",
+      source: "plan",
+    };
+    const miaBlock = {
+      id: "block-mia",
+      date: TUESDAY,
+      childId: MIA.id,
+      childName: "Mia Vertretungskind",
+      startTime: "10:00",
+      endTime: "12:00",
+      vorviertelstunde: false,
+      nachviertelstunde: false,
+    };
+    const SINGLE = "Meinen Sie das Kind Lina Beispielkind, das Sie begleiten?";
+    const PLANNED =
+      "Meinen Sie das Kind Mia Vertretungskind, für das Sie an diesem Tag als Vertretung eingetragen sind?";
+    const question = (name: string) => screen.getByRole("radiogroup", { name });
+    const anyQuestion = () => screen.queryByRole("radiogroup");
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      save.createVertretungRequest.mockResolvedValue({
+        ok: true,
+        data: { status: "CREATED" },
+      });
+      save.createIndirectEventByName.mockResolvedValue({
+        ok: true,
+        data: { status: "QUEUED" },
+      });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function typeVertretung(
+      user: ReturnType<typeof userEvent.setup>,
+      name: string,
+    ) {
+      await user.click(screen.getByRole("button", { name: "Vertretung" }));
+      const field = screen.getByLabelText("Name des Kindes");
+      await user.clear(field);
+      await user.type(field, name);
+    }
+
+    it("asks for the own child's name, with any capitalisation, and saves nothing until it is answered", async () => {
+      const user = userEvent.setup();
+      const sheet = mountSheet(TUESDAY_1000_BERLIN);
+      sheet.openOn(TUESDAY);
+
+      await typeVertretung(user, "lina beispielkind");
+
+      const asked = question(SINGLE);
+      expect(
+        within(asked)
+          .getAllByRole("radio")
+          .map((radio) => radio.closest("label")?.textContent),
+      ).toEqual(["Ja", "Nein, ein anderes Kind"]);
+      expect(saveButton()).toBeDisabled();
+      await user.click(saveButton());
+      for (const action of saveActions) expect(action).not.toHaveBeenCalled();
+    });
+
+    it('saves the Vertretung for the own child on "Ja"', async () => {
+      const user = userEvent.setup();
+      const sheet = mountSheet(TUESDAY_1000_BERLIN);
+      sheet.openOn(TUESDAY);
+      await typeVertretung(user, "Lina Beispielkind");
+
+      await user.click(
+        within(question(SINGLE)).getByRole("radio", { name: "Ja" }),
+      );
+      expect(saveButton()).toBeEnabled();
+      await sign(user);
+
+      await waitFor(() =>
+        expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+      );
+      expect(save.createVertretungRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          childNameText: "Lina Beispielkind",
+          ownChildAnswer: { answer: "yes", childId: CHILD.id },
+        }),
+      );
+    });
+
+    it('sends the Vertretung to the admins on "Nein, ein anderes Kind", and says so', async () => {
+      const user = userEvent.setup();
+      save.createVertretungRequest.mockResolvedValue({
+        ok: true,
+        data: { status: "QUEUED" },
+      });
+      const sheet = mountSheet(TUESDAY_1000_BERLIN);
+      sheet.openOn(TUESDAY);
+      await typeVertretung(user, "Lina Beispielkind");
+
+      await user.click(
+        screen.getByRole("radio", { name: "Nein, ein anderes Kind" }),
+      );
+      expect(
+        screen.getByText(
+          "Die Verwaltung prüft den Namen und ordnet den Eintrag dem richtigen Kind zu.",
+        ),
+      ).toBeVisible();
+      await sign(user);
+
+      await waitFor(() =>
+        expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+      );
+      expect(save.createVertretungRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          childNameText: "Lina Beispielkind",
+          ownChildAnswer: { answer: "no" },
+        }),
+      );
+      expect(toast.success).toHaveBeenCalledWith(
+        "Erfasst, die Verwaltung prüft.",
+      );
+    });
+
+    it("asks nothing for any other name, and sends no answer", async () => {
+      const user = userEvent.setup();
+      save.createVertretungRequest.mockResolvedValue({
+        ok: true,
+        data: { status: "QUEUED" },
+      });
+      const sheet = mountSheet(TUESDAY_1000_BERLIN);
+      sheet.openOn(TUESDAY);
+
+      // Only the first name, and a name of no child of theirs.
+      await typeVertretung(user, "Lina");
+      expect(anyQuestion()).toBeNull();
+      await typeVertretung(user, "Ida Neu");
+      expect(anyQuestion()).toBeNull();
+      await sign(user);
+
+      await waitFor(() =>
+        expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+      );
+      expect(save.createVertretungRequest).toHaveBeenCalledWith(
+        expect.not.objectContaining({ ownChildAnswer: expect.anything() }),
+      );
+    });
+
+    it("asks again when the name or the day changes", async () => {
+      const user = userEvent.setup();
+      const sheet = mountSheet(TUESDAY_1000_BERLIN);
+      const date = sheet.openOn(TUESDAY);
+      await typeVertretung(user, "Lina Beispielkind");
+      await user.click(screen.getByRole("radio", { name: "Ja" }));
+      expect(saveButton()).toBeEnabled();
+
+      // Another day: the answer was for Tuesday.
+      fireEvent.change(date, { target: { value: "2026-11-30" } });
+      expect(screen.getByRole("radio", { name: "Ja" })).not.toBeChecked();
+      expect(saveButton()).toBeDisabled();
+      await user.click(screen.getByRole("radio", { name: "Ja" }));
+
+      // Another name, then the same name again.
+      await typeVertretung(user, "Ida Neu");
+      expect(anyQuestion()).toBeNull();
+      await typeVertretung(user, "Lina Beispielkind");
+      expect(screen.getByRole("radio", { name: "Ja" })).toBeChecked();
+    });
+
+    it("asks about a child with a Vertretung planned for the Schulbegleiter that day only", async () => {
+      const user = userEvent.setup();
+      const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+        assignedChildren: [CHILD, MIA],
+        substituteOn: [miaBlock],
+      });
+      const date = sheet.openOn(TUESDAY);
+      await typeVertretung(user, "Mia Vertretungskind");
+
+      expect(question(PLANNED)).toBeVisible();
+
+      // On Monday no Vertretung is planned for them: Mia is no child of theirs.
+      fireEvent.change(date, { target: { value: "2026-11-30" } });
+      expect(anyQuestion()).toBeNull();
+    });
+
+    it("offers each own child of the name, with its times that day, and saves for the one picked", async () => {
+      const user = userEvent.setup();
+      const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+        assignedChildren: [CHILD, LINA_TOO],
+        assignedChildIdsByDate: assignedOnWeekdays({
+          ...SCHOOL_WEEK,
+          tue: [CHILD.id],
+        }),
+        substituteOn: [
+          {
+            ...miaBlock,
+            childId: LINA_TOO.id,
+            childName: "Lina Beispielkind",
+          },
+        ],
+        schedules: [linaTuesday],
+      });
+      sheet.openOn(TUESDAY);
+      await user.click(screen.getByRole("button", { name: "Indirekt" }));
+      const field = screen.getByLabelText("Name des Kindes");
+      await user.clear(field);
+      await user.type(field, "Lina Beispielkind");
+
+      const asked = question("Meinen Sie eines dieser Kinder?");
+      expect(
+        within(asked)
+          .getAllByRole("radio")
+          .map((radio) => radio.closest("label")?.textContent),
+      ).toEqual([
+        "Lina Beispielkind, das Sie begleiten (Stundenplan 08:00–12:00)",
+        "Lina Beispielkind, für das Sie an diesem Tag als Vertretung eingetragen sind (10:00–12:00)",
+        "Nein, ein anderes Kind",
+      ]);
+      await user.click(
+        within(asked).getByRole("radio", { name: /als Vertretung/ }),
+      );
+      await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Förderplan");
+      await sign(user);
+
+      await waitFor(() =>
+        expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+      );
+      expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+        expect.objectContaining({
+          childNameText: "Lina Beispielkind",
+          ownChildAnswer: { answer: "yes", childId: LINA_TOO.id },
+        }),
+      );
+    });
+
+    // A name the form filled in itself is the user's pick from their own
+    // list (a planned Vertretung tapped or filled in, the day's child
+    // pre-filled for indirect service): it is the answer, and the form
+    // doesn't ask (decided 2026-12-24). Changed by hand, it counts as typed.
+    describe("a name the form filled in", () => {
+      const linaPlanned = {
+        ...miaBlock,
+        id: "block-lina",
+        childId: LINA_TOO.id,
+        childName: "Lina Beispielkind",
+        startTime: "13:00",
+        endTime: "14:00",
+      };
+      const miaPlanned = {
+        assignedChildren: [CHILD, MIA],
+        substituteOn: [miaBlock],
+      };
+
+      it("takes a tapped planned Vertretung as the answer, also when another child of the user has the name, and doesn't ask", async () => {
+        const user = userEvent.setup();
+        const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+          assignedChildren: [CHILD, MIA, LINA_TOO],
+          substituteOn: [miaBlock, linaPlanned],
+          schedules: [linaTuesday],
+        });
+        sheet.openOn(TUESDAY);
+        await user.click(screen.getByRole("button", { name: "Vertretung" }));
+        // Two planned Vertretungen: nothing is filled in until one is tapped.
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue("");
+
+        await user.click(
+          screen.getByRole("button", {
+            name: /Lina Beispielkind\s*13:00–14:00/,
+          }),
+        );
+
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+          "Lina Beispielkind",
+        );
+        expect(anyQuestion()).toBeNull();
+        await sign(user);
+        await waitFor(() =>
+          expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+        );
+        expect(save.createVertretungRequest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            childNameText: "Lina Beispielkind",
+            startTime: "13:00",
+            endTime: "14:00",
+            ownChildAnswer: { answer: "yes", childId: LINA_TOO.id },
+          }),
+        );
+      });
+
+      it("takes the day's only planned Vertretung, filled in, as the answer and doesn't ask", async () => {
+        const user = userEvent.setup();
+        const sheet = mountSheet(TUESDAY_1000_BERLIN, miaPlanned);
+        sheet.openOn(TUESDAY);
+        await user.click(screen.getByRole("button", { name: "Vertretung" }));
+
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+          "Mia Vertretungskind",
+        );
+        expect(anyQuestion()).toBeNull();
+        await sign(user);
+        await waitFor(() =>
+          expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+        );
+        expect(save.createVertretungRequest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            childNameText: "Mia Vertretungskind",
+            ownChildAnswer: { answer: "yes", childId: MIA.id },
+          }),
+        );
+      });
+
+      it("takes the day's child, pre-filled for indirect service, as the answer and doesn't ask", async () => {
+        const user = userEvent.setup();
+        const sheet = mountSheet(TUESDAY_1000_BERLIN);
+        sheet.openOn(TUESDAY);
+        await user.click(screen.getByRole("button", { name: "Indirekt" }));
+
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+          "Lina Beispielkind",
+        );
+        expect(anyQuestion()).toBeNull();
+        await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Förderplan");
+        await sign(user);
+        await waitFor(() =>
+          expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+        );
+        expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+          expect.objectContaining({
+            childNameText: "Lina Beispielkind",
+            ownChildAnswer: { answer: "yes", childId: CHILD.id },
+          }),
+        );
+      });
+
+      it.each([
+        { kind: "Vertretung", data: miaPlanned, asked: PLANNED },
+        { kind: "Indirekt", data: {}, asked: SINGLE },
+      ])(
+        "asks again when the name filled in for $kind is changed by hand, also back to the same name",
+        async ({ kind, data, asked }) => {
+          const user = userEvent.setup();
+          const sheet = mountSheet(TUESDAY_1000_BERLIN, data);
+          sheet.openOn(TUESDAY);
+          await user.click(screen.getByRole("button", { name: kind }));
+          expect(anyQuestion()).toBeNull();
+
+          const field = screen.getByLabelText("Name des Kindes");
+          await user.type(field, "x{Backspace}");
+
+          expect(question(asked)).toBeVisible();
+          expect(saveButton()).toBeDisabled();
+        },
+      );
+
+      // A name the user typed stays theirs: neither the indirect pre-fill
+      // nor the planned Vertretung's fill-in replaces it, when the page loads
+      // its data again (AutoRefresh) or the date changes, and nothing is
+      // sent as picked.
+      it("keeps a name typed for Indirekt when the page loads its data again and the date changes, and sends no answer", async () => {
+        const user = userEvent.setup();
+        save.createIndirectEventByName.mockResolvedValue({
+          ok: true,
+          data: { status: "QUEUED" },
+        });
+        const sheet = mountSheet(TUESDAY_1000_BERLIN);
+        const date = sheet.openOn(TUESDAY);
+        await user.click(screen.getByRole("button", { name: "Indirekt" }));
+        const field = screen.getByLabelText("Name des Kindes");
+        await user.clear(field);
+        await user.type(field, "Ida Neu");
+
+        sheet.refresh();
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue("Ida Neu");
+        fireEvent.change(date, { target: { value: "2026-11-30" } });
+        sheet.refresh();
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue("Ida Neu");
+
+        expect(anyQuestion()).toBeNull();
+        await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Förderplan");
+        await sign(user);
+        await waitFor(() =>
+          expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+        );
+        expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+          expect.objectContaining({ childNameText: "Ida Neu" }),
+        );
+        expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+          expect.not.objectContaining({ ownChildAnswer: expect.anything() }),
+        );
+      });
+
+      it("keeps a name typed for a Vertretung when the date changes to a day with one planned Vertretung, and sends no answer", async () => {
+        const user = userEvent.setup();
+        save.createVertretungRequest.mockResolvedValue({
+          ok: true,
+          data: { status: "QUEUED" },
+        });
+        const sheet = mountSheet(TUESDAY_1000_BERLIN, miaPlanned);
+        // Monday: no Vertretung is planned, so nothing is filled in.
+        const date = sheet.openOn("2026-11-30");
+        await user.click(screen.getByRole("button", { name: "Vertretung" }));
+        await user.type(screen.getByLabelText("Name des Kindes"), "Ida Neu");
+        setTime("Start", "13:00");
+        setTime("Ende", "14:00");
+
+        // Tuesday, with Mia's planned Vertretung: it is offered, not filled in.
+        fireEvent.change(date, { target: { value: TUESDAY } });
+        sheet.refresh();
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue("Ida Neu");
+        expect(screen.getByLabelText(/^Start/)).toHaveValue("13:00");
+        expect(screen.getByLabelText(/^Ende/)).toHaveValue("14:00");
+        expect(
+          screen.getByRole("button", { name: /Mia Vertretungskind/ }),
+        ).toBeVisible();
+
+        expect(anyQuestion()).toBeNull();
+        await sign(user);
+        await waitFor(() =>
+          expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+        );
+        expect(save.createVertretungRequest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            childNameText: "Ida Neu",
+            date: TUESDAY,
+            startTime: "13:00",
+            endTime: "14:00",
+          }),
+        );
+        expect(save.createVertretungRequest).toHaveBeenCalledWith(
+          expect.not.objectContaining({ ownChildAnswer: expect.anything() }),
+        );
+      });
+
+      it("takes a pick on its date only: the tapped child, also theirs by a Zuweisung on another day, is asked about there", async () => {
+        const user = userEvent.setup();
+        const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+          assignedChildren: [CHILD, MIA],
+          substituteOn: [
+            miaBlock,
+            {
+              ...miaBlock,
+              id: "block-lina-tue",
+              childId: CHILD.id,
+              childName: "Lina Beispielkind",
+              startTime: "13:00",
+              endTime: "14:00",
+            },
+          ],
+        });
+        const date = sheet.openOn(TUESDAY);
+        await user.click(screen.getByRole("button", { name: "Vertretung" }));
+        await user.click(
+          screen.getByRole("button", {
+            name: /Lina Beispielkind\s*13:00–14:00/,
+          }),
+        );
+        expect(anyQuestion()).toBeNull();
+
+        // Monday: Lina is theirs by the Zuweisung, but the pick was Tuesday's.
+        fireEvent.change(date, { target: { value: "2026-11-30" } });
+
+        expect(question(SINGLE)).toBeVisible();
+        expect(saveButton()).toBeDisabled();
+      });
+
+      it("takes a pick only on its day: on another day the name goes as typed", async () => {
+        const user = userEvent.setup();
+        const sheet = mountSheet(TUESDAY_1000_BERLIN, miaPlanned);
+        const date = sheet.openOn(TUESDAY);
+        await user.click(screen.getByRole("button", { name: "Vertretung" }));
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
+          "Mia Vertretungskind",
+        );
+
+        // On Monday no Vertretung is planned for the user: Mia is no child
+        // of theirs that day, so there is nothing to ask and no answer.
+        fireEvent.change(date, { target: { value: "2026-11-30" } });
+        expect(anyQuestion()).toBeNull();
+        await sign(user);
+        await waitFor(() =>
+          expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+        );
+        expect(save.createVertretungRequest).toHaveBeenCalledWith(
+          expect.not.objectContaining({ ownChildAnswer: expect.anything() }),
+        );
+      });
+    });
+  },
+);
 
 // Pool work follows the plan of the pool's school, as direct work for a child
 // follows the plan of the child's school (decided 2026-12-21). The form shows

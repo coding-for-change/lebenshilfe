@@ -2,7 +2,6 @@
 import { runAction } from "@/lib/run-action";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import { match } from "ts-pattern";
 import {
   Clock,
@@ -15,19 +14,25 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { toast } from "sonner";
 import {
   formatDateLong,
   formatDuration,
   formatMinutes,
   isSameUtcDay,
+  parseIsoDate,
   relativeLabel,
   timeToMinutes,
   type IsoDate,
 } from "@/lib/dates";
-import { formatDate } from "@/lib/utils";
+import {
+  formatDate,
+  formatDateWithWeekday,
+  formatEntryDayAndTime,
+} from "@/lib/utils";
 import { WeekStrip } from "./week-strip";
-import { deleteEventAction, rejectCorrectionAction } from "../actions";
+import { deleteEventAction } from "../actions";
 import { cancelChildSickAction } from "@/features/children/actions";
 import {
   deleteOwnVertretungAction,
@@ -49,16 +54,25 @@ import { childIdsForDate } from "../weekday";
 import { NAME_CHECKED_BY_ADMIN } from "../name-check";
 import type { AssignedChildIdsByDate } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
-import {
-  REJECTED,
-  REJECT_QUESTION,
-  isOpenCorrection,
-} from "../open-correction";
+import { SIGNATURE_PENDING_LABEL, SIGNED_LABEL } from "@/lib/signature-status";
+import { isOpenCorrection } from "@/lib/open-correction";
+import { RejectCorrectionDialog } from "./reject-correction-dialog";
 import { entryMinutes, hasTimesToCheck, ownTotals } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
+};
+
+/**
+ * The question before a delete or a take-back: what goes, the red button
+ * that names the action, and the change itself.
+ */
+type Question = {
+  title: string;
+  description: string;
+  confirmLabel: "Löschen" | "Zurücknehmen";
+  run: () => Promise<void>;
 };
 
 type Props = {
@@ -116,8 +130,18 @@ export function TabDay({
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
 }: Props) {
-  const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
+  // The correction whose "Ablehnen" asks first (RejectCorrectionDialog).
+  const [askingRejectId, setAskingRejectId] = useState<string | null>(null);
+  // Every "Löschen", and "Zurücknehmen" on a child's sick report, asks
+  // first. The question stays set while the dialog closes, so its text does
+  // not vanish during the fade.
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [asking, setAsking] = useState(false);
+  const ask = (next: Question) => {
+    setQuestion(next);
+    setAsking(true);
+  };
 
   const dayEvents = useMemo(
     () => events.filter((e) => isSameUtcDay(e.date, selectedDate)),
@@ -264,29 +288,86 @@ export function TabDay({
     [pendingIndirectRequests, selectedDateIso],
   );
 
-  const handleDeleteRequest = async (id: string) => {
+  // A change the Schulbegleiter has confirmed. A refusal shows its message
+  // and throws, so the question stays open (ConfirmDialog).
+  const runConfirmed = async (
+    id: string,
+    change: () => Promise<unknown>,
+    done: string,
+    failed = "Löschen fehlgeschlagen.",
+  ) => {
     setBusyId(id);
     try {
-      await runAction(deleteOwnVertretungRequestAction(id));
-      toast.success("Antrag gelöscht.");
+      await change();
+      toast.success(done);
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Löschen fehlgeschlagen.");
+      toast.error(e instanceof Error ? e.message : failed);
+      throw e;
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleDeleteVertretung = async (sbRequestId: string) => {
-    setBusyId(sbRequestId);
-    try {
-      await runAction(deleteOwnVertretungAction(sbRequestId));
-      toast.success("Vertretung gelöscht.");
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Löschen fehlgeschlagen.");
-    } finally {
-      setBusyId(null);
-    }
-  };
+  // Only the Schulbegleiter's own report (see canCancel below). It goes with
+  // its note, so the question names the child and the day first.
+  const handleCancelChildSick = (
+    a: ChildAbsenceItem & { child: ChildOption },
+  ) =>
+    ask({
+      title: "Krankmeldung zurücknehmen?",
+      description: `${a.child.firstName} ${a.child.lastName}, ${formatDateWithWeekday(parseIsoDate(a.date))}`,
+      confirmLabel: "Zurücknehmen",
+      run: () =>
+        runConfirmed(
+          a.id,
+          () => runAction(cancelChildSickAction(a.id)),
+          "Krankmeldung zurückgenommen.",
+          "Rücknahme fehlgeschlagen.",
+        ),
+    });
+
+  // "Mo 14.12.2026, 08:00–12:00": the selected day, and the times if given.
+  const dayAndTime = (startTime?: string | null, endTime?: string | null) =>
+    formatEntryDayAndTime(parseIsoDate(selectedDateIso), startTime, endTime);
+
+  // A request by a typed name, Vertretung or indirect: the question names
+  // the name as typed, in quotes.
+  const handleDeleteRequest = (
+    req: PendingVertretungRequestItem | PendingIndirectRequestItem,
+    what: "Vertretung" | "Indirekte Leistung",
+  ) =>
+    ask({
+      title: `${what} löschen?`,
+      description: `${what} bei „${req.childNameText}“ am ${dayAndTime(req.startTime, req.endTime)} löschen?`,
+      confirmLabel: "Löschen",
+      run: () =>
+        runConfirmed(
+          req.id,
+          () => runAction(deleteOwnVertretungRequestAction(req.id)),
+          "Antrag gelöscht.",
+        ),
+    });
+
+  const handleDeleteVertretung = (g: {
+    sbRequestId: string;
+    childName: string;
+    timeBlocks: { startTime: string; endTime: string }[];
+  }) =>
+    ask({
+      title: "Vertretung löschen?",
+      description: `Vertretung bei ${g.childName} am ${formatDateWithWeekday(
+        parseIsoDate(selectedDateIso),
+      )}, ${g.timeBlocks
+        .map((b) => `${b.startTime}–${b.endTime}`)
+        .join(", ")} löschen?`,
+      confirmLabel: "Löschen",
+      run: () =>
+        runConfirmed(
+          g.sbRequestId,
+          () => runAction(deleteOwnVertretungAction(g.sbRequestId)),
+          "Vertretung gelöscht.",
+        ),
+    });
 
   const sickEvent = dayEvents.find((e) => e.type === "SICK");
   const workEvents = dayEvents.filter(
@@ -324,36 +405,43 @@ export function TabDay({
   const totalMinutes = ownTotals(workEvents).totalMinutes;
   const totalDuration = totalMinutes > 0 ? formatMinutes(totalMinutes) : null;
 
-  const handleDelete = async (id: string) => {
-    setBusyId(id);
-    try {
-      await runAction(deleteEventAction(id));
-      toast.success("Eintrag gelöscht.");
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Löschen fehlgeschlagen.");
-    } finally {
-      setBusyId(null);
-    }
+  // The Schulbegleiter's own entry: a sick day, work or indirect work. The
+  // question names the child, the day and the time.
+  const handleDelete = (ev: EventWithChild) => {
+    const childName = ev.child
+      ? `${ev.child.firstName} ${ev.child.lastName}`
+      : null;
+    const [title, description] = match(ev.type)
+      .with("SICK", () => [
+        "Krankheitstag löschen?",
+        `Krankheitstag am ${dayAndTime()} löschen?`,
+      ])
+      .with("INDIRECT", () => [
+        "Indirekte Leistung löschen?",
+        `Indirekte Leistung${childName ? ` bei ${childName}` : ""} am ${dayAndTime(ev.startTime, ev.endTime)} löschen?`,
+      ])
+      .otherwise(() => [
+        "Eintrag löschen?",
+        `Eintrag${childName ? ` bei ${childName}` : ""} am ${dayAndTime(ev.startTime, ev.endTime)} löschen?`,
+      ]);
+    ask({
+      title,
+      description,
+      confirmLabel: "Löschen",
+      run: () =>
+        runConfirmed(
+          ev.id,
+          () => runAction(deleteEventAction(ev.id)),
+          "Eintrag gelöscht.",
+        ),
+    });
   };
 
   // "Ablehnen" (#414): an admin's correction is not deleted but rejected, so
   // the Schulbegleiter's signed entry counts again. Also in a handed-over
-  // month, like confirming.
-  const handleReject = async (id: string) => {
-    if (!confirm(REJECT_QUESTION)) return;
-    setBusyId(id);
-    try {
-      await runAction(rejectCorrectionAction(id));
-      toast.success(REJECTED);
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Ablehnen fehlgeschlagen.");
-      // The correction may be gone or confirmed meanwhile: show its current
-      // state instead of asking to reload.
-      router.refresh();
-    } finally {
-      setBusyId(null);
-    }
-  };
+  // month, like confirming. It asks first; a refusal loads the day again, as
+  // the correction may be gone or confirmed meanwhile.
+  const handleReject = (id: string) => setAskingRejectId(id);
 
   return (
     <div className="space-y-4">
@@ -427,21 +515,7 @@ export function TabDay({
                         variant="ghost"
                         className="shrink-0 text-rose-700 hover:text-rose-900 hover:bg-rose-500/10"
                         disabled={busyId === a.id}
-                        onClick={async () => {
-                          setBusyId(a.id);
-                          try {
-                            await runAction(cancelChildSickAction(a.id));
-                            toast.success("Krankmeldung zurückgenommen.");
-                          } catch (e: unknown) {
-                            toast.error(
-                              e instanceof Error
-                                ? e.message
-                                : "Rücknahme fehlgeschlagen.",
-                            );
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
+                        onClick={() => handleCancelChildSick(a)}
                       >
                         Zurücknehmen
                       </Button>
@@ -584,7 +658,12 @@ export function TabDay({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => handleDeleteVertretung(g.sbRequestId!)}
+                  onClick={() =>
+                    handleDeleteVertretung({
+                      ...g,
+                      sbRequestId: g.sbRequestId!,
+                    })
+                  }
                   disabled={busyId === g.sbRequestId}
                   className="text-muted-foreground"
                 >
@@ -617,7 +696,7 @@ export function TabDay({
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => handleDeleteRequest(req.id)}
+                onClick={() => handleDeleteRequest(req, "Vertretung")}
                 disabled={busyId === req.id}
                 className="text-muted-foreground"
               >
@@ -650,7 +729,7 @@ export function TabDay({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => handleDeleteRequest(req.id)}
+              onClick={() => handleDeleteRequest(req, "Indirekte Leistung")}
               disabled={busyId === req.id}
               className="text-muted-foreground"
             >
@@ -676,7 +755,7 @@ export function TabDay({
                   variant="outline"
                   className="mt-1 border-amber-200 text-amber-700"
                 >
-                  Bestätigung ausstehend
+                  {SIGNATURE_PENDING_LABEL}
                 </Badge>
               )}
               {sickEvent.note && (
@@ -699,7 +778,7 @@ export function TabDay({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => handleDelete(sickEvent.id)}
+                  onClick={() => handleDelete(sickEvent)}
                   disabled={busyId === sickEvent.id}
                 >
                   Löschen
@@ -790,14 +869,14 @@ export function TabDay({
                           variant="outline"
                           className="border-emerald-200 text-emerald-700"
                         >
-                          Signiert
+                          {SIGNED_LABEL}
                         </Badge>
                       ) : (
                         <Badge
                           variant="outline"
                           className="border-amber-200 text-amber-700"
                         >
-                          Unterschrift ausstehend
+                          {SIGNATURE_PENDING_LABEL}
                         </Badge>
                       )}
                       {ev.signatureKey &&
@@ -825,7 +904,7 @@ export function TabDay({
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => handleDelete(ev.id)}
+                          onClick={() => handleDelete(ev)}
                           disabled={busyId === ev.id}
                           className="shrink-0"
                         >
@@ -874,6 +953,23 @@ export function TabDay({
           <Plus className="size-6" />
         </Button>
       )}
+
+      <RejectCorrectionDialog
+        correctionId={askingRejectId}
+        onClose={() => setAskingRejectId(null)}
+        onBusyChange={setBusyId}
+      />
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={question?.title ?? ""}
+        description={question?.description}
+        confirmLabel={question?.confirmLabel}
+        variant="destructive"
+        onConfirm={async () => {
+          await question?.run();
+        }}
+      />
     </div>
   );
 }

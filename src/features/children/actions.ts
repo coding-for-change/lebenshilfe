@@ -41,6 +41,7 @@ import { getChildDay } from "@/use-cases/get-child-day";
 import { listSickSchoolAssistants } from "@/use-cases/list-sick-school-assistants";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { entryVersion } from "@/lib/entry-version";
+import { isOpenCorrection } from "@/lib/open-correction";
 
 const ROUTE = "/admin/children";
 // The admin enters and corrects a Schulbegleiter's own sick days on the
@@ -324,6 +325,10 @@ export const listWorkEventsForChildAction = serverAction(
         signed: !!e.signatureKey,
         signatureBase64: signaturesByEventId.get(e.id) ?? null,
         canTakeBackCorrection: takeBacks.corrections.has(e.id),
+        // An admin's correction that waits for the Schulbegleiter's
+        // signature. Deleting it leaves the signed entry it replaced
+        // withdrawn, and the delete question says so.
+        isOpenCorrection: isOpenCorrection(e),
         // A deleted, signed entry whose correction can be taken back: taking
         // it back brings this entry back with its signature.
         hasCorrectionToTakeBack: takeBacks.originals.has(e.id),
@@ -425,8 +430,8 @@ export const listSickDaysForSchoolAssistantAction = serverAction(
         note: e.note,
         signed: !!e.signatureKey,
         // An admin's correction of a signed sick day that the
-        // Schulbegleiter has not confirmed yet (isOpenCorrection's rule).
-        isCorrection: !e.signatureKey && e.replacesEventId !== null,
+        // Schulbegleiter has not confirmed yet.
+        isCorrection: isOpenCorrection(e),
         // Such a correction that can be taken back now.
         canTakeBackCorrection: listed.corrections.has(e.id),
       })),

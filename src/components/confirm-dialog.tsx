@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,6 +33,11 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
+  // The element that had focus when the question opened, usually the button
+  // that asked it. Radix returns focus to a DialogTrigger, and these
+  // questions have none, so focus would land on the page itself and a
+  // screen reader would lose its place.
+  const opener = useRef<HTMLElement | null>(null);
 
   async function handleConfirm() {
     setBusy(true);
@@ -53,12 +58,31 @@ export function ConfirmDialog({
       open={open}
       onOpenChange={(next) => !busy && onOpenChange(next)}
     >
-      <DialogContent>
+      <DialogContent
+        onOpenAutoFocus={() => {
+          // Called before Radix moves focus into the dialog.
+          opener.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          const element = opener.current;
+          opener.current = null;
+          // Gone after the change (a deleted row's button): Radix's default.
+          if (!element?.isConnected) return;
+          event.preventDefault();
+          element.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
+          {/* pre-line: the line breaks of a text show, so a question can
+              have paragraphs and a list (the restore's in a child's
+              history). */}
           {description ? (
             <DialogDescription asChild>
-              <div>{description}</div>
+              <div className="whitespace-pre-line">{description}</div>
             </DialogDescription>
           ) : null}
         </DialogHeader>

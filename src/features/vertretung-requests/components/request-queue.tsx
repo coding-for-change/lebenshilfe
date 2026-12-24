@@ -26,7 +26,6 @@ type Kind = "VERTRETUNG" | "INDIRECT";
 const STATE_LABEL: Record<QueueRow["state"], string> = {
   open: "Offen",
   match: "Zugeordnet",
-  sharedName: "Gleicher Name",
 };
 
 function fullName(child: ChildOption | null) {
@@ -39,10 +38,7 @@ function errorText(e: unknown, fallback = "Fehler beim Speichern.") {
 
 /** What a row's buttons name, e.g. "„Lina Beispielkind“, 02.11.2026". */
 function rowLabel(row: QueueRow) {
-  const who = row.childNameText
-    ? `„${row.childNameText}“`
-    : fullName(row.child);
-  return `${who}, ${formatDate(row.date)}`;
+  return `„${row.childNameText}“, ${formatDate(row.date)}`;
 }
 
 function QueueItem({
@@ -92,13 +88,7 @@ function QueueItem({
 
   const confirm = () =>
     run(async () => {
-      await runAction(
-        markRequestsCheckedAction(
-          row.state === "match"
-            ? { ids: [row.id] }
-            : { sharedNameIds: [row.id] },
-        ),
-      );
+      await runAction(markRequestsCheckedAction({ ids: [row.id] }));
       return "Zuordnung bestätigt.";
     });
 
@@ -135,18 +125,16 @@ function QueueItem({
             {STATE_LABEL[row.state]}
           </Badge>
         </p>
-        {row.childNameText !== null ? (
+        <p>
+          Eingegebener Name:{" "}
+          <TypedChildName
+            childNameText={`„${row.childNameText}“`}
+            matchingChildCount={row.matchingChildCount ?? 0}
+          />
+        </p>
+        {row.state === "match" ? (
           <p>
-            Eingegebener Name:{" "}
-            <TypedChildName
-              childNameText={`„${row.childNameText}“`}
-              matchingChildCount={row.matchingChildCount ?? 0}
-            />
-          </p>
-        ) : null}
-        {row.state !== "open" ? (
-          <p>
-            {row.state === "match" ? "Zugeordnet" : "Gespeichert bei"}:{" "}
+            Zugeordnet:{" "}
             <span className="font-medium">{fullName(row.child)}</span>
             {details ? (
               <span className="text-muted-foreground"> · {details}</span>
@@ -159,7 +147,7 @@ function QueueItem({
       </div>
       <div className="flex shrink-0 flex-col gap-2 lg:items-end">
         {row.state === "open" ? picker : null}
-        {row.state !== "open" ? (
+        {row.state === "match" ? (
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
@@ -171,34 +159,30 @@ function QueueItem({
             >
               <Check className="size-4" /> Bestätigen
             </Button>
-            {row.state === "match" ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={pending}
-                onClick={() => setChoosing((open) => !open)}
-                aria-expanded={choosing}
-                aria-label={`Anderes Kind: ${label}`}
-                className="h-9"
-              >
-                <Repeat className="size-4" /> Anderes Kind
-              </Button>
-            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setChoosing((open) => !open)}
+              aria-expanded={choosing}
+              aria-label={`Anderes Kind: ${label}`}
+              className="h-9"
+            >
+              <Repeat className="size-4" /> Anderes Kind
+            </Button>
           </div>
         ) : null}
         {row.state === "match" && choosing ? picker : null}
-        {row.state !== "sharedName" ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={pending}
-            onClick={reject}
-            aria-label={`Ablehnen: ${label}`}
-            className="h-9 self-start text-destructive hover:text-destructive lg:self-end"
-          >
-            <X className="size-4" /> Ablehnen
-          </Button>
-        ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={pending}
+          onClick={reject}
+          aria-label={`Ablehnen: ${label}`}
+          className="h-9 self-start text-destructive hover:text-destructive lg:self-end"
+        >
+          <X className="size-4" /> Ablehnen
+        </Button>
       </div>
     </li>
   );
@@ -206,11 +190,11 @@ function QueueItem({
 
 /**
  * The admin's list of Vertretung or indirect-service requests in
- * Handlungsbedarf, by date (decided 2026-12-23): open requests, requests
- * matched to a child on submission, and entries with a shared-name note, in
- * one list. An admin assigns or declines an open request; confirms a match,
- * chooses another child, or declines it; confirms a note. "Alle Zuordnungen
- * bestätigen" confirms every match and note of the list.
+ * Handlungsbedarf, by date (decided 2026-12-23): open requests and requests
+ * matched to a child on submission, in one list. An admin assigns or
+ * declines an open request; confirms a match, chooses another child, or
+ * declines it. "Alle Zuordnungen bestätigen" confirms every match of the
+ * list.
  */
 export function RequestQueue({
   kind,
@@ -241,16 +225,11 @@ export function RequestQueue({
     );
   }
 
-  const toConfirm = rows.filter((r) => r.state !== "open");
+  const toConfirm = rows.filter((r) => r.state === "match");
   const confirmAll = () =>
     run(async () => {
-      const idsOf = (state: QueueRow["state"]) =>
-        toConfirm.filter((r) => r.state === state).map((r) => r.id);
       const { checked } = await runAction(
-        markRequestsCheckedAction({
-          ids: idsOf("match"),
-          sharedNameIds: idsOf("sharedName"),
-        }),
+        markRequestsCheckedAction({ ids: toConfirm.map((r) => r.id) }),
       );
       return checked === 1
         ? "Zuordnung bestätigt."
@@ -264,7 +243,9 @@ export function RequestQueue({
           {rows.some((r) => r.state === "open") ? (
             <p>
               „Offen“: Der eingegebene Name passt zu keinem Kind oder zu
-              mehreren. Ordnen Sie ein Kind zu, oder lehnen Sie den Antrag ab.
+              mehreren, oder die Schulbegleitung meint ein anderes Kind als ihr
+              eigenes mit diesem Namen. Ordnen Sie ein Kind zu, oder lehnen Sie
+              den Antrag ab.
             </p>
           ) : null}
           {rows.some((r) => r.state === "match") ? (
@@ -273,13 +254,6 @@ export function RequestQueue({
               gespeichert und wird abgerechnet. Die Schulbegleitung sieht ihn
               mit dem Kind, sobald Sie die Zuordnung bestätigen oder ein anderes
               Kind wählen.
-            </p>
-          ) : null}
-          {rows.some((r) => r.state === "sharedName") ? (
-            <p>
-              „Gleicher Name“: Gespeichert bei einem Kind, das die
-              Schulbegleitung begleitet oder vertritt; ein weiteres Kind heißt
-              genauso.
             </p>
           ) : null}
         </div>

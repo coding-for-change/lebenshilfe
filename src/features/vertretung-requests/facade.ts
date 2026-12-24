@@ -3,11 +3,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { uploadSignaturePng } from "@/lib/storage";
 import { writeSignedOrDeleteSignature } from "@/lib/signature-cleanup";
-import {
-  childIdsNamed,
-  countExactMatches,
-  exactMatchChild,
-} from "@/lib/child-matching";
+import { countExactMatches, exactMatchChild } from "@/lib/child-matching";
 import { isChildNamed } from "@/lib/child-name";
 import {
   CreateIndirectPendingRequestSchema,
@@ -24,7 +20,7 @@ import {
   type ResolveIndirectRequestInput,
   type ResolveVertretungRequestInput,
 } from "./schemas";
-import { addDays, MONTHS_LONG, parseIsoDate, timeToMinutes } from "@/lib/dates";
+import { addDays, MONTHS_LONG, parseIsoDate } from "@/lib/dates";
 import type { WindowBlock } from "@/lib/assignments";
 import { hasBlocksInRange } from "@/lib/schedule";
 import { formatIsoDateUtc } from "@/lib/utils";
@@ -41,7 +37,6 @@ import {
   findRequestById,
   findVertretungEntryVersions,
   insertIndirectWorkEvent,
-  insertSharedNameCheck,
   insertVertretungWorkEvent,
   listAllRequestsForUserDataExport,
   listChildOptions,
@@ -51,7 +46,6 @@ import {
   listQueueRequests,
   listRequestsForChildDataExport,
   listRequestsForUser,
-  listSharedNameChecks,
   listUncheckedMatchesForUser,
   markChecked,
   rejectRequest,
@@ -70,11 +64,12 @@ import {
   type PendingVertretungRequest,
 } from "@/generated/prisma";
 import { UserError } from "@/lib/action-result";
-import { byQueueOrder, type QueueOrderKey } from "./queue-order";
+import { byQueueOrder } from "./queue-order";
 import { assertNotFutureDate } from "@/lib/future-date";
 import { assertMonthNotLocked } from "@/lib/month-lock";
 import { overlapRefusal, type EntrySlot } from "@/lib/entry-overlap";
 import { entryHolidayRefusal } from "@/lib/entry-holiday";
+import type { OwnChildAnswer } from "@/lib/own-child-answer";
 
 /**
  * Refuses a submission for a day in a month the Schulbegleiter has handed
@@ -212,51 +207,31 @@ async function listOwnAssignedChildren(substituteUserId: string, date: Date) {
 }
 
 /**
- * The child that a typed name stands for among the children the
- * Schulbegleiter sees anyway: those with a Vertretung planned for them that
- * day, those of a Vertretung they reported that day (once an admin has
- * checked it), and those they support with a Zuweisung. When two of them
- * have the name, the one with a Vertretung planned at the entered time, if
- * exactly one has. Otherwise null. `planned` says whether the child has a
- * Vertretung planned for the Schulbegleiter that day.
- *
- * Only these children count, so whether the typed name is also that of
- * another child never changes what the Schulbegleiter gets back: every other
- * name is matched without them seeing it (writeMatchedVertretung), or waits
- * for an admin (decided 2026-12-23).
- *
- * `sharedName` says that another child has the name too, and no Vertretung
- * planned for the Schulbegleiter at the entered time decides which child is
- * meant. The entry is saved all the same, and the admins get a note on it in
- * Handlungsbedarf (SharedNameCheck); until 2026-12-23 such a name went to
- * their queue.
+ * The children the Schulbegleiter sees anyway whose name the typed one is:
+ * those with a Vertretung planned for them that day (`planned`), those of a
+ * Vertretung they reported that day (once an admin has checked it), and
+ * those they support with a Zuweisung in the week of the day, on any
+ * weekday. The entry form asks about these children, from what the start
+ * page holds (src/lib/own-child-answer.ts), and only these count, so whether
+ * the typed name is also that of another child never changes what the
+ * Schulbegleiter is asked or gets back (decided 2026-12-23 and 2026-12-24).
+ * The Vertretung route works these out itself; indirect service gets the
+ * same set from its caller (ChildrenFacade.childrenSeenOnDay, see the
+ * facade's decideTypedName).
  */
-async function knownVertretungChild(
+async function ownChildrenNamed(
   nameText: string,
   substituteUserId: string,
   date: Date,
-  times: { startTime: string; endTime: string },
-): Promise<{ childId: string; planned: boolean; sharedName: boolean } | null> {
-  const [vertretungen, reported, own, allNamed] = await Promise.all([
+): Promise<{ childId: string; planned: boolean }[]> {
+  const [vertretungen, reported, own] = await Promise.all([
     listPlannedVertretungen({ substituteUserId, date }),
     listOwnReportedChildren({ substituteUserId, date }),
     listOwnAssignedChildren(substituteUserId, date),
-    childIdsNamed(nameText),
   ]);
-  const plannedNamed = vertretungen.filter((v) =>
-    isChildNamed(v.child, nameText),
-  );
-  const planned = new Set(plannedNamed.map((v) => v.childId));
-  const atTheTime = new Set(
-    plannedNamed
-      .filter(
-        (v) =>
-          // Without times it takes all of the replaced person's time.
-          v.startTime === null ||
-          v.endTime === null ||
-          (timeToMinutes(v.startTime) < timeToMinutes(times.endTime) &&
-            timeToMinutes(times.startTime) < timeToMinutes(v.endTime)),
-      )
+  const planned = new Set(
+    vertretungen
+      .filter((v) => isChildNamed(v.child, nameText))
       .map((v) => v.childId),
   );
   const named = new Set([
@@ -265,15 +240,56 @@ async function knownVertretungChild(
       .filter((c) => isChildNamed(c, nameText))
       .map((c) => c.id),
   ]);
-  let childId: string | undefined;
-  if (named.size === 1) [childId] = named;
-  else if (atTheTime.size === 1) [childId] = atTheTime;
-  if (!childId) return null;
-  return {
+  return [...named].map((childId) => ({
     childId,
     planned: planned.has(childId),
-    sharedName: atTheTime.size !== 1 && allNamed.some((id) => id !== childId),
-  };
+  }));
+}
+
+/**
+ * The refusal of an answer that names a child the Schulbegleiter doesn't see
+ * under the typed name that day. The same for every such child, whether or
+ * not it exists, so the answer says nothing about other children.
+ */
+const ANSWER_OUT_OF_DATE =
+  "Die Auswahl des Kindes passt nicht mehr. Bitte laden Sie die Seite neu und versuchen Sie es erneut.";
+
+/** One of the Schulbegleiter's children of the day with the typed name. */
+type OwnChild = { childId: string };
+
+/**
+ * What a submission by a typed name does (decided 2026-12-24):
+ * - "own": "Ja" for one of the Schulbegleiter's children of that day with
+ *   the name (ownChildrenNamed for a Vertretung, childrenSeenOnDay for
+ *   indirect service). The entry is saved for it, as it always was.
+ *   An answer for any other child is refused before anything is stored.
+ * - "open": "Nein, ein anderes Kind", or no answer for a name of one of
+ *   their children (the page was out of date, or the date lies outside
+ *   what it loaded). The request goes to the admins' queue, open: no name is
+ *   matched, the admin picks the child.
+ * - "byName": no answer for any other name. Matched on submission when
+ *   exactly one child has the name, and checked by an admin later, as
+ *   before.
+ * The Schulbegleiter gets the same answer for "open" and "byName".
+ */
+export type TypedNameDecision<C extends OwnChild = OwnChild> =
+  ({ kind: "own" } & C) | { kind: "open" } | { kind: "byName" };
+
+/**
+ * The decision (TypedNameDecision) from the answer and `own`, the
+ * Schulbegleiter's children of that day with the typed name.
+ */
+function decideFromAnswer<C extends OwnChild>(
+  own: C[],
+  answer: OwnChildAnswer | undefined,
+): TypedNameDecision<C> {
+  if (answer?.answer === "yes") {
+    const chosen = own.find((c) => c.childId === answer.childId);
+    if (!chosen) throw new UserError(ANSWER_OUT_OF_DATE);
+    return { kind: "own", ...chosen };
+  }
+  if (answer?.answer === "no" || own.length > 0) return { kind: "open" };
+  return { kind: "byName" };
 }
 
 /**
@@ -675,20 +691,19 @@ export const VertretungRequestsFacade = {
     // (school-assistants signatureFolderPrefixes).
     const signatureKey = `signatures/vertretung-requests/${substituteUserId}/${randomUUID()}.png`;
 
-    const known = await knownVertretungChild(
-      parsed.childNameText,
-      substituteUserId,
-      date,
-      parsed,
+    const decision = decideFromAnswer(
+      await ownChildrenNamed(parsed.childNameText, substituteUserId, date),
+      parsed.ownChildAnswer,
     );
-    if (known) {
-      // A child the Schulbegleiter sees anyway gets the entry right away, as
-      // it always did: not on a day the child's school is off (#424), and not
-      // at a time the Schulbegleiter has for the child already (#412).
+    if (decision.kind === "own") {
+      // The child the Schulbegleiter confirmed, one they see anyway, gets the
+      // entry right away, as it always did: not on a day the child's school
+      // is off (#424), and not at a time the Schulbegleiter has for the child
+      // already (#412).
       // Checked before the signature is stored, so a refused Vertretung
       // stores nothing; the overlap again under the child's lock when the
       // entry is written.
-      const { childId } = known;
+      const { childId, planned } = decision;
       const slot = {
         userId: substituteUserId,
         childId,
@@ -707,46 +722,47 @@ export const VertretungRequestsFacade = {
           // The admin's plan stays as it is, and the entry joins it; for a
           // child without a Vertretung planned that day, the request comes
           // with it, so the Schulbegleiter can undo it.
-          const event = known.planned
-            ? await insertVertretungWorkEvent(
-                { ...slot, signatureKey },
-                actor,
-                tx,
-              )
-            : (
-                await insertMatchedVertretung(
-                  actor,
-                  {
-                    substituteUserId,
-                    childNameText: parsed.childNameText,
-                    date,
-                    startTime: parsed.startTime,
-                    endTime: parsed.endTime,
-                    signatureKey,
-                    matchedChildId: null,
-                    matchConfidence: null,
-                    status: PendingVertretungStatus.PENDING,
-                    createdAt: sentAt,
-                  },
-                  { childId, awaitingAdminCheck: false },
-                  tx,
-                )
-              ).event;
-          if (known.sharedName) {
-            await insertSharedNameCheck(event.id, tx, sentAt);
+          if (planned) {
+            await insertVertretungWorkEvent(
+              { ...slot, signatureKey },
+              actor,
+              tx,
+            );
+          } else {
+            await insertMatchedVertretung(
+              actor,
+              {
+                substituteUserId,
+                childNameText: parsed.childNameText,
+                date,
+                startTime: parsed.startTime,
+                endTime: parsed.endTime,
+                signatureKey,
+                matchedChildId: null,
+                matchConfidence: null,
+                status: PendingVertretungStatus.PENDING,
+                createdAt: sentAt,
+              },
+              { childId, awaitingAdminCheck: false },
+              tx,
+            );
           }
         }),
       );
       return { status: "CREATED" };
     }
 
-    // Every other name takes the same steps and gets the same answer,
-    // whether or not it is the name of a child: the request, open for the
-    // admin's queue, or matched to the one child the name matches exactly
-    // and checked by an admin later (writeMatchedVertretung). A child whose
-    // school is off that day is not matched: the admin's decision refuses
-    // the day (resolve), not the Schulbegleiter's form.
-    const match = await exactMatchChild(parsed.childNameText);
+    // Every other name, and "Nein, ein anderes Kind", takes the same steps
+    // and gets the same answer, whether or not it is the name of a child:
+    // the request, open for the admin's queue, or, for a name without an
+    // answer, matched to the one child the name matches exactly and checked
+    // by an admin later (writeMatchedVertretung). A child whose school is off
+    // that day is not matched: the admin's decision refuses the day
+    // (resolve), not the Schulbegleiter's form.
+    const match =
+      decision.kind === "byName"
+        ? await exactMatchChild(parsed.childNameText)
+        : null;
     const childId =
       match && !(await findHolidayOfChild(match.childId, date))
         ? match.childId
@@ -877,17 +893,42 @@ export const VertretungRequestsFacade = {
   },
 
   /**
-   * Indirect service by a typed name that is not the name of a child the
-   * Schulbegleiter supports or covers that day (the caller, the use case
-   * createIndirectEventByName, has checked those). It takes the same steps
-   * and gives the same answer whether or not the name is that of a child:
-   * the request, open for the admin's queue, or matched to the one child the
+   * What indirect service by a typed name does (TypedNameDecision), from the
+   * Schulbegleiter's answer to the form's question and `childrenOfDay`, the
+   * children they see that day. The caller, createIndirectEventByName, takes
+   * these from childrenSeenOnDay, the list indirect service by a child's id
+   * is checked against too, so both routes save at once for the same
+   * children (decided 2026-12-24). Refuses an answer for a child that isn't
+   * among them under the name. create() decides a Vertretung's name itself,
+   * from the same children (ownChildrenNamed).
+   */
+  decideTypedName(
+    childrenOfDay: { id: string; firstName: string; lastName: string }[],
+    nameText: string,
+    answer: OwnChildAnswer | undefined,
+  ): TypedNameDecision {
+    return decideFromAnswer(
+      childrenOfDay
+        .filter((child) => isChildNamed(child, nameText))
+        .map((child) => ({ childId: child.id })),
+      answer,
+    );
+  },
+
+  /**
+   * Indirect service by a typed name that is not saved at once for a child
+   * the Schulbegleiter confirmed (the caller, the use case
+   * createIndirectEventByName, has decided that with decideTypedName). It
+   * takes the same steps and gives the same answer whether or not the name
+   * is that of a child: the request, open for the admin's queue, or, with
+   * `matchByName` (a name without an answer), matched to the one child the
    * name matches exactly and checked by an admin later
    * (writeMatchedIndirect).
    */
   async createIndirectRequest(
     actor: AuditActor,
     input: CreateIndirectPendingRequestInput,
+    { matchByName }: { matchByName: boolean },
   ): Promise<CreateByNameResult> {
     // When the Schulbegleiter sent it, taken before anything else, as in
     // create().
@@ -900,7 +941,9 @@ export const VertretungRequestsFacade = {
 
     // In the Schulbegleiter's own folder, see create().
     const signatureKey = `signatures/indirect-requests/${substituteUserId}/${randomUUID()}.png`;
-    const match = await exactMatchChild(parsed.childNameText);
+    const match = matchByName
+      ? await exactMatchChild(parsed.childNameText)
+      : null;
     await uploadSignaturePng(signatureKey, parsed.signaturePngBase64);
 
     const open = {
@@ -925,66 +968,39 @@ export const VertretungRequestsFacade = {
   /**
    * The admin's list of Vertretung or indirect-service requests in
    * Handlungsbedarf, by date (decided 2026-12-23), then time, then in the
-   * order they were sent (byQueueOrder): the open requests, the requests
-   * matched to a child on submission that wait for the admin's
-   * confirmation, and the entries with a shared-name note (QueueRow). A
-   * match and a note come with the child and what tells it apart from a
-   * child of the same name.
+   * order they were sent (byQueueOrder): the open requests and the requests
+   * matched to a child on submission that wait for the admin's confirmation
+   * (QueueRow). A match comes with the child and what tells it apart from a
+   * child of the same name. The shared-name notes of 2026-12-23
+   * (shared_name_check) are no longer read (decided 2026-12-24).
    */
   async listQueue(kind: PendingRequestKind): Promise<QueueRow[]> {
-    const [requests, notes] = await Promise.all([
-      listQueueRequests(kind),
-      listSharedNameChecks(kind),
-    ]);
+    const requests = await listQueueRequests(kind);
     const open = requests.filter((r) => !r.awaitingAdminCheck);
     const counts = await countExactMatches(open.map((r) => r.childNameText));
     const matchingChildCount = new Map(open.map((r, i) => [r.id, counts[i]]));
     const children = new Map(
       (
-        await listChildOptions([
-          ...requests.flatMap((r) => r.matchedChildId ?? []),
-          ...notes.flatMap((n) => n.event.childId ?? []),
-        ])
+        await listChildOptions(requests.flatMap((r) => r.matchedChildId ?? []))
       ).map((c) => [c.id, childOption(c)]),
     );
     const childOf = (childId: string | null) =>
       (childId && children.get(childId)) || null;
     const indirect = kind === PendingRequestKind.INDIRECT;
-    const rows: { key: QueueOrderKey; row: QueueRow }[] = [
-      ...requests.map((r) => ({
-        key: r,
-        row: {
-          id: r.id,
-          state: r.awaitingAdminCheck ? ("match" as const) : ("open" as const),
-          date: formatIsoDateUtc(r.date),
-          startTime: r.startTime,
-          endTime: r.endTime,
-          substituteUserName: r.substituteUser.name,
-          childNameText: r.childNameText,
-          matchingChildCount: matchingChildCount.get(r.id) ?? null,
-          note: indirect ? r.note : null,
-          child: r.awaitingAdminCheck ? childOf(r.matchedChildId) : null,
-        },
-      })),
-      ...notes.map(({ id, createdAt, event }) => ({
-        key: { ...event, createdAt, id },
-        row: {
-          id,
-          state: "sharedName" as const,
-          date: formatIsoDateUtc(event.date),
-          startTime: event.startTime ?? "",
-          endTime: event.endTime ?? "",
-          substituteUserName: event.user.name,
-          childNameText: null,
-          matchingChildCount: null,
-          note: indirect ? event.note : null,
-          child: childOf(event.childId),
-        },
-      })),
-    ];
-    return rows
-      .sort((a, b) => byQueueOrder(a.key, b.key))
-      .map(({ row }) => row);
+    return requests
+      .sort((a, b) => byQueueOrder(a, b))
+      .map((r) => ({
+        id: r.id,
+        state: r.awaitingAdminCheck ? ("match" as const) : ("open" as const),
+        date: formatIsoDateUtc(r.date),
+        startTime: r.startTime,
+        endTime: r.endTime,
+        substituteUserName: r.substituteUser.name,
+        childNameText: r.childNameText,
+        matchingChildCount: matchingChildCount.get(r.id) ?? null,
+        note: indirect ? r.note : null,
+        child: r.awaitingAdminCheck ? childOf(r.matchedChildId) : null,
+      }));
   },
 
   /**
@@ -1056,27 +1072,15 @@ export const VertretungRequestsFacade = {
   },
 
   /**
-   * Whether a child other than `childId` has the typed name: indirect
-   * service by that name, saved at once on `childId`, then gets a note for
-   * the admins in Handlungsbedarf (createIndirectEventByName).
-   */
-  async isNameShared(nameText: string, childId: string) {
-    return (await childIdsNamed(nameText)).some((id) => id !== childId);
-  },
-
-  /**
    * "Bestätigen" in Handlungsbedarf: an admin confirms requests matched on
    * submission, which the Schulbegleiter then sees as assigned to the
-   * child, and shared-name notes, which go. Refused when none of them waits
-   * any more (confirmed or taken back by another admin, or withdrawn by the
-   * Schulbegleiter). Returns how many were confirmed.
+   * child. Refused when none of them waits any more (confirmed or taken
+   * back by another admin, or withdrawn by the Schulbegleiter). Returns how
+   * many were confirmed.
    */
   async markChecked(actor: AuditActor, input: MarkRequestsCheckedInput) {
-    const { ids, sharedNameIds } = MarkRequestsCheckedSchema.parse(input);
-    const checked = await markChecked(
-      { requestIds: ids, sharedNameIds },
-      actor,
-    );
+    const { ids } = MarkRequestsCheckedSchema.parse(input);
+    const checked = await markChecked(ids, actor);
     if (checked === 0) {
       throw new UserError(
         "Diese Zuordnungen wurden bereits bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",

@@ -36,6 +36,7 @@ import {
   shownVersion,
   shownEntries,
   asShown,
+  yesFor,
 } from "./helpers";
 
 // A Schulbegleiter's own entries (sick days, indirect service, pool work) and
@@ -209,6 +210,8 @@ describeDb("timesheet entries", () => {
       expect(asText(record)).not.toContain("Klassenlehrerin");
     });
 
+    // The same message as for a child that isn't the Schulbegleiter's
+    // (tests/db/timesheet-entry-rules.test.ts).
     it("is refused for a child that does not exist", async () => {
       actAs(sb);
 
@@ -222,12 +225,15 @@ describeDb("timesheet entries", () => {
           note: NOTE,
           signaturePngBase64: SIGNATURE,
         }),
-      ).toEqual({ ok: false, error: "Kind nicht gefunden." });
+      ).toEqual({
+        ok: false,
+        error: "Ein Kind ist diesem Konto nicht zugewiesen.",
+      });
       expect(await prisma.event.count()).toBe(0);
       expect(await auditRecords()).toEqual([]);
     });
 
-    it("is created directly when the typed name matches a child exactly", async () => {
+    it("is created directly when the typed name is the own child's and the Schulbegleiter confirms it", async () => {
       actAs(sb);
 
       const result = ok(
@@ -238,6 +244,7 @@ describeDb("timesheet entries", () => {
           endTime: "14:00",
           note: NOTE,
           signaturePngBase64: SIGNATURE,
+          ...yesFor(child.id),
         }),
       );
 

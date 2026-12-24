@@ -11,6 +11,11 @@ import {
   drawSignature,
 } from "../../../../tests/setup-dom";
 import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../tests/confirm-dialog";
+import {
   ConfirmChangesDialog,
   type PendingConfirmEvent,
 } from "./confirm-changes-dialog";
@@ -253,22 +258,81 @@ describe("ConfirmChangesDialog", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  // "Ablehnen" asks in the app's own dialog, over this one, never in the
+  // browser's box (decided 2026-12-24).
+  it("asks before rejecting, over the list, and rejects once confirmed", async () => {
+    rejectCorrection.mockResolvedValue({ ok: true, data: undefined });
+    const user = userEvent.setup();
+    const { onLater } = renderDialog([{ ...CORRECTION, isCorrection: true }]);
+
+    await user.click(
+      within(confirmDialog()).getByRole("button", { name: "Ablehnen" }),
+    );
+
+    const question = await findQuestion("Korrektur ablehnen?");
+    expect(questionText(question)).toBe(
+      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
+    );
+    expect(rejectCorrection).not.toHaveBeenCalled();
+    await answer(user, question, "Ablehnen");
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.",
+      ),
+    );
+    expect(rejectCorrection).toHaveBeenCalledExactlyOnceWith("event-1");
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    // The list is the page's to close, once the entry is gone from it.
+    expect(onLater).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "Abbrechen",
+      (user: ReturnType<typeof userEvent.setup>, question: HTMLElement) =>
+        answer(user, question, "Abbrechen"),
+    ],
+    [
+      "Escape",
+      (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}"),
+    ],
+  ])("rejects nothing on %s, and leaves the list open", async (_, cancel) => {
+    const user = userEvent.setup();
+    const { onLater } = renderDialog([{ ...CORRECTION, isCorrection: true }]);
+
+    await user.click(
+      within(confirmDialog()).getByRole("button", { name: "Ablehnen" }),
+    );
+    const question = await findQuestion("Korrektur ablehnen?");
+    await cancel(user, question);
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(rejectCorrection).not.toHaveBeenCalled();
+    expect(onLater).not.toHaveBeenCalled();
+    expect(confirmDialog()).toBeVisible();
+  });
+
   // After any refused "Ablehnen" the list is loaded again, so a correction
-  // that can no longer be rejected is gone or shows its current state.
+  // that can no longer be rejected is gone or shows its current state. The
+  // question closes, as the correction may no longer be there.
   it("loads the entries again after a refused rejection and shows the reason", async () => {
     const reason =
       "Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen.";
     rejectCorrection.mockResolvedValue({ ok: false, error: reason });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const user = userEvent.setup();
     renderDialog([{ ...CORRECTION, isCorrection: true }]);
 
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+    const question = await findQuestion("Korrektur ablehnen?");
+    await answer(user, question, "Ablehnen");
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
     expect(rejectCorrection).toHaveBeenCalledWith("event-1");
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(toast.success).not.toHaveBeenCalled();
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(confirmDialog()).toBeVisible();
   });
 
   it("lets the Schulbegleiter put it off without signing", async () => {

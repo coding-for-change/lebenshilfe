@@ -317,6 +317,47 @@ export async function addOtherChild(seeded: Seeded) {
   return child;
 }
 
+/**
+ * A Vertretung an admin planned for the seeded Schulbegleiter: on `date`
+ * ("YYYY-MM-DD"), from `startTime` to `endTime`, for another Schulbegleiter
+ * (an invited profile) whose Zuweisung that day is all of the child's
+ * Stundenplan. The time must lie in the child's Stundenplan, or the
+ * Vertretung has nothing to cover and the Schulbegleiter doesn't see it.
+ */
+export async function addPlannedVertretung(
+  seeded: Seeded,
+  childId: string,
+  block: { date: string; startTime: string; endTime: string },
+) {
+  const date = new Date(`${block.date}T00:00:00.000Z`);
+  const replaced = await prisma.schoolAssistantProfile.create({
+    data: {
+      userId: null,
+      email: `vertreten-${randomUUID()}@example.test`,
+      name: "Vertretene Person",
+      status: SchulbegleiterStatus.INVITATION_PENDING,
+    },
+  });
+  await prisma.assignmentDay.create({
+    data: {
+      childId,
+      profileId: replaced.id,
+      date,
+      blocks: { create: { startTime: null, endTime: null } },
+    },
+  });
+  return prisma.vertretung.create({
+    data: {
+      childId,
+      date,
+      replacedProfileId: replaced.id,
+      substituteProfileId: seeded.profile.id,
+      startTime: block.startTime,
+      endTime: block.endTime,
+    },
+  });
+}
+
 /** A 1×1 PNG, as the signature pad would send it. */
 const SIGNATURE_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mPg5OT+DwABWQEd7sTmOQAAAABJRU5ErkJggg==";

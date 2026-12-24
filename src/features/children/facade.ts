@@ -34,6 +34,7 @@ import {
   type SickDayInput,
   type UpdateSickDayInput,
   CHILD_DELETION_CONFIRMATION_MISMATCH,
+  CHILD_NOT_ASSIGNED,
   CHILD_NOT_FOUND,
   DeleteChildSchema,
   matchesChildDeletionConfirmation,
@@ -151,6 +152,7 @@ import {
 import { UserError } from "@/lib/action-result";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { updatedAtOf } from "@/lib/entry-version";
+import { isOpenCorrection } from "@/lib/open-correction";
 import { END_NOT_AFTER_START_ERROR, endsAfterStart } from "@/lib/time-schema";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import type { RestoreWithdrawal } from "./restore-question";
@@ -1094,12 +1096,6 @@ export const ChildrenFacade = {
     return findChildById(id);
   },
 
-  async assertChildExists(childId: string) {
-    if (!(await childExists(childId))) {
-      throw new UserError("Kind nicht gefunden.");
-    }
-  },
-
   /**
    * A new child. Its school and cost bearer must still exist: one deleted
    * since the form was opened, or at that moment, is refused with a message
@@ -1898,6 +1894,36 @@ export const ChildrenFacade = {
   },
 
   /**
+   * The children a Schulbegleiter sees on a day (UTC midnight): those they
+   * support with a Zuweisung in the week of the day, on any weekday of it,
+   * and those they cover that day by a Vertretung they see (planned, with
+   * time left to cover, or reported by themselves once an admin has checked
+   * its match). Indirect service for one of them is saved at once, by the
+   * child's id (createTimesheetEvent), or by name once the Schulbegleiter
+   * has confirmed the child (createIndirectEventByName); for any other child
+   * it goes by name to the admins (decided 2026-12-24). The entry form asks
+   * about the same children; the Vertretung route works out the same set on
+   * its own (ownChildrenNamed in the vertretung-requests facade).
+   */
+  async childrenSeenOnDay(userId: string, day: Date) {
+    const monday = addDays(day, -weekdayIndex(day));
+    const { children, vertretungen, reported, assignedChildIdsByDate } =
+      await ChildrenFacade.getAssignedChildrenForUser(
+        userId,
+        monday,
+        addDays(monday, 7),
+      );
+    const date = formatIsoDateUtc(day);
+    const seen = new Set([
+      ...Object.values(assignedChildIdsByDate).flat(),
+      ...[...vertretungen, ...reported]
+        .filter((v) => formatIsoDateUtc(v.date) === date)
+        .map((v) => v.childId),
+    ]);
+    return children.filter((child) => seen.has(child.id));
+  },
+
+  /**
    * The user's assigned children of each date in the week of `date`, with
    * their Stundenplan on those dates and their schools' holidays in the week:
    * what the entry form needs for a date the start page has not loaded.
@@ -1970,7 +1996,7 @@ export const ChildrenFacade = {
       (id) => !coveredByVertretung.has(id),
     );
     if (stillUncovered.length > 0) {
-      throw new UserError("Ein Kind ist diesem Konto nicht zugewiesen.");
+      throw new UserError(CHILD_NOT_ASSIGNED);
     }
   },
 
@@ -2332,7 +2358,7 @@ export const ChildrenFacade = {
   async findCorrectionsToTakeBack(events: Event[]) {
     const candidates = new Map<string, Event>();
     for (const event of events) {
-      if (!event.deleted && !event.signatureKey && event.replacesEventId) {
+      if (isOpenCorrection(event)) {
         candidates.set(event.id, event);
       }
     }

@@ -53,6 +53,7 @@ flowchart LR
   uc_create_school_assistant --> f_users
   uc_create_timesheet_event --> f_children
   uc_create_timesheet_event --> f_timesheet
+  uc_create_timesheet_event -->|"schemas"| f_children
   uc_delete_school_assistant --> f_invitations
   uc_delete_school_assistant --> f_school_assistants
   uc_export_child_data --> f_children
@@ -95,7 +96,7 @@ flowchart LR
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------ | ------------------------ |
 | `create-indirect-event-by-name`      | `children`, `vertretung-requests`                                                                                 | `timesheet/schemas`           | —                  | `create-timesheet-event` |
 | `create-school-assistant`            | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
-| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
+| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | `children/schemas`            | —                  | —                        |
 | `delete-school-assistant`            | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
 | `export-child-data`                  | `children`, `data-subject-export`, `vertretung-requests`                                                          | `data-subject-export/schemas` | —                  | —                        |
 | `export-person-data`                 | `consent`, `data-subject-export`, `invitations`, `school-assistants`, `timesheet`, `users`, `vertretung-requests` | `data-subject-export/schemas` | —                  | —                        |

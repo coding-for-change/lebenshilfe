@@ -356,19 +356,25 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     nach („Krankheitstag löschen?").
   </Accordion>
   <Accordion title="Einsatznachweis / Arbeitseinträge">
-    Die einzelnen Arbeitseinträge der Schulbegleitungen. Als Admin können Sie Einträge auch
+    Die einzelnen Arbeitseinträge der Schulbegleitungen. Jede Zeile zeigt, ob der Eintrag
+    **Unterschrieben** ist oder die **Unterschrift ausstehend** ist. „Von der Verwaltung"
+    steht bei einem Eintrag, den ein Admin angelegt, korrigiert oder wiederhergestellt hat
+    und den die Schulbegleitung noch nicht unterschrieben hat. Ist ein solcher Eintrag
+    gelöscht („Gelöscht/Bearbeitet"), zeigt seine Zeile keinen Unterschriftsstatus: Er wartet
+    auf keine Unterschrift mehr. Als Admin können Sie Einträge auch
     nachträglich anlegen oder anpassen – die betroffene Schulbegleitung wird gebeten, die
     Änderung zu **bestätigen**. Das gilt auch, wenn Sie einen gelöschten Eintrag
     **wiederherstellen**: Er kommt ohne Unterschrift zurück und wird erst abgerechnet, wenn
     die Schulbegleitung ihn bestätigt hat. Von einem korrigierten Eintrag gilt danach nur
     die wiederhergestellte Version: Alle anderen Versionen werden zurückgenommen, auch eine
     Korrektur, die die Schulbegleitung schon bestätigt hat. So wird der Eintrag nie doppelt
-    abgerechnet. Bevor Sie wiederherstellen, nennt die Rückfrage jede dieser Versionen: von
+    abgerechnet. Bevor Sie wiederherstellen, nennt die Rückfrage „Eintrag wiederherstellen?"
+    jede dieser Versionen: von
     wem, mit welchen Uhrzeiten (und dem Tag, wenn er ein anderer ist) und ob sie schon
-    bestätigt ist, zum Beispiel „Die von Sam Beispiel bereits bestätigte Korrektur
+    unterschrieben ist, zum Beispiel „Die von Sam Beispiel bereits unterschriebene Korrektur
     (08:00–13:00) wird zurückgenommen." Dazu steht, dass die Schulbegleitung den
-    wiederhergestellten Eintrag bestätigen muss und er bis dahin nicht abgerechnet wird. Hat
-    sich bis zu Ihrer Bestätigung daran etwas geändert, wird nichts wiederhergestellt: „Der
+    wiederhergestellten Eintrag bestätigen muss und er bis dahin nicht abgerechnet wird. Sie
+    bestätigen mit **Wiederherstellen**. Hat sich bis dahin daran etwas geändert, wird nichts wiederhergestellt: „Der
     Eintrag wurde inzwischen geändert. Bitte die Ansicht neu laden." Das Bild der alten Unterschrift bleibt dabei als
     Nachweis gespeichert; es wird erst mit der Schulbegleitung gelöscht. Je Eintrag bleibt
     nur das Bild der zuletzt entfernten Unterschrift: Stellen Sie denselben Eintrag später
@@ -382,6 +388,23 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     an, Sie können aber keine andere Person wählen. Sonst müsste eine andere Person Arbeit
     bestätigen, die sie nicht geleistet hat. Steht ein Eintrag bei der falschen Person,
     löschen Sie ihn und legen ihn für die richtige Person neu an.
+
+    Das Papierkorb-Symbol löscht einen Eintrag. Vorher fragt die App nach („Eintrag
+    löschen?") und nennt dabei Schulbegleitung, Tag und Uhrzeit, zum Beispiel „Eintrag von
+    Sam Beispiel am Mo 14.12.2026, 08:00–12:00 löschen? Er lässt sich hier
+    wiederherstellen." Sie bestätigen mit **Löschen**. Der gelöschte Eintrag bleibt
+    durchgestrichen in der Liste stehen und lässt sich dort wiederherstellen. War er
+    unterschrieben, sagt die Rückfrage dazu, dass er dann ohne Unterschrift zurückkommt und
+    erneut unterschrieben werden muss.
+
+    Löschen Sie eine Korrektur, die die Schulbegleitung noch nicht unterschrieben hat, fragt
+    die App „Korrektur löschen?": Der ursprüngliche Eintrag bleibt dabei zurückgezogen.
+    Stellen Sie ihn danach wieder her, kommt er ohne Unterschrift zurück und muss erneut
+    unterschrieben werden. Wo **Korrektur zurücknehmen** angeboten wird, weist die Rückfrage
+    darauf hin: Damit gilt der ursprüngliche Eintrag wieder, mit seiner Unterschrift. Das
+    geht auch nach dem Löschen noch: Stellen Sie die gelöschte Korrektur wieder her; wird
+    dann **Korrektur zurücknehmen** angeboten, gilt der ursprüngliche Eintrag damit wieder
+    mit seiner Unterschrift.
 
     Einen neuen Eintrag (**Eintrag** in der Historie) legen Sie für jede Schulbegleitung an,
     die ihre Einladung schon angenommen hat, auch wenn sie dem Kind nicht zugewiesen ist.
@@ -431,7 +454,8 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     **Korrektur zurücknehmen:** Haben Sie einen unterschriebenen Eintrag korrigiert und die
     Schulbegleitung hat die Korrektur noch nicht bestätigt, können Sie die Korrektur in der
     Historie zurücknehmen (Symbol mit dem kreisförmigen Pfeil in der Zeile der Korrektur).
-    Nach einer Rückfrage gilt der ursprüngliche, unterschriebene Eintrag wieder, mit seiner
+    Bestätigen Sie die Rückfrage „Korrektur zurücknehmen?" mit **Zurücknehmen**, gilt der
+    ursprüngliche, unterschriebene Eintrag wieder, mit seiner
     Unterschrift: Niemand muss neu bestätigen, und er wird wie zuvor abgerechnet, auch in
     einem Monat, den die Schulbegleitung schon freigegeben hat. Die Korrektur wird als
     gelöscht angezeigt. Haben Sie bei der Korrektur das Datum in einen anderen Monat
@@ -453,7 +477,7 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     zuerst mit der Schulbegleitung; am ursprünglichen Eintrag bleibt dann nur
     **Wiederherstellen (ohne Unterschrift)**. Das gilt auch in allen anderen Fällen: Die
     Schulbegleitung hat einen Eintrag gelöscht, den sie selbst angelegt hat, ein Admin hat
-    einen Eintrag gelöscht, oder die Korrektur ist schon bestätigt.
+    einen Eintrag gelöscht, oder die Korrektur ist schon unterschrieben.
 
     Liegt der wiederhergestellte Eintrag in einem Monat, den die Schulbegleitung schon an
     die Lehrkraft übergeben hat, weist die Rückfrage darauf hin: „Der November 2026 ist

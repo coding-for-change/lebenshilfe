@@ -198,6 +198,7 @@ export function DayQuickAddSection({
           schoolAssistantOptions={schoolAssistantOptions}
           takenOver={assignedCover(a.profileId).takenOver}
           sick={isSick(a.userId)}
+          childSick={absence !== null}
           onChanged={onChanged}
         />
       ))}
@@ -277,6 +278,7 @@ export function DayQuickAddSection({
               dayAssignments={assignments}
               weeklyAssignments={weeklyAssignments}
               schoolAssistantOptions={schoolAssistantOptions}
+              childSick={absence !== null}
               onSaved={() => {
                 setPopoverOpen(false);
                 reset();
@@ -334,6 +336,7 @@ function AssignmentChip({
   schoolAssistantOptions,
   takenOver,
   sick,
+  childSick,
   onChanged,
 }: {
   assignment: SerializedAssignment;
@@ -350,6 +353,8 @@ function AssignmentChip({
   takenOver: Span[];
   /** Reported sick that day. */
   sick: boolean;
+  /** The child is sick that day. */
+  childSick: boolean;
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -411,6 +416,7 @@ function AssignmentChip({
               weeklyAssignments={weeklyAssignments}
               schoolAssistantOptions={schoolAssistantOptions}
               editing={assignment}
+              childSick={childSick}
               onSaved={() => {
                 setOpen(false);
                 onChanged();

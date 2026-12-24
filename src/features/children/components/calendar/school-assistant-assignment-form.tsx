@@ -53,6 +53,7 @@ export function SchoolAssistantAssignmentForm({
   profileId,
   isoDate,
   editing,
+  sickChildIds,
   onSaved,
   onCancel,
 }: {
@@ -60,6 +61,11 @@ export function SchoolAssistantAssignmentForm({
   /** YYYY-MM-DD */
   isoDate: string;
   editing?: { childId: string; time: Span };
+  /**
+   * The children sick that day, as the calendar shows them: for them the
+   * Stundenplan of the day can't be changed, and the form says so.
+   */
+  sickChildIds?: string[];
   onSaved: () => void;
   onCancel: () => void;
 }) {
@@ -164,6 +170,7 @@ export function SchoolAssistantAssignmentForm({
           : undefined
       }
       changedDay={child?.day.changed ?? false}
+      childSick={sickChildIds?.includes(childId) ?? false}
       onSaved={onSaved}
       onCancel={onCancel}
     />

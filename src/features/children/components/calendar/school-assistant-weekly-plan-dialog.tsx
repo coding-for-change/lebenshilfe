@@ -28,7 +28,9 @@ import {
   ANSWER_MISSING,
   NOTHING_KEPT,
   ScheduleExtensionQuestion,
+  extensionKey,
   scheduleExtension,
+  useLaterVersions,
   type ExtendAnswer,
   type ScheduleExtension,
 } from "./schedule-extension";
@@ -203,7 +205,9 @@ export function SchoolAssistantWeeklyPlanDialog({
     );
     if (!extension) return [];
     const cell = cellOf(c);
-    const key = `${cell}|${JSON.stringify(extension.beyond)}|${JSON.stringify(extension.extended)}`;
+    // "Gültig ab" is part of the question: a "ja" for one date never
+    // extends the Stundenplan from another.
+    const key = `${cell}|${extensionKey(extension, lessons, validFrom)}`;
     return [{ cell, key, child, weekday: c.weekday, lessons, extension }];
   });
   const answerOf = (q: Question): ExtendAnswer =>
@@ -212,13 +216,10 @@ export function SchoolAssistantWeeklyPlanDialog({
     questions
       .filter((q) => q.weekday === weekday)
       .map((q) => (
-        <ScheduleExtensionQuestion
+        <WeeklyExtensionQuestion
           key={q.cell}
-          childName={q.child.name}
-          where={`${DAY_LABELS_DE[q.weekday].toLowerCase()}s ab ${formatDate(parseIsoDate(validFrom))}`}
-          scopeLabel={`ab ${formatDate(parseIsoDate(validFrom))}`}
-          lessons={q.lessons}
-          extension={q.extension}
+          question={q}
+          validFrom={validFrom}
           answer={answerOf(q)}
           onAnswer={(answer) =>
             setAnswers((prev) => ({
@@ -418,6 +419,43 @@ export function SchoolAssistantWeeklyPlanDialog({
         ) : null}
       </div>
     </MobileSheet>
+  );
+}
+
+/**
+ * "Stundenplan mit ändern?" for one child and weekday from "Gültig ab". Once
+ * "ja" is picked it names the Stundenplan changes already planned for later
+ * dates of that weekday, which "ja" replaces, as the child calendar's form
+ * does.
+ */
+function WeeklyExtensionQuestion({
+  question: q,
+  validFrom,
+  answer,
+  onAnswer,
+}: {
+  question: Question;
+  validFrom: string;
+  answer: ExtendAnswer;
+  onAnswer: (answer: ExtendAnswer) => void;
+}) {
+  const laterVersions = useLaterVersions(
+    answer === "extend"
+      ? { childId: q.child.id, date: validFrom, weekday: q.weekday }
+      : null,
+  );
+  const from = formatDate(parseIsoDate(validFrom));
+  return (
+    <ScheduleExtensionQuestion
+      childName={q.child.name}
+      where={`${DAY_LABELS_DE[q.weekday].toLowerCase()}s ab ${from}`}
+      scopeLabel={`ab ${from}`}
+      lessons={q.lessons}
+      extension={q.extension}
+      answer={answer}
+      onAnswer={onAnswer}
+      laterVersions={laterVersions}
+    />
   );
 }
 

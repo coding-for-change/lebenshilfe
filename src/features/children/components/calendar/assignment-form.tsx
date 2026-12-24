@@ -3,26 +3,31 @@ import { runAction } from "@/lib/run-action";
 import { PAST_START_HINT } from "./past-start-hint";
 import { savePlanChange } from "../../emptied-vertretungen";
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { WEEKDAYS_LONG, parseIsoDate, todayIsoBerlin } from "@/lib/dates";
-import { toWindow, windowsOverlap } from "@/lib/assignments";
+import {
+  scheduleCovering,
+  timeBeyond,
+  toWindow,
+  windowsOverlap,
+} from "@/lib/assignments";
 import type { Span } from "@/lib/calendar-fill";
 import { weekdayOfIso } from "@/lib/schedule";
 import { formatDate } from "@/lib/utils";
 import {
   changeAssignmentAction,
-  listAssignmentVersionsFromAction,
   resetAssignmentDayAction,
 } from "../../actions";
 import {
   ANSWER_MISSING,
   NOTHING_KEPT,
+  SICK_DAY_LOCKED,
   ScheduleExtensionQuestion,
   scheduleExtension,
   useExtendAnswer,
-  useLaterScheduleVersions,
+  useLaterVersions,
 } from "./schedule-extension";
 import type { AssignmentChangeInput } from "../../schemas";
 import type { SerializedAssignment } from "../../serialize";
@@ -69,6 +74,11 @@ const timesLabel = (windows: Window[]) =>
 const sameWindows = (a: Window[], b: Window[]) =>
   timesLabel(a) === timesLabel(b);
 
+const sameSpans = (a: Span[], b: Span[] | null) =>
+  b !== null &&
+  a.map((s) => `${s.start}-${s.end}`).join() ===
+    b.map((s) => `${s.start}-${s.end}`).join();
+
 /**
  * The child's Stundenplan as the form checks a Zuweisung against it: the
  * date's own (`day`) and the weekly one of the date's weekday in effect then
@@ -87,6 +97,7 @@ export function AssignmentForm({
   schoolAssistantOptions,
   editing,
   initial,
+  childSick = false,
   onSaved,
   onCancel,
 }: {
@@ -104,6 +115,8 @@ export function AssignmentForm({
   editing?: SerializedAssignment;
   /** The times a new one starts with, e.g. those of a gap. */
   initial?: Span;
+  /** The child is sick that day: its Stundenplan can't change then. */
+  childSick?: boolean;
   onSaved: () => void;
   onCancel: () => void;
 }) {
@@ -140,6 +153,7 @@ export function AssignmentForm({
         .map(toBlock)}
       editing={editing ? toBlock(editing) : undefined}
       changedDay={editing?.source === "day"}
+      childSick={childSick}
       onSaved={onSaved}
       onCancel={onCancel}
     />
@@ -166,6 +180,7 @@ export function AssignmentEditor({
   initial,
   suggested,
   changedDay,
+  childSick = false,
   onSaved,
   onCancel,
 }: {
@@ -195,6 +210,8 @@ export function AssignmentEditor({
   suggested?: Span;
   /** Their Zuweisung of the date was changed for this day only. */
   changedDay: boolean;
+  /** The child is sick that day: its Stundenplan can't change then. */
+  childSick?: boolean;
   onSaved: () => void;
   onCancel: () => void;
 }) {
@@ -208,7 +225,6 @@ export function AssignmentEditor({
     suggested,
   );
   const [scope, setScope] = useState<Scope>("day");
-  const [laterVersions, setLaterVersions] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -230,29 +246,37 @@ export function AssignmentEditor({
   const extension = childId
     ? scheduleExtension(windows.map(toWindow), reference)
     : null;
-  const [answer, setAnswer] = useExtendAnswer(extension, scope);
-  const laterSchedules = useLaterScheduleVersions(
-    childId,
-    weekdayOfIso(isoDate),
-    isoDate,
-    scope === "from" && answer === "extend",
+  const [answer, setAnswer] = useExtendAnswer(
+    extension,
+    reference,
+    `${scope}|${isoDate}`,
   );
-
+  // On the child's sick day nothing is planned: the server refuses a
+  // Stundenplan of that day, so the question says so instead of "ja".
+  const locked = scope === "day" && childSick ? SICK_DAY_LOCKED : null;
+  // From a date with a Stundenplan of its own, "ja" extends that one too
+  // (not on the child's sick day, nor one without lessons).
+  const ownDay = lessons.day;
+  const dayToo =
+    scope === "from" &&
+    !childSick &&
+    ownDay !== null &&
+    ownDay.length > 0 &&
+    !sameSpans(ownDay, lessons.weekly) &&
+    timeBeyond(windows.map(toWindow), ownDay).length > 0
+      ? scheduleCovering(ownDay, windows.map(toWindow))
+      : null;
+  const laterSchedules = useLaterVersions(
+    scope === "from" && answer === "extend" && childId
+      ? { childId, date: isoDate, weekday: weekdayOfIso(isoDate) }
+      : null,
+  );
   // Versions starting on or after the date are replaced — say so up front.
-  useEffect(() => {
-    if (scope !== "from" || !profileId || !childId) return;
-    let cancelled = false;
-    runAction(listAssignmentVersionsFromAction(childId, profileId, isoDate))
-      .then((dates) => {
-        if (!cancelled) setLaterVersions(dates.filter((d) => d > isoDate));
-      })
-      .catch(() => {
-        if (!cancelled) setLaterVersions([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [scope, childId, profileId, isoDate]);
+  const laterVersions = useLaterVersions(
+    scope === "from" && profileId && childId
+      ? { childId, date: isoDate, profileId }
+      : null,
+  );
 
   /** Saves the windows entered, as the answer about the Stundenplan says. */
   function saveWindows() {
@@ -409,6 +433,8 @@ export function AssignmentEditor({
           answer={answer}
           onAnswer={setAnswer}
           laterVersions={laterSchedules}
+          dayToo={dayToo}
+          locked={locked}
         />
       ) : null}
 

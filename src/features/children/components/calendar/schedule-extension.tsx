@@ -10,7 +10,10 @@ import {
 import { intersectSpans, type Span } from "@/lib/calendar-fill";
 import { runAction } from "@/lib/run-action";
 import { formatDate } from "@/lib/utils";
-import { listPlanVersionsFromAction } from "../../actions";
+import {
+  listAssignmentVersionsFromAction,
+  listPlanVersionsFromAction,
+} from "../../actions";
 
 // A Zuweisung that reaches beyond the child's Stundenplan is not cut
 // silently any more (decided 2026-12-24). The form asks whether the
@@ -63,17 +66,34 @@ export function scheduleExtension(
 }
 
 /**
- * The answer to the question, forgotten when the question changes (other
- * times, another `scope`), so an earlier "ja" never applies to new times or
- * to more days than it was given for.
+ * What an answer holds for: everything that gives the question its meaning
+ * (`scope`: where and from when, the Stundenplan, the time beyond it, and
+ * what "ja" and "nein" save). Another key is another question, so an earlier
+ * answer is forgotten: an earlier "ja" never applies to new times or to more
+ * days than it was given for.
  */
+export function extensionKey(
+  extension: ScheduleExtension,
+  lessons: Span[],
+  scope: string,
+): string {
+  return [
+    scope,
+    spanText(lessons),
+    spanText(extension.beyond),
+    spanText(extension.extended),
+    windowText(extension.kept),
+  ].join("|");
+}
+
+/** The answer to the question, forgotten when it changes (`extensionKey`). */
 export function useExtendAnswer(
   extension: ScheduleExtension | null,
+  lessons: Span[] | null,
   scope: string,
 ) {
-  const key = extension
-    ? `${scope}|${spanText(extension.beyond)}|${spanText(extension.extended)}`
-    : "";
+  const key =
+    extension && lessons ? extensionKey(extension, lessons, scope) : "";
   const [stored, setStored] = useState<{ key: string; answer: ExtendAnswer }>({
     key: "",
     answer: null,
@@ -86,36 +106,50 @@ export function useExtendAnswer(
 }
 
 /**
- * Start dates of the child's later Stundenplan versions of `weekday` that a
- * change "Ab diesem Datum" from `date` replaces, once `active`.
+ * What a change "Ab diesem Datum" from `date` replaces, by the start dates
+ * of the later versions (after `date`):
+ * - `weekday`: the child's Stundenplan versions of that weekday;
+ * - `profileId`: that Schulbegleiter's Zuweisung versions with the child, of
+ *   the date's weekday.
  */
-export function useLaterScheduleVersions(
-  childId: string,
-  weekday: number,
-  date: string,
-  active: boolean,
-) {
-  const [later, setLater] = useState<string[]>([]);
+export type LaterVersionsOf = { childId: string; date: string } & (
+  { weekday: number } | { profileId: string }
+);
+
+/**
+ * Start dates of the later versions a change replaces (LaterVersionsOf),
+ * loaded for `of`; none while `of` is null, or until they are loaded.
+ */
+export function useLaterVersions(of: LaterVersionsOf | null): string[] {
+  const childId = of?.childId ?? "";
+  const date = of?.date ?? "";
+  const weekday = of && "weekday" in of ? of.weekday : null;
+  const profileId = of && "profileId" in of ? of.profileId : null;
+  const key = of ? [childId, date, weekday, profileId].join("|") : "";
+  const [loaded, setLoaded] = useState<{ key: string; dates: string[] }>({
+    key: "",
+    dates: [],
+  });
   useEffect(() => {
-    if (!active || !childId || !date) return;
+    if (!childId || !date) return;
     let cancelled = false;
-    runAction(listPlanVersionsFromAction(childId, date))
-      .then((rows) => {
-        if (cancelled) return;
-        setLater(
-          rows
-            .filter((r) => r.weekday === weekday && r.validFrom > date)
-            .map((r) => r.validFrom),
-        );
-      })
-      .catch(() => {
-        if (!cancelled) setLater([]);
+    const dates =
+      profileId !== null
+        ? runAction(listAssignmentVersionsFromAction(childId, profileId, date))
+        : runAction(listPlanVersionsFromAction(childId, date)).then((rows) =>
+            rows.filter((r) => r.weekday === weekday).map((r) => r.validFrom),
+          );
+    dates
+      .then((list) => list.filter((d) => d > date))
+      .catch(() => [])
+      .then((list) => {
+        if (!cancelled) setLoaded({ key, dates: list });
       });
     return () => {
       cancelled = true;
     };
-  }, [active, childId, weekday, date]);
-  return active ? later : [];
+  }, [key, childId, date, weekday, profileId]);
+  return of && loaded.key === key ? loaded.dates : [];
 }
 
 /**
@@ -133,6 +167,8 @@ export function ScheduleExtensionQuestion({
   answer,
   onAnswer,
   laterVersions = [],
+  dayToo = null,
+  locked = null,
 }: {
   childName: string;
   /** "an diesem Tag", "montags ab 23.11.2026". */
@@ -144,6 +180,13 @@ export function ScheduleExtensionQuestion({
   onAnswer: (answer: ExtendAnswer) => void;
   /** Later Stundenplan versions "ja" replaces (YYYY-MM-DD). */
   laterVersions?: string[];
+  /**
+   * "Ab diesem Datum" from a date with a Stundenplan of its own: what "ja"
+   * makes of that one too, so the date gets the time as well.
+   */
+  dayToo?: Span[] | null;
+  /** Why the Stundenplan can't change here (no "ja"), e.g. a sick day. */
+  locked?: string | null;
 }) {
   const name = useId();
   const { beyond, extended, kept } = extension;
@@ -156,18 +199,22 @@ export function ScheduleExtensionQuestion({
           : `${childName} hat ${where} laut Stundenplan keinen Unterricht.`}{" "}
         Die Zuweisung reicht darüber hinaus ({spanText(beyond)} Uhr).
       </p>
-      <label className="flex cursor-pointer items-start gap-2">
-        <input
-          type="radio"
-          name={name}
-          checked={answer === "extend"}
-          onChange={() => onAnswer("extend")}
-          className="mt-0.5"
-        />
-        <span>
-          Ja, Stundenplan {scopeLabel} auch auf {spanText(extended)} ändern
-        </span>
-      </label>
+      {locked ? (
+        <p className="font-medium">{locked}</p>
+      ) : (
+        <label className="flex cursor-pointer items-start gap-2">
+          <input
+            type="radio"
+            name={name}
+            checked={answer === "extend"}
+            onChange={() => onAnswer("extend")}
+            className="mt-0.5"
+          />
+          <span>
+            Ja, Stundenplan {scopeLabel} auch auf {spanText(extended)} ändern
+          </span>
+        </label>
+      )}
       <label className="flex cursor-pointer items-start gap-2">
         <input
           type="radio"
@@ -182,6 +229,12 @@ export function ScheduleExtensionQuestion({
             : "Nein – dann bleibt keine Zeit zum Zuweisen"}
         </span>
       </label>
+      {answer === "extend" && dayToo ? (
+        <p>
+          An diesem Tag gilt ein eigener Stundenplan; er wird auch auf{" "}
+          {spanText(dayToo)} geändert.
+        </p>
+      ) : null}
       {answer === "extend" && laterVersions.length > 0 ? (
         <p className="font-medium">
           Ersetzt auch die geplante Stundenplan-Änderung ab{" "}
@@ -191,6 +244,10 @@ export function ScheduleExtensionQuestion({
     </fieldset>
   );
 }
+
+/** Why "ja" is not offered on the child's sick day ("Nur dieser Tag"). */
+export const SICK_DAY_LOCKED =
+  "Kind krank – an diesem Tag kann der Stundenplan nicht geändert werden.";
 
 /** What the form says when the question is not answered. */
 export const ANSWER_MISSING =

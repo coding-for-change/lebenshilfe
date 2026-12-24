@@ -356,6 +356,7 @@ function AddAssignment({ day, planning }: { day: SbDay; planning: Planning }) {
         <SchoolAssistantAssignmentForm
           profileId={planning.profileId}
           isoDate={day.date}
+          sickChildIds={day.sickChildIds}
           onSaved={() => {
             setOpen(false);
             planning.onSaved();

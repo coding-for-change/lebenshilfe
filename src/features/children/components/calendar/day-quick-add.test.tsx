@@ -16,6 +16,7 @@ import type {
   SerializedVertretung,
 } from "../../serialize";
 import type { Unplaced } from "../../child-day";
+import type { Span } from "@/lib/calendar-fill";
 
 // The "+" menu and the chips in a day of the admin week calendar: Zuweisung,
 // Vertretung and sick day of one child on one day. The calendar passes the
@@ -143,6 +144,8 @@ function renderDay(
      * every Zuweisung and Vertretung of the day (each then has its chip).
      */
     unplaced?: Unplaced;
+    /** Left out: the day's blocks, both for the day and the weekly plan. */
+    lessons?: { day: Span[] | null; weekly: Span[] | null };
   } = {},
 ) {
   const onChanged = vi.fn();
@@ -170,7 +173,7 @@ function renderDay(
       isoDate={DATE}
       childId={CHILD_ID}
       childName="Testkind Eins"
-      lessons={{ day: lessons, weekly: lessons }}
+      lessons={data.lessons ?? { day: lessons, weekly: lessons }}
       unplaced={unplaced}
       entries={[]}
       assignments={data.assignments ?? []}
@@ -594,6 +597,69 @@ describe("DayQuickAddSection", () => {
             name: "Ja, Stundenplan ab diesem Datum auch auf 06:30–12:00 ändern",
           }),
         ).not.toBeChecked();
+      });
+
+      // On the child's sick day the server refuses a Stundenplan of that
+      // day (review of the calendar feedback): the question says so up
+      // front instead of offering a "ja" that only fails on save.
+      it("says up front on the child's sick day that the day's Stundenplan can't change, and still offers it from the date on", async () => {
+        const { user } = renderDay({
+          daySchedules,
+          absence: {
+            id: "absence-1",
+            version: "2026-10-22T06:30:00.000Z",
+            date: DATE,
+            note: null,
+          },
+        });
+        const form = await enter(user, "07:00", "09:00");
+
+        expect(form.getByText(QUESTION)).toBeInTheDocument();
+        expect(
+          form.getByText(
+            "Kind krank – an diesem Tag kann der Stundenplan nicht geändert werden.",
+          ),
+        ).toBeInTheDocument();
+        expect(
+          form.queryByRole("radio", { name: /^Ja, Stundenplan/ }),
+        ).toBeNull();
+        await user.click(form.getByRole("button", { name: "Anlegen" }));
+        expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
+
+        await user.click(form.getByRole("radio", { name: /Ab diesem Datum/ }));
+        expect(
+          form.getByRole("radio", {
+            name: "Ja, Stundenplan ab diesem Datum auch auf 07:00–12:00 ändern",
+          }),
+        ).toBeInTheDocument();
+        expect(
+          form.queryByText(/Kind krank – an diesem Tag/),
+        ).not.toBeInTheDocument();
+      });
+
+      // "Ab diesem Datum" with "ja" extends a Stundenplan of the date's own
+      // too (facade, tests/db/children-planning.test.ts); the form says so.
+      it("says that “ja” from the date on also changes the date's own Stundenplan", async () => {
+        const { user } = renderDay({
+          daySchedules,
+          lessons: {
+            day: [{ start: "09:00", end: "12:00" }],
+            weekly: [{ start: "08:00", end: "12:00" }],
+          },
+        });
+        const form = await enter(user, "07:00", "09:00");
+        await user.click(form.getByRole("radio", { name: /Ab diesem Datum/ }));
+        await user.click(
+          form.getByRole("radio", {
+            name: "Ja, Stundenplan ab diesem Datum auch auf 07:00–12:00 ändern",
+          }),
+        );
+
+        expect(
+          form.getByText(
+            "An diesem Tag gilt ein eigener Stundenplan; er wird auch auf 07:00–12:00 geändert.",
+          ),
+        ).toBeInTheDocument();
       });
 
       it("asks nothing when the times fit the Stundenplan", async () => {

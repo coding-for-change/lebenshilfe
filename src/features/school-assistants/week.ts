@@ -81,6 +81,11 @@ export type SbDay = {
   ghosts: SbGhost[];
   notes: SbNote[];
   /**
+   * The children who are sick that day, so "Neue Zuweisung" says up front
+   * that their Stundenplan can't be changed (it shows the chip already).
+   */
+  sickChildIds: string[];
+  /**
    * Column tint: the Schulbegleiter is sick ("sbSick", warm grey), or every
    * child of the day has holidays. A sick child is only a chip: there may be
    * others that day.
@@ -119,6 +124,7 @@ export function buildSchoolAssistantWeek(
       extraBoxes: [],
       lessons: [],
       ghosts: [],
+      sickChildIds: [],
       notes: selfSick
         ? [
             {
@@ -141,6 +147,7 @@ export function buildSchoolAssistantWeek(
         (h) => date >= h.startDate && date <= h.endDate,
       );
       const absent = child.absenceDates.includes(date);
+      if (absent) day.sickChildIds.push(child.id);
       // Only their weekly time, taken away for this day: nothing planned.
       const onlyGhost =
         planDay !== undefined &&

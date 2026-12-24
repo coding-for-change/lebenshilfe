@@ -636,6 +636,54 @@ describe("SchoolAssistantCalendar", () => {
       );
     });
 
+    // Lena is sick on Tuesday (absenceDates): "ja" for that day only would
+    // be refused on save, so the form says so up front.
+    it("says up front on the child's sick day that its Stundenplan can't change that day", async () => {
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+
+      await user.click(
+        desktop.getByRole("button", {
+          name: "Zuweisung hinzufügen (Dienstag)",
+        }),
+      );
+      const form = within(await screen.findByRole("dialog"));
+      await pick(user, await form.findByRole("combobox"), "Lena Fischer");
+      await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
+      fireEvent.change(form.getByLabelText("Von"), {
+        target: { value: "07:00" },
+      });
+
+      expect(
+        form.getByText(
+          "Kind krank – an diesem Tag kann der Stundenplan nicht geändert werden.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        form.queryByRole("radio", { name: /^Ja, Stundenplan/ }),
+      ).toBeNull();
+    });
+
+    it("offers “ja” for a child who is not sick that day", async () => {
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+
+      await user.click(
+        desktop.getByRole("button", { name: "Zuweisung hinzufügen (Montag)" }),
+      );
+      const form = within(await screen.findByRole("dialog"));
+      await pick(user, await form.findByRole("combobox"), "Lena Fischer");
+      await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
+      fireEvent.change(form.getByLabelText("Von"), {
+        target: { value: "07:00" },
+      });
+
+      expect(
+        form.getByRole("radio", { name: /^Ja, Stundenplan für diesen Tag/ }),
+      ).toBeInTheDocument();
+      expect(form.queryByText(/Kind krank – an diesem Tag/)).toBeNull();
+    });
+
     it("suggests the child's lessons as times", async () => {
       planning.getPlanningChildrenAction.mockResolvedValue({
         ok: true,
@@ -1035,6 +1083,67 @@ describe("SchoolAssistantCalendar", () => {
               "Gilt ab 18.11.2026 für alle Wochen. Der Stundenplan wurde mit geändert.",
           },
         );
+      });
+
+      // Review of the calendar feedback: "ja" here deleted later Stundenplan
+      // versions of the weekday without a word, unlike the child calendar's
+      // form. It names them now, before saving (replace, decided by the
+      // developer 2026-12-24).
+      it("names the later Stundenplan changes “ja” replaces, as the child calendar does", async () => {
+        planning.listPlanVersionsFromAction.mockResolvedValue({
+          ok: true,
+          data: [
+            { weekday: 0, validFrom: "2026-11-18" },
+            { weekday: 0, validFrom: "2027-02-01" },
+            { weekday: 1, validFrom: "2027-01-12" },
+          ],
+        });
+        const { user, monday } = await enterEarly();
+        expect(monday.queryByText(/Ersetzt auch/)).toBeNull();
+
+        await user.click(
+          monday.getByRole("radio", {
+            name: "Ja, Stundenplan ab 18.11.2026 auch auf 07:00–12:00 ändern",
+          }),
+        );
+
+        expect(
+          await monday.findByText(
+            "Ersetzt auch die geplante Stundenplan-Änderung ab 01.02.2027.",
+          ),
+        ).toBeInTheDocument();
+        expect(planning.listPlanVersionsFromAction).toHaveBeenCalledWith(
+          "lena",
+          "2026-11-18",
+        );
+      });
+
+      // Review of the calendar feedback: a "ja" given for one "Gültig ab"
+      // stayed when the date changed, so it extended the Stundenplan from a
+      // date the admin never answered for.
+      it("forgets the answer when „Gültig ab“ changes, and asks again", async () => {
+        const { user, dialog, monday } = await enterEarly();
+        await user.click(
+          monday.getByRole("radio", {
+            name: "Ja, Stundenplan ab 18.11.2026 auch auf 07:00–12:00 ändern",
+          }),
+        );
+
+        fireEvent.change(dialog.getByLabelText("Gültig ab"), {
+          target: { value: "2026-11-25" },
+        });
+        const yes = await monday.findByRole("radio", {
+          name: "Ja, Stundenplan ab 25.11.2026 auch auf 07:00–12:00 ändern",
+        });
+        expect(yes).not.toBeChecked();
+        await user.click(save(dialog));
+
+        expect(dialog.getByRole("alert")).toHaveTextContent(
+          "Lena Fischer, Montag: Bitte wählen, ob der Stundenplan mit geändert wird.",
+        );
+        expect(
+          planning.saveSchoolAssistantWeeklyPlanAction,
+        ).not.toHaveBeenCalled();
       });
 
       it("keeps the time within the Stundenplan when the admin says no", async () => {

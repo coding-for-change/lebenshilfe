@@ -31,6 +31,33 @@ import { ENTRY_ORDER } from "./list-order";
 
 type Db = Prisma.TransactionClient;
 
+/**
+ * The children of the Schulbegleiter's Vertretung requests for the day whose
+ * typed name matched on submission and that an admin has not checked yet.
+ * The blocks such a match wrote don't count as a Vertretung planned for them
+ * until then: the planned blocks the entry form gets (vertretung-requests)
+ * and the check of direct work and a child's sick report by the child's id
+ * (children) leave them out, as the day view does (decided 2026-12-24).
+ */
+export async function uncheckedVertretungMatchChildIds(
+  db: Db,
+  substituteUserId: string,
+  date: Date,
+): Promise<Set<string>> {
+  const requests = await db.pendingVertretungRequest.findMany({
+    where: {
+      substituteUserId,
+      date,
+      kind: PendingRequestKind.VERTRETUNG,
+      awaitingAdminCheck: true,
+    },
+    select: { matchedChildId: true },
+  });
+  return new Set(
+    requests.flatMap((r) => (r.matchedChildId ? [r.matchedChildId] : [])),
+  );
+}
+
 /** Why an admin took a match back, for its audit record. */
 export type UnmatchReason = "other-child" | "rejected" | "entry-deleted";
 

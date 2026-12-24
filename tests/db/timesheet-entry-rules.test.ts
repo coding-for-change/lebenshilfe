@@ -14,7 +14,10 @@ import {
 } from "@/features/timesheet/actions";
 import type { CreateEventInput } from "@/features/timesheet/schemas";
 import { CONFIRMATION_OUTDATED } from "@/features/timesheet/entries-awaiting-confirmation";
-import { createVertretungRequestAction } from "@/features/vertretung-requests/actions";
+import {
+  createVertretungRequestAction,
+  markRequestsCheckedAction,
+} from "@/features/vertretung-requests/actions";
 import { actAs, type TestUser } from "../session";
 import { describeInEachTimeZone } from "../time-zone";
 import {
@@ -299,6 +302,124 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       ).toEqual({ ok: false, error: NOT_ASSIGNED });
       await expectNothingStored();
     });
+
+    // Decided 2026-12-24: direct work by a child's id counts only Vertretungen
+    // an admin has planned (the test above with Ole and Ben) or checked. A
+    // Vertretung whose typed name matched one child waits for an admin's
+    // check, and the Schulbegleiter doesn't see it until then (decided
+    // 2026-12-23).
+    describe("for a child whose Vertretung was matched by its typed name", () => {
+      beforeEach(async () => {
+        actAs(sb);
+        expect(
+          ok(
+            await createVertretungRequestAction({
+              childNameText: "Ole Probe",
+              date: MONDAY,
+              startTime: "08:00",
+              endTime: "10:00",
+              signaturePngBase64: SIGNATURE,
+            }),
+          ),
+        ).toEqual({ status: "QUEUED" });
+        expect(
+          await prisma.childVertretung.count({ where: { childId: ole } }),
+        ).toBe(1);
+        vi.mocked(uploadSignaturePng).mockClear();
+      });
+
+      const laterThatDay = () =>
+        work({ childIds: [ole], startTime: "10:00", endTime: "12:00" });
+
+      it("is refused while an admin has not checked the match, and changes nothing", async () => {
+        const before = await databaseSnapshot();
+
+        expect(await createEventAction(laterThatDay())).toEqual({
+          ok: false,
+          error: NOT_ASSIGNED,
+        });
+        expect(uploadSignaturePng).not.toHaveBeenCalled();
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      it("is saved once an admin has checked the match", async () => {
+        const request =
+          await prisma.pendingVertretungRequest.findFirstOrThrow();
+        actAs(await createUser(Role.ADMIN));
+        ok(await markRequestsCheckedAction({ ids: [request.id] }));
+        actAs(sb);
+
+        const result = ok(await createEventAction(laterThatDay()));
+
+        expect(result.createdCount).toBe(1);
+        expect(
+          await prisma.event.findMany({
+            where: { requestId: null },
+            select: {
+              type: true,
+              userId: true,
+              childId: true,
+              startTime: true,
+              endTime: true,
+              signatureKey: true,
+            },
+          }),
+        ).toEqual([
+          {
+            type: "WORK",
+            userId: sb.id,
+            childId: ole,
+            startTime: "10:00",
+            endTime: "12:00",
+            signatureKey: result.signatureKey,
+          },
+        ]);
+      });
+    });
+
+    it.each([
+      {
+        whose: "another Schulbegleiter's match that day",
+        matcher: async () => (await createSchoolAssistant()).user,
+        date: MONDAY,
+      },
+      {
+        whose: "their own match on another day",
+        matcher: async () => sb,
+        date: TUESDAY,
+      },
+    ])(
+      "still counts an admin's Vertretung when $whose waits for the check",
+      async ({ matcher, date }) => {
+        await createVertretung(ole, profileId, { date: MONDAY });
+        actAs(await matcher());
+        expect(
+          ok(
+            await createVertretungRequestAction({
+              childNameText: "Ole Probe",
+              date,
+              startTime: "08:00",
+              endTime: "10:00",
+              signaturePngBase64: SIGNATURE,
+            }),
+          ),
+        ).toEqual({ status: "QUEUED" });
+        actAs(sb);
+
+        const result = ok(
+          await createEventAction(
+            work({ childIds: [ole], startTime: "10:00", endTime: "12:00" }),
+          ),
+        );
+
+        expect(result.createdCount).toBe(1);
+        expect(
+          await prisma.event.count({
+            where: { userId: sb.id, childId: ole, date: dateOnly(MONDAY) },
+          }),
+        ).toBe(1);
+      },
+    );
 
     // Admin and owner accounts have no children assigned. The test accepts
     // any refusal, not one message: what matters is that nothing is

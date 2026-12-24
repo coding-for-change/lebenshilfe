@@ -7,8 +7,13 @@ import {
   reportChildSickAction,
   saveAbsenceAction,
 } from "@/features/children/actions";
+import {
+  createVertretungRequestAction,
+  markRequestsCheckedAction,
+} from "@/features/vertretung-requests/actions";
 import { actAs, type TestUser } from "../session";
 import {
+  SIGNATURE,
   assign,
   createAbsence,
   createChild,
@@ -24,7 +29,7 @@ import {
 
 // What a Schulbegleiter reports about the children in their care: a child's
 // sick day (health data about a minor). A Schulbegleiter may only reach children assigned to them, on an assigned
-// weekday or on the date of a Vertretung.
+// weekday or on the date of a Vertretung an admin planned or checked.
 //
 // The reporter may withdraw a report up to and including the day of the
 // absence, or on the day the report was made (#362). The rule is tested with
@@ -157,6 +162,43 @@ describeDb("a Schulbegleiter's sick reports", () => {
           childId: otherChild.id,
           date: dateOnly(WEDNESDAY),
           note: null,
+          createdByUserId: sb.id,
+        }),
+      ]);
+    });
+
+    // Decided 2026-12-24: as for direct work by a child's id, only a
+    // Vertretung an admin has planned or checked counts. One whose typed name
+    // matched the child waits for an admin's check (decided 2026-12-23).
+    it("refuses a substitute whose Vertretung, matched by its typed name, an admin has not checked yet, until it is checked", async () => {
+      actAs(sb);
+      expect(
+        ok(
+          await createVertretungRequestAction({
+            childNameText: "Lena Muster",
+            date: MONDAY,
+            startTime: "08:00",
+            endTime: "10:00",
+            signaturePngBase64: SIGNATURE,
+          }),
+        ),
+      ).toEqual({ status: "QUEUED" });
+
+      expect(
+        await reportChildSickAction({ childId: otherChild.id, date: MONDAY }),
+      ).toEqual({ ok: false, error: NOT_ASSIGNED });
+      expect(await prisma.childAbsence.count()).toBe(0);
+
+      const request = await prisma.pendingVertretungRequest.findFirstOrThrow();
+      actAs(admin);
+      ok(await markRequestsCheckedAction({ ids: [request.id] }));
+      actAs(sb);
+
+      ok(await reportChildSickAction({ childId: otherChild.id, date: MONDAY }));
+      expect(await prisma.childAbsence.findMany()).toEqual([
+        expect.objectContaining({
+          childId: otherChild.id,
+          date: dateOnly(MONDAY),
           createdByUserId: sb.id,
         }),
       ]);

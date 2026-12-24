@@ -401,8 +401,8 @@ model Event {
   user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   replaces             Event?    @relation("EventReplacement", fields: [replacesEventId], references: [id], onDelete: SetNull)
   replacedBy           Event[]   @relation("EventReplacement")
-  // A note for the admins that another child has the name the entry was
-  // typed with (SharedNameCheck); none for most entries.
+  // An old note for the admins that another child has the name the entry
+  // was typed with (SharedNameCheck); no longer read or written.
   sharedNameCheck      SharedNameCheck?
 
   @@index([userId, date])
@@ -413,13 +413,13 @@ model Event {
   @@map("event")
 }
 
-/// An entry a Schulbegleiter saved at once by a typed child name, on a child
-/// they support or cover, while another child has the same name (decided
-/// 2026-12-23). Admins see it in their list in Handlungsbedarf until one of
-/// them confirms it, which deletes the row. Only the admins' views
-/// read it: the Schulbegleiter's entry and hand-over are the same as for a
-/// name no other child has. Written in the transaction that writes the
-/// entry.
+/// Unused since 2026-12-24, kept until a later migration drops it: the
+/// app no longer reads or writes this table. From 2026-12-23 it noted an
+/// entry a Schulbegleiter saved at once by a typed child name, on a child
+/// they support or cover, while another child has the same name ("Gleicher
+/// Name" in Handlungsbedarf). Since 2026-12-24 the entry form asks the
+/// Schulbegleiter which child they mean instead (src/lib/own-child-answer.ts).
+/// Old rows stay and go with their entry.
 model SharedNameCheck {
   id        String   @id @default(uuid())
   eventId   String   @unique

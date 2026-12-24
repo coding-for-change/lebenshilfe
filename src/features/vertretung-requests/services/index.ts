@@ -28,7 +28,6 @@ import {
   runInHandOverTransaction as runInHandOverLock,
   runInOwnEntryTransaction as runInOwnEntryLocks,
 } from "@/lib/month-handover";
-import { insertSharedNameCheck as insertSharedNameMark } from "@/lib/shared-name-check";
 import {
   deleteVertretungBlocksOfRequest as deleteBlocksOfRequest,
   uncheckedVertretungMatchChildIds,
@@ -373,119 +372,28 @@ export async function listChildOptions(childIds?: string[]) {
 }
 
 /**
- * Every entry of the kind (WORK for a Vertretung, INDIRECT) with a
- * shared-name note that waits for an admin's confirmation (SharedNameCheck),
- * in the order of the admin's list (byQueueOrder), with who saved it and the
- * child it was saved on. An entry that is no longer live (withdrawn,
- * deleted, or replaced by an admin's correction) is left out. Only the
- * fields the list shows, and when the note was made.
- */
-export async function listSharedNameChecks(kind: PendingRequestKind) {
-  return prisma.sharedNameCheck.findMany({
-    where: {
-      event: {
-        deleted: false,
-        type:
-          kind === PendingRequestKind.INDIRECT
-            ? EventType.INDIRECT
-            : EventType.WORK,
-      },
-    },
-    select: {
-      id: true,
-      createdAt: true,
-      event: {
-        select: {
-          date: true,
-          startTime: true,
-          endTime: true,
-          note: true,
-          childId: true,
-          user: { select: { name: true } },
-        },
-      },
-    },
-    orderBy: [
-      { event: { date: "asc" } },
-      { event: { startTime: "asc" } },
-      { createdAt: "asc" },
-      { id: "asc" },
-    ],
-  });
-}
-
-/**
- * Notes an entry for the admins' list in Handlungsbedarf: another child has
- * the name it was typed with (src/lib/shared-name-check.ts). In the caller's transaction, the one
- * that writes the entry. `sentAt` is when the Schulbegleiter sent the entry,
- * as for a request (createPendingVertretungRequest).
- */
-export async function insertSharedNameCheck(
-  eventId: string,
-  db: Db,
-  sentAt: Date,
-) {
-  await insertSharedNameMark(db, eventId, sentAt);
-}
-
-/** The fields of an entry its audit record holds (entryAudit). */
-const AUDITED_EVENT = {
-  id: true,
-  type: true,
-  date: true,
-  startTime: true,
-  endTime: true,
-  childId: true,
-  poolId: true,
-  userId: true,
-  signatureKey: true,
-  note: true,
-  replacesEventId: true,
-} satisfies Prisma.EventSelect;
-
-/**
  * An admin's confirmation in Handlungsbedarf: each request matched on
- * submission that still waits is marked as checked, and each shared-name
- * note of a live entry is deleted; each is recorded. The others are left
- * alone. Returns how many were confirmed.
+ * submission that still waits is marked as checked and recorded. The others
+ * are left alone. Returns how many were confirmed.
  *
  * The transaction first locks the hand-over row of every Schulbegleiter
  * involved (lockHandOver, by primary key, in a fixed order), whose ids are
  * read before it: every write of their entries and requests takes that row
  * before those rows (src/lib/month-handover.ts), and so does deleting them,
- * whose cascade reaches both the requests and the notes.
+ * whose cascade reaches the requests.
  */
-export async function markChecked(
-  items: { requestIds: string[]; sharedNameIds: string[] },
-  actor: AuditActor,
-) {
-  const { requestIds, sharedNameIds } = items;
-  const [owners, markOwners] = await Promise.all([
-    prisma.pendingVertretungRequest.findMany({
-      where: { id: { in: requestIds } },
-      select: { substituteUserId: true },
-    }),
-    prisma.sharedNameCheck.findMany({
-      where: { id: { in: sharedNameIds } },
-      select: { event: { select: { userId: true } } },
-    }),
-  ]);
-  const userIds = [
-    ...new Set([
-      ...owners.map((r) => r.substituteUserId),
-      ...markOwners.map((m) => m.event.userId),
-    ]),
-  ].sort();
+export async function markChecked(requestIds: string[], actor: AuditActor) {
+  const owners = await prisma.pendingVertretungRequest.findMany({
+    where: { id: { in: requestIds } },
+    select: { substituteUserId: true },
+  });
+  const userIds = [...new Set(owners.map((r) => r.substituteUserId))].sort();
   return prisma.$transaction(async (tx) => {
     for (const userId of userIds) await lockHandOver(tx, userId);
     const requests = await tx.pendingVertretungRequest.findMany({
       where: { id: { in: requestIds }, awaitingAdminCheck: true },
     });
-    const marks = await tx.sharedNameCheck.findMany({
-      where: { id: { in: sharedNameIds }, event: { deleted: false } },
-      select: { id: true, createdAt: true, event: { select: AUDITED_EVENT } },
-    });
-    if (requests.length + marks.length === 0) return 0;
+    if (requests.length === 0) return 0;
     const { count: checked } = await tx.pendingVertretungRequest.updateMany({
       where: {
         id: { in: requests.map((r) => r.id) },
@@ -493,31 +401,20 @@ export async function markChecked(
       },
       data: { awaitingAdminCheck: false },
     });
-    const { count: deleted } = await tx.sharedNameCheck.deleteMany({
-      where: { id: { in: marks.map((m) => m.id) } },
-    });
     // Another admin's check at the same moment: only one of them records it.
-    if (checked !== requests.length || deleted !== marks.length) {
+    if (checked !== requests.length) {
       throw new UserError(
         "Diese Zuordnungen wurden gerade bestätigt, geändert oder zurückgezogen. Bitte laden Sie die Seite neu.",
       );
     }
-    // Recorded in the order of the admin's list, requests and notes alike.
-    const checks = [
-      ...requests.map((request) => ({
-        key: request,
-        audit: requestAudit("CHECKED", actor, request),
-      })),
-      ...marks.map((mark) => ({
-        key: { ...mark.event, createdAt: mark.createdAt, id: mark.id },
-        audit: entryAudit("ENTRY_SHARED_NAME_CHECKED", actor, mark.event),
-      })),
-    ].sort((a, b) => byQueueOrder(a.key, b.key));
+    // Recorded in the order of the admin's list.
     await recordAudit(
       tx,
-      checks.map((check) => check.audit),
+      [...requests]
+        .sort(byQueueOrder)
+        .map((request) => requestAudit("CHECKED", actor, request)),
     );
-    return requests.length + marks.length;
+    return requests.length;
   });
 }
 

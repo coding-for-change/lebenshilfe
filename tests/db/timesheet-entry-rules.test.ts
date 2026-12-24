@@ -39,6 +39,7 @@ import {
   resetDatabase,
   signedEntry,
   shownEntries,
+  yesFor,
 } from "./helpers";
 import { csvRows } from "../files";
 
@@ -394,8 +395,9 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       });
     });
 
-    // A Vertretung for a child they see is saved at once, without a check
-    // (decided 2026-12-23), and counts like any other.
+    // A Vertretung for a child they see, confirmed with "Ja", is saved at
+    // once, without a check (decided 2026-12-23 and 2026-12-24), and counts
+    // like any other.
     it("counts a Vertretung their own save wrote at once for a child of theirs", async () => {
       actAs(sb);
       expect(
@@ -406,6 +408,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
             startTime: "08:00",
             endTime: "10:00",
             signaturePngBase64: SIGNATURE,
+            ...yesFor(ben),
           }),
         ),
       ).toEqual({ status: "CREATED" });
@@ -756,7 +759,8 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
       });
 
       // Ben's Zuweisung is on Mondays. Indirect service by his name is saved
-      // at once on any day, so it is by his id too.
+      // at once on any day once the Schulbegleiter confirms him, so it is by
+      // his id too.
       it("is saved for a child of theirs on a day without their Zuweisung, as by the child's name", async () => {
         actAs(sb);
 
@@ -774,6 +778,7 @@ describeDb("Schulbegleiter entries: who may book what, and when", () => {
               endTime: "16:00",
               note: NOTE,
               signaturePngBase64: SIGNATURE,
+              ...yesFor(ben),
             }),
           ),
         ).toEqual({ status: "CREATED" });

@@ -927,6 +927,29 @@ export function ok<T>(result: ActionResult<T>): T {
   return result.data;
 }
 
+/**
+ * The Schulbegleiter's "Ja" to the entry form's question when the name typed
+ * for a Vertretung or indirect service is that of a child they see
+ * (src/lib/own-child-answer.ts, decided 2026-12-24), to spread into the
+ * input: `{ ...vertretung, ...yesFor(childId) }`.
+ */
+export function yesFor(childId: string) {
+  return { ownChildAnswer: { answer: "yes" as const, childId } };
+}
+
+/** "Nein, ein anderes Kind" to the same question (yesFor). */
+export const NOT_MY_CHILD = { ownChildAnswer: { answer: "no" as const } };
+
+/**
+ * A "Gleicher Name" note on the entry, as the app wrote them from 2026-12-23
+ * until the entry form began to ask the Schulbegleiter (2026-12-24). The app
+ * no longer reads or writes them; old rows stay in the database until a
+ * later migration drops the table.
+ */
+export async function createOldSharedNameNote(eventId: string) {
+  return prisma.sharedNameCheck.create({ data: { eventId } });
+}
+
 /** All of a value as text, to check that something is not in it. */
 export function asText(value: unknown): string {
   return JSON.stringify(value, (_key, v) =>

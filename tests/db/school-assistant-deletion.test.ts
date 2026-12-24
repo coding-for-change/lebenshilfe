@@ -1053,6 +1053,7 @@ describeDb("deleting a Schulbegleiter", () => {
           note: "Gespräch mit der Lehrkraft",
           signaturePngBase64: SIGNATURE,
         },
+        { matchByName: true },
       );
       expect(request).toEqual({ status: "QUEUED" });
       const { id } = await prisma.pendingVertretungRequest.findFirstOrThrow({

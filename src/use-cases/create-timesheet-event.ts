@@ -7,9 +7,10 @@
  *    weekday, or a Vertretung that day).
  *  - INDIRECT: the child must be one the user sees that day
  *    (childrenSeenOnDay: a Zuweisung on any weekday, or a Vertretung planned
- *    for them that day that they see). These are the children whose typed
- *    name is saved at once too (createIndirectEventByName); indirect service
- *    for any other child goes by name to the admins (decided 2026-12-24).
+ *    for them that day that they see). These are the children a typed name
+ *    is saved for at once too, once the Schulbegleiter has confirmed the
+ *    child (createIndirectEventByName); indirect service for any other child
+ *    goes by name to the admins (decided 2026-12-24).
  *  Both refuse a child that isn't the user's, and an id that is no child's,
  *  with the same message, before anything is uploaded or saved.
  * Then TimesheetFacade.createEvent performs the actual event creation.
@@ -28,12 +29,10 @@ import { parseValidIsoDate } from "@/lib/iso-date";
 import type { AuditActor } from "@/lib/audit";
 import { childrenSeenOnDay } from "./get-assigned-children";
 
-// The actor is the Schulbegleiter writing their own entry. `options` are
-// set by server code only, never by the browser (TimesheetFacade.createEvent).
+// The actor is the Schulbegleiter writing their own entry.
 export async function createTimesheetEvent(
   actor: AuditActor,
   input: CreateEventInput,
-  options: { sharedName?: boolean } = {},
 ) {
   const { userId } = actor;
   // Validate cross-feature access before creating anything. The date has
@@ -56,5 +55,5 @@ export async function createTimesheetEvent(
     }
   }
 
-  return TimesheetFacade.createEvent(actor, input, options);
+  return TimesheetFacade.createEvent(actor, input);
 }

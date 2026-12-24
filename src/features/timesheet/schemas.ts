@@ -14,6 +14,7 @@ import {
   SHORT_TEXT_MAX_LENGTH,
   tooLong,
 } from "@/lib/text-limits";
+import { ownChildAnswerSchema } from "@/lib/own-child-answer";
 
 const INVALID_TIME_ERROR = "Ungültige Zeit.";
 
@@ -156,9 +157,11 @@ export const ConfirmWorkEventsSchema = z.object({
 export type ConfirmWorkEventsInput = z.infer<typeof ConfirmWorkEventsSchema>;
 
 // INDIRECT entry created by free-text child name. The SB types the child's
-// name (same UX as a Vertretung free-text entry). The name of a child the SB
-// supports or covers that day is saved at once; any other name goes to the
-// admin's queue (src/use-cases/create-indirect-event-by-name.ts).
+// name (same UX as a Vertretung free-text entry). For the name of a child the
+// SB supports or covers that day, the form asks whether that child is meant
+// (`ownChildAnswer`, src/lib/own-child-answer.ts): "Ja" saves it at once,
+// "Nein" sends it to the admin's queue, as any other name does
+// (src/use-cases/create-indirect-event-by-name.ts).
 export const CreateIndirectByNameSchema = z
   .object({
     childNameText: childNameTextSchema,
@@ -171,6 +174,7 @@ export const CreateIndirectByNameSchema = z
       .min(1, "Notiz ist Pflicht (mind. 1 Zeichen).")
       .max(SHORT_TEXT_MAX_LENGTH, NOTE_TOO_LONG),
     signaturePngBase64: signatureSchema,
+    ownChildAnswer: ownChildAnswerSchema.optional(),
   })
   .refine((v) => endsAfterStart(v.startTime, v.endTime), {
     message: END_NOT_AFTER_START_ERROR,

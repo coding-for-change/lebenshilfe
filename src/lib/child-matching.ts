@@ -12,7 +12,7 @@ async function loadChildren() {
 }
 
 /** The ids of every child the typed name matches exactly. */
-export async function childIdsNamed(nameText: string): Promise<string[]> {
+async function childIdsNamed(nameText: string): Promise<string[]> {
   return (await loadChildren())
     .filter((child) => isChildNamed(child, nameText))
     .map((child) => child.id);

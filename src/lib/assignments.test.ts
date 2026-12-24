@@ -447,6 +447,23 @@ describe("coverDay", () => {
     );
   });
 
+  it("gives a Vertretung left with nothing to cover no time, even with its own times in the Stundenplan", () => {
+    // Anna's day was changed to 10–12; Carl's Vertretung 08–10 is left over.
+    const d = coverDay({
+      schedule: { blocks: [span("08:00", "12:00")] },
+      slots: [{ profileId: "anna", ...span("10:00", "12:00") }],
+      vertretungen: [forAnna(span("08:00", "10:00"))],
+    });
+
+    expect(d.coverers[1]).toMatchObject({
+      profileId: "carl",
+      spans: [],
+      empty: true,
+    });
+    expect(d.covered).toEqual([span("10:00", "12:00")]);
+    expect(d.open).toEqual([span("08:00", "10:00")]);
+  });
+
   it("has no known time for a substitute when the replaced one has none", () => {
     const d = coverDay({
       schedule: null,

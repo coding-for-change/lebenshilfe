@@ -16,6 +16,8 @@
  * - A Vertretung takes over all of the replaced person's time, or with times
  *   of its own only then; the replaced person keeps the rest. So two
  *   substitutes can share a day.
+ * - A Vertretung that meets none of the replaced person's time (any more)
+ *   is `empty` and covers nothing, whatever its own times.
  * - Who is sick covers nothing, and neither does a sick substitute.
  * - A Vertretung a Schulbegleiter reported themselves (their signed entry)
  *   covers its own times.
@@ -241,7 +243,10 @@ export function windowsOverlap(a: TimeWindow, b: TimeWindow): boolean {
 export type Coverer = {
   profileId: string;
   role: "assigned" | "substitute";
-  /** When they are there: an assigned person's time less what is taken over. */
+  /**
+   * When they are there: an assigned person's time less what is taken over;
+   * none for a substitute whose Vertretung has nothing to cover (`empty`).
+   */
   spans: Span[];
   /** An assigned person's time taken over by Vertretungen. */
   takenOver: Span[];
@@ -314,18 +319,23 @@ export function coverDay(input: {
   for (const v of vertretungen) {
     const replaced = planned(v.replacedProfileId);
     const time = hasTimes(v) ? effectiveTime([v], schedule) : replaced;
+    // Nothing of the replaced person's time left to take over (a plan change
+    // took it away): the substitute is not there at all, also when the
+    // Vertretung's own times still lie in the Stundenplan (decided
+    // 2026-12-24). Their time is then open, like any time nobody covers.
+    const empty =
+      !replaced.unknown &&
+      intersectSpans(time.spans, replaced.spans).length === 0;
     coverers.push({
       profileId: v.substituteProfileId,
       role: "substitute",
-      spans: time.spans,
+      spans: empty ? [] : time.spans,
       takenOver: [],
       timeUnknown: time.unknown,
       replaced: false,
       sick: isSick(v.substituteProfileId),
       vertretung: v,
-      empty:
-        !replaced.unknown &&
-        intersectSpans(time.spans, replaced.spans).length === 0,
+      empty,
     });
   }
 

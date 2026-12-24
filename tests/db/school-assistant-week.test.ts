@@ -371,6 +371,41 @@ describeDb("school assistants: calendar week", () => {
     ]);
   });
 
+  // Decided 2026-12-24: a Vertretung that a plan change left with nothing to
+  // cover counts nowhere, so it plans the substitute no time ("Geplant",
+  // Minusstunden), also when its own times still lie in the Stundenplan.
+  it("plans no time for a Vertretung left with nothing to cover, even with times in the Stundenplan", async () => {
+    const anna = await createSchoolAssistant();
+    const ben = await createSchoolAssistant();
+    const lena = await createChild({ firstName: "Lena", lastName: "Fischer" });
+    await createSchedule(lena.id, {
+      weekday: 0,
+      startTime: "08:00",
+      endTime: "12:00",
+    });
+    await assign(lena.id, anna.profile.id, 0);
+    await createVertretung(lena.id, ben.profile.id, {
+      date: MONDAY,
+      replacedProfileId: anna.profile.id,
+      startTime: "08:00",
+      endTime: "10:00",
+    });
+    // Anna is changed to 10–12 for that Monday: nothing of 08–10 is hers.
+    await prisma.assignmentDay.create({
+      data: {
+        childId: lena.id,
+        profileId: anna.profile.id,
+        date: new Date(`${MONDAY}T00:00:00.000Z`),
+        blocks: { create: { startTime: "10:00", endTime: "12:00" } },
+      },
+    });
+    actAs(admin);
+
+    const week = ok(await getSchoolAssistantWeekAction(ben.profile.id, MONDAY));
+
+    expect(week.children.flatMap((c) => c.days)).toEqual([]);
+  });
+
   it("sends no day for a Zuweisung that lies outside the Stundenplan, also in the holidays", async () => {
     // Ida has lessons 08:00–11:30 on Thursdays and Fridays; the Zuweisung is
     // 13:00–14:00, so it covers nothing. Friday is a holiday at her school.

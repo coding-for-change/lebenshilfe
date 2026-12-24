@@ -310,6 +310,8 @@ function SectionPanel({
     return (
       <VertretungForm
         vertretung={vertretung}
+        // A Vertretung with nothing to cover has no section (coverDay gives
+        // it no time); it is a chip in the day head.
         empty={false}
         schoolAssistantOptions={context.schoolAssistantOptions}
         entries={entriesOf(section.userId)}

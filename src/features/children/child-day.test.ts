@@ -760,6 +760,51 @@ describe("buildChildDay: what has no place in the grid", () => {
     expect(holiday.unplaced).toEqual({ assignments: [], vertretungen: [] });
   });
 
+  it("counts a Vertretung left with nothing to cover nowhere in the block, even with its own times in it", () => {
+    // Anna's day was changed to 10–12; Ben's Vertretung 08–10 is left over,
+    // and Ben's app no longer sends him: nobody is there 08–10.
+    const d = day({
+      assignments: [
+        { ...anna, source: "day", startTime: "10:00", endTime: "12:00" },
+      ],
+      vertretungen: [
+        { ...benVertretung, startTime: "08:00", endTime: "10:00" },
+      ],
+      pastUntil: 0,
+    });
+    const box = d.planBoxes[0];
+
+    expect(
+      box.sections.map((s) => `${s.kind} ${s.name} ${s.start}-${s.end}`),
+    ).toEqual(["open  08:00-10:00", "assigned Anna 10:00-12:00"]);
+    expect(fills(d)).toEqual([
+      "planUnassigned 08:00-10:00",
+      "planAssigned 10:00-12:00",
+    ]);
+    expect(box.unassigned).toEqual([{ start: "08:00", end: "10:00" }]);
+    expect(box.coverers).toEqual([{ name: "Anna", vertretung: false }]);
+    expect(box.people.map((p) => p.name)).toEqual(["Anna"]);
+    expect(d.unplaced.vertretungen).toMatchObject([
+      { id: "v-ben", empty: true },
+    ]);
+
+    // Once the time is over, 08–10 stays without Zuweisung; it is not Ben's
+    // Minusstunden ("Ohne Eintrag von Ben").
+    const over = day({
+      assignments: [
+        { ...anna, source: "day", startTime: "10:00", endTime: "12:00" },
+      ],
+      vertretungen: [
+        { ...benVertretung, startTime: "08:00", endTime: "10:00" },
+      ],
+    });
+    expect(over.planBoxes[0].people.map((p) => p.name)).toEqual(["Anna"]);
+    expect(fills(over)).toEqual([
+      "planUnassigned 08:00-10:00",
+      "planMissing 10:00-12:00",
+    ]);
+  });
+
   it("lists a Vertretung with nothing to cover", () => {
     const d = day({
       assignments: [{ ...anna, startTime: "08:00", endTime: "10:00" }],

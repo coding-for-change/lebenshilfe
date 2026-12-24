@@ -2344,9 +2344,10 @@ export const ChildrenFacade = {
         const planned = timeOfPerson(own, schedule);
         const replaced = own.length > 0 && own.every((c) => c.replaced);
         const timeUnknown = own.some((c) => c.timeUnknown);
-        // A Zuweisung that meets no lesson that date (or a Vertretung left
-        // with nothing to cover) plans nothing: no day, so no note either;
-        // unless a change for that day took away their weekly time.
+        // A Zuweisung that meets no lesson that date plans nothing, and
+        // neither does a Vertretung left with nothing to cover (coverDay
+        // gives it no time): no day, so no note either; unless a change for
+        // that day took away their weekly time.
         if (
           planned.length === 0 &&
           !replaced &&

@@ -18,7 +18,10 @@ import { CHILD_NAME, SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 // signed entry in the child's Historie (12:30 → 13:00). The correction waits
 // for the Schulbegleiter, on a phone, in "Änderungen bestätigen": signed, the
 // export bills the new time; rejected ("Ablehnen"), the signed entry counts
-// again and the export bills it. In e2e/admin/ because the admin starts it.
+// again and the export bills it, as it does when the admin takes the
+// correction back ("Korrektur zurücknehmen"). Both questions are the app's
+// own dialog, never the browser's box. In e2e/admin/ because the admin
+// starts it.
 
 const CORRECTED_END = "13:00";
 
@@ -146,21 +149,21 @@ test("the Schulbegleiter rejects the admin's correction, and the export bills th
   await expect(corrected).toContainText(
     `${SCHOOL_DAY.startTime}–${CORRECTED_END}`,
   );
-  // "Ablehnen" asks first; the question says what happens.
-  let question = "";
-  phone.once("dialog", async (dialog) => {
-    question = dialog.message();
-    await dialog.accept();
-  });
+  // "Ablehnen" asks first, in the app's own dialog over the list, never in
+  // the browser's box; the question says what happens.
   await corrected.getByRole("button", { name: "Ablehnen" }).click();
+  const question = phone.getByRole("dialog", { name: "Korrektur ablehnen?" });
+  await expect(question).toBeVisible();
+  await expect(question).toHaveAccessibleDescription(
+    "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
+  );
+  await question.getByRole("button", { name: "Ablehnen" }).click();
   await expect(
     phone.getByText(
       "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.",
     ),
   ).toBeVisible();
-  expect(question).toBe(
-    "Korrektur ablehnen?\n\nDie Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, signierter Eintrag gilt wieder.",
-  );
+  await expect(question).toBeHidden();
   await expect(toConfirm).toBeHidden();
 
   // The signed entry is back, as it was.
@@ -175,6 +178,62 @@ test("the Schulbegleiter rejects the admin's correction, and the export bills th
   await expect(entry).toContainText("4h 30m");
   await expect(entry).toContainText("Signiert");
 
+  expect(await exportedDay(page, child, workDay)).toEqual([
+    {
+      times: `${SCHOOL_DAY.startTime} - ${SCHOOL_DAY.endTime}`,
+      hours: 4.5,
+      schulbegleiter: SCHULBEGLEITER.name,
+    },
+  ]);
+});
+
+test("the admin takes the correction back after asking, and the export bills the signed entry", async ({
+  page,
+  seeded,
+  workDay,
+}) => {
+  await addSignedWorkEntry(seeded, workDay);
+  await page.clock.setFixedTime(new Date(`${workDay}T12:00:00Z`));
+
+  await signInAsHauptadmin(page);
+  const child = await openChildHistory(page);
+  await correctEnd(page, child, CORRECTED_END);
+
+  // "Korrektur zurücknehmen" asks first, in the app's own dialog, never in
+  // the browser's box. "Abbrechen" changes nothing.
+  const correction = child
+    .getByRole("listitem")
+    .filter({ hasText: `${SCHOOL_DAY.startTime} – ${CORRECTED_END}` });
+  const takeBack = correction.getByRole("button", {
+    name: "Korrektur zurücknehmen",
+  });
+  await takeBack.click();
+  const question = page.getByRole("dialog", {
+    name: "Korrektur zurücknehmen?",
+  });
+  await expect(question).toHaveAccessibleDescription(
+    `Die Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; ${SCHULBEGLEITER.name} muss nichts neu bestätigen.`,
+  );
+  await question.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(question).toBeHidden();
+  await expect(correction).toContainText("Admin");
+  await expect(correction).not.toContainText("Gelöscht/Bearbeitet");
+
+  await takeBack.click();
+  await question.getByRole("button", { name: "Zurücknehmen" }).click();
+  await expect(
+    page.getByText(
+      "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+    ),
+  ).toBeVisible();
+  await expect(question).toBeHidden();
+
+  // The signed entry counts again, with its signature.
+  const original = child
+    .getByRole("listitem")
+    .filter({ hasText: `${SCHOOL_DAY.startTime} – ${SCHOOL_DAY.endTime}` });
+  await expect(original).toContainText("Unterschrieben");
+  await expect(original).not.toContainText("Gelöscht/Bearbeitet");
   expect(await exportedDay(page, child, workDay)).toEqual([
     {
       times: `${SCHOOL_DAY.startTime} - ${SCHOOL_DAY.endTime}`,

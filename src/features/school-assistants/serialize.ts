@@ -71,6 +71,15 @@ export type SerializedSchoolAssistantWeek = {
        * (a ghost with "Wieder hinzufügen").
        */
       regular: { start: string; end: string }[];
+      /**
+       * Their Zuweisung windows that reach beyond the date's Stundenplan,
+       * shortened later, with the time outside: marked "teilweise außerhalb
+       * des Stundenplans".
+       */
+      partlyOutside: {
+        window: { start: string; end: string };
+        outside: { start: string; end: string }[];
+      }[];
     }[];
     /** Times someone else reported a Vertretung for (their entry). */
     reported: { date: string; startTime: string; endTime: string }[];

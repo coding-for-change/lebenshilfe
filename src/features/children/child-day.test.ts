@@ -678,6 +678,43 @@ describe("buildChildDay: the sections of a block", () => {
     ]);
   });
 
+  // Review of the calendar feedback: a Stundenplan shortened later (here to
+  // 08–11 and 11:30–12) cut Lea's Zuweisung 09–12 without a mark; it is
+  // marked now (decided by the developer 2026-12-24).
+  it("marks the sections of a Zuweisung reaching beyond a Stundenplan shortened later, and only those", () => {
+    const d = day({
+      blocks: [
+        { id: "b1", startTime: "08:00", endTime: "11:00" },
+        { id: "b2", startTime: "11:30", endTime: "12:00" },
+      ],
+      assignments: [
+        { ...lea, startTime: "09:00", endTime: "12:00" },
+        { ...jonas, startTime: "08:00", endTime: "09:00" },
+        anna,
+      ],
+    });
+    const marked = d.planBoxes.flatMap((b) =>
+      b.sections
+        .filter((s) => s.partlyOutside.length > 0)
+        .map((s) => `${s.kind} ${s.name} ${s.start}-${s.end}`),
+    );
+
+    expect(marked).toEqual([
+      "assigned Lea 09:00-11:00",
+      "assigned Lea 11:30-12:00",
+    ]);
+    expect(d.planBoxes[0].sections.find((s) => s.name === "Lea")).toMatchObject(
+      {
+        partlyOutside: [
+          {
+            window: { start: "09:00", end: "12:00" },
+            outside: [{ start: "11:00", end: "11:30" }],
+          },
+        ],
+      },
+    );
+  });
+
   it("adds back as a ghost someone taken off the day, and nobody unchanged", () => {
     const d = day({
       assignments: [jonas],

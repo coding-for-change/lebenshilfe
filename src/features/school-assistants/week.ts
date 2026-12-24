@@ -7,7 +7,7 @@ import {
   type Span,
 } from "@/lib/calendar-fill";
 import { pastUntilFor } from "@/lib/calendar-fill";
-import { TIME_UNKNOWN } from "@/lib/assignments";
+import { TIME_UNKNOWN, type PartlyOutside } from "@/lib/assignments";
 import { weekdayOfIso } from "@/lib/schedule";
 import { holidayTitle } from "@/components/calendar/holiday-title";
 import type { SerializedSchoolAssistantWeek } from "./serialize";
@@ -51,6 +51,12 @@ export type SbPlanBox = Span & {
    * the block only shows what the day would have been.
    */
   sbSick: boolean;
+  /**
+   * Their Zuweisung windows behind the block that reach beyond the
+   * Stundenplan, shortened later: marked "teilweise außerhalb des
+   * Stundenplans", so nothing is cut without a mark. None for a Vertretung.
+   */
+  partlyOutside: PartlyOutside[];
 };
 
 export type SbExtraBox = Span & {
@@ -273,6 +279,11 @@ export function buildSchoolAssistantWeek(
           entries: inBlock,
           vertretung: p.vertretung,
           sbSick: selfSick,
+          partlyOutside: p.vertretung
+            ? []
+            : (planDay?.partlyOutside ?? []).filter((o) =>
+                overlaps(o.window, p),
+              ),
         });
       }
       const childBoxes = day.planBoxes.filter((b) => b.childId === child.id);

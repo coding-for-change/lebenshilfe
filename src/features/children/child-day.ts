@@ -16,9 +16,11 @@ import {
 import {
   coverDay,
   effectiveTime,
+  partlyOutside,
   toCoverVertretung,
   toWindow,
   weeklyTimeLeftOut,
+  type PartlyOutside,
 } from "@/lib/assignments";
 import type { DayBlock } from "@/lib/schedule";
 import type {
@@ -119,6 +121,12 @@ export type BlockSection = Span & {
   vertretungId: string | null;
   /** A substitute reported sick. */
   sick: boolean;
+  /**
+   * The section's Zuweisung window reaches beyond the date's Stundenplan,
+   * which was shortened later: marked "teilweise außerhalb des
+   * Stundenplans" (see `partlyOutside`). Empty for other sections.
+   */
+  partlyOutside: PartlyOutside[];
   lane: number;
   lanes: number;
 };
@@ -311,6 +319,7 @@ export function buildChildDay(input: Input): ChildDay {
       sections: blockSections(span, dayCoverers, ghosts, {
         person,
         assignments: input.assignments,
+        schedule: scheduleSpans,
       }),
       sickOpen: subtractSpans(
         sickOpen,
@@ -494,7 +503,13 @@ function blockSections(
   {
     person,
     assignments,
-  }: { person: Map<string, Person>; assignments: SerializedAssignment[] },
+    schedule,
+  }: {
+    person: Map<string, Person>;
+    assignments: SerializedAssignment[];
+    /** The date's Stundenplan, all its blocks. */
+    schedule: Span[];
+  },
 ): BlockSection[] {
   const placed: Omit<BlockSection, "lane" | "lanes">[] = [];
   for (const c of coverers) {
@@ -514,6 +529,7 @@ function blockSections(
           kind: "substitute",
           assignmentId: null,
           vertretungId: c.vertretung!.id,
+          partlyOutside: [],
         });
       }
       continue;
@@ -525,6 +541,9 @@ function blockSections(
         window.start === null || window.end === null
           ? c.spans
           : intersectSpans(c.spans, [{ start: window.start, end: window.end }]);
+      // Nothing is cut without a mark: its sections in the Stundenplan say
+      // when the window reaches beyond it.
+      const outside = partlyOutside([window], schedule);
       for (const s of intersectSpans(time, [block])) {
         placed.push({
           ...s,
@@ -533,6 +552,7 @@ function blockSections(
           kind: c.sick ? "sick" : "assigned",
           assignmentId: a.id,
           vertretungId: null,
+          partlyOutside: outside,
         });
       }
     }
@@ -549,6 +569,7 @@ function blockSections(
         sick: false,
         assignmentId: null,
         vertretungId: null,
+        partlyOutside: [],
       });
     }
   }
@@ -565,6 +586,7 @@ function blockSections(
     sick: false,
     assignmentId: null,
     vertretungId: null,
+    partlyOutside: [],
   }));
   return withLanes([...placed, ...open]);
 }

@@ -13,7 +13,9 @@ import { toMin, type Span } from "@/lib/calendar-fill";
 import {
   EntryList,
   GHOST_FRAME,
-  PLAN_FRAME,
+  OutlinedMark,
+  PARTLY_OUTSIDE,
+  PartlyOutsideLines,
   VERTRETUNG_MARK,
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
@@ -63,11 +65,12 @@ const initials = (name: string) =>
 /** What a screen reader and the tooltip say about a section. */
 export function sectionLabel(s: BlockSection): string {
   const time = `${s.start}–${s.end}`;
+  const outside = s.partlyOutside.length > 0 ? `, ${PARTLY_OUTSIDE}` : "";
   switch (s.kind) {
     case "assigned":
-      return `Zuweisung ${s.name} ${time}`;
+      return `Zuweisung ${s.name} ${time}${outside}`;
     case "sick":
-      return `Schulbegleiter krank: ${s.name} ${time}`;
+      return `Schulbegleiter krank: ${s.name} ${time}${outside}`;
     case "substitute":
       return s.sick
         ? `Vertretung ${s.name} ${time}, krank`
@@ -89,15 +92,7 @@ function SectionText({ section: s }: { section: BlockSection }) {
         className="flex min-w-0 items-center gap-1"
       >
         {/* The legend's mark: the red "!" is the block's Abweichung. */}
-        <span
-          aria-hidden
-          className={cn(
-            "grid size-3.5 shrink-0 place-items-center rounded-sm border bg-background text-[9px] leading-none font-bold text-foreground",
-            PLAN_FRAME,
-          )}
-        >
-          !
-        </span>
+        <OutlinedMark />
         <span className="min-w-0 truncate rounded bg-background/85 px-0.5 font-medium">
           ohne Zuweisung
         </span>
@@ -120,6 +115,9 @@ function SectionText({ section: s }: { section: BlockSection }) {
       {...FIT_PART}
       className="flex min-w-0 items-center gap-0.5"
     >
+      {/* A Zuweisung partly outside the Stundenplan: nothing is cut
+          without a mark (its words are in the label). */}
+      {s.partlyOutside.length > 0 ? <OutlinedMark /> : null}
       {Icon ? (
         <Icon
           aria-hidden
@@ -363,6 +361,7 @@ function SectionPanel({
           ein.
         </p>
       ) : null}
+      <PartlyOutsideLines list={section.partlyOutside} />
       {form(assignment)}
       {entries.length > 0 ? (
         <div className="border-t pt-2">

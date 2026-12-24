@@ -55,6 +55,9 @@ import {
   FillLayer,
   GHOST_FRAME,
   GREYED_OUT_FRAME,
+  OutlinedMark,
+  PARTLY_OUTSIDE,
+  PartlyOutsideLines,
   PLAN_FRAME,
   TINT_COLUMN,
   TINT_HEADER,
@@ -408,6 +411,7 @@ function PlanDetails({
   if (editing && !box.vertretung) {
     return (
       <div className="flex flex-col gap-2">
+        <PartlyOutsideLines list={box.partlyOutside} />
         <SchoolAssistantAssignmentForm
           profileId={planning.profileId}
           isoDate={date}
@@ -452,6 +456,7 @@ function PlanDetails({
           </span>
         )}
       </div>
+      <PartlyOutsideLines list={box.partlyOutside} />
       {/* On their own sick day nothing is planned: what they recorded
           is all Überstunden. */}
       <DeviationLines
@@ -482,7 +487,7 @@ function PlanDetails({
 
 /** What screen readers and the tooltip say about a block. */
 const blockLabel = (box: SbPlanBox) =>
-  `${box.vertretung ? "Vertretung" : "Zuweisung"} ${box.childName} ${box.start}–${box.end}`;
+  `${box.vertretung ? "Vertretung" : "Zuweisung"} ${box.childName} ${box.start}–${box.end}${box.partlyOutside.length > 0 ? `, ${PARTLY_OUTSIDE}` : ""}`;
 
 function SbPlanBlock({
   box,
@@ -529,6 +534,9 @@ function SbPlanBlock({
               {...FIT_PART}
               className="flex max-w-full min-w-0 items-center gap-0.5 rounded bg-background/85 px-1 font-medium"
             >
+              {/* A Zuweisung partly outside the Stundenplan: nothing is
+                  cut without a mark (its words are in the label). */}
+              {box.partlyOutside.length > 0 ? <OutlinedMark /> : null}
               {box.vertretung ? (
                 <ArrowLeftRight
                   aria-hidden

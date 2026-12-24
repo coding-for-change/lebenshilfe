@@ -478,6 +478,7 @@ describeDb("school assistants: calendar week", () => {
         timeUnknown: false,
         lessons,
         regular: [],
+        partlyOutside: [],
       },
       {
         date: "2026-11-17",
@@ -489,6 +490,7 @@ describeDb("school assistants: calendar week", () => {
           { start: "08:00", end: "09:00" },
           { start: "10:00", end: "12:00" },
         ],
+        partlyOutside: [],
       },
       {
         date: "2026-11-19",
@@ -497,7 +499,50 @@ describeDb("school assistants: calendar week", () => {
         timeUnknown: false,
         lessons,
         regular: [{ start: "08:00", end: "12:00" }],
+        partlyOutside: [],
       },
+    ]);
+  });
+
+  // Review of the calendar feedback: a Stundenplan shortened later cut a
+  // Zuweisung without a mark (decided by the developer 2026-12-24: mark it).
+  it("sends the Zuweisung windows that reach beyond a Stundenplan shortened later, with the time outside", async () => {
+    const { profile } = await createSchoolAssistant();
+    const lena = await createChild({ firstName: "Lena", lastName: "Fischer" });
+    for (const weekday of [0, 1]) {
+      await createSchedule(lena.id, {
+        weekday,
+        startTime: "08:00",
+        endTime: "12:00",
+      });
+      await assign(lena.id, profile.id, weekday);
+    }
+    // Tuesday's Stundenplan shortened to 08–10 for that day only.
+    await prisma.scheduleDay.create({
+      data: {
+        childId: lena.id,
+        date: new Date("2026-11-17T00:00:00.000Z"),
+        blocks: { create: { startTime: "08:00", endTime: "10:00" } },
+      },
+    });
+    actAs(admin);
+
+    const week = ok(await getSchoolAssistantWeekAction(profile.id, MONDAY));
+
+    expect(
+      week.children[0].days.map((d) => [d.date, d.planned, d.partlyOutside]),
+    ).toEqual([
+      [MONDAY, [{ start: "08:00", end: "12:00", vertretung: false }], []],
+      [
+        "2026-11-17",
+        [{ start: "08:00", end: "10:00", vertretung: false }],
+        [
+          {
+            window: { start: "08:00", end: "12:00" },
+            outside: [{ start: "10:00", end: "12:00" }],
+          },
+        ],
+      ],
     ]);
   });
 

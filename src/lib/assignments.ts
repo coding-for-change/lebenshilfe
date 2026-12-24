@@ -169,6 +169,27 @@ export function fitToSchedule(
   return { outside, trimmed, effective };
 }
 
+/** A Zuweisung window partly outside the Stundenplan, and its time outside. */
+export type PartlyOutside = { window: Span; outside: Span[] };
+
+/**
+ * The windows that reach beyond the Stundenplan's blocks with part of their
+ * time inside (`trimmed` of `fitToSchedule`, a break between two blocks
+ * included), each with its time outside. A Zuweisung beyond the Stundenplan
+ * is refused, so these are ones whose Stundenplan was shortened later: the
+ * calendars mark them "teilweise außerhalb des Stundenplans", so nothing is
+ * cut without a mark (decided by the developer 2026-12-24).
+ */
+export function partlyOutside(
+  windows: TimeWindow[],
+  blocks: Span[],
+): PartlyOutside[] {
+  return fitToSchedule(windows, { blocks }).trimmed.map((w) => ({
+    window: { start: w.start, end: w.end },
+    outside: subtractSpans([w], blocks),
+  }));
+}
+
 /**
  * The time of the windows that lies outside the Stundenplan's blocks, a
  * break between two blocks included. Windows without times have none.

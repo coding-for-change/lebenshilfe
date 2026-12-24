@@ -6,6 +6,7 @@ import {
   coverageOn,
   effectiveTime,
   fitToSchedule,
+  partlyOutside,
   resolveAssignmentRange,
   resolveAssignmentsOn,
   scheduleCovering,
@@ -239,6 +240,37 @@ describe("fitToSchedule", () => {
       trimmed: [],
       effective: [span("14:00", "15:00")],
     });
+  });
+});
+
+// Review of the calendar feedback: a Stundenplan shortened later cut a
+// Zuweisung without a mark (decided by the developer 2026-12-24: mark it).
+describe("partlyOutside", () => {
+  const blocks = [span("08:00", "10:00"), span("10:30", "13:00")];
+
+  it("names the windows reaching beyond the Stundenplan, with their time outside", () => {
+    expect(
+      partlyOutside(
+        [
+          span("08:00", "10:00"),
+          span("12:00", "14:00"),
+          span("07:30", "11:00"),
+          span("14:00", "15:00"),
+          WHOLE,
+        ],
+        blocks,
+      ),
+    ).toEqual([
+      { window: span("12:00", "14:00"), outside: [span("13:00", "14:00")] },
+      {
+        window: span("07:30", "11:00"),
+        outside: [span("07:30", "08:00"), span("10:00", "10:30")],
+      },
+    ]);
+  });
+
+  it("names none on a day without school: those windows lie outside in full", () => {
+    expect(partlyOutside([span("08:00", "12:00")], [])).toEqual([]);
   });
 });
 

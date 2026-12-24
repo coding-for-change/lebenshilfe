@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { minutesInBerlin } from "@/lib/dates";
+import type { PartlyOutside } from "@/lib/assignments";
 import {
   deviations,
   formatMinutes,
@@ -277,6 +278,61 @@ export function DeviationAlert({
     >
       !
     </span>
+  );
+}
+
+/**
+ * The outlined "!" in the plan's frame, the legend's mark of time without
+ * Zuweisung; also on a Zuweisung partly outside the Stundenplan. Its words
+ * are in the label of what it marks.
+ */
+export function OutlinedMark({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "grid size-3.5 shrink-0 place-items-center rounded-sm border bg-background text-[9px] leading-none font-bold text-foreground",
+        PLAN_FRAME,
+        className,
+      )}
+    >
+      !
+    </span>
+  );
+}
+
+/** What labels and tooltips add for a Zuweisung partly outside the plan. */
+export const PARTLY_OUTSIDE = "teilweise außerhalb des Stundenplans";
+
+/**
+ * The details of a Zuweisung partly outside the Stundenplan (shortened
+ * later), one line per window: "Teilweise außerhalb des Stundenplans:
+ * Zuweisung 08:00–13:00 Uhr – nicht geplant: 12:00–13:00 Uhr".
+ */
+export function PartlyOutsideLines({ list }: { list: PartlyOutside[] }) {
+  if (list.length === 0) return null;
+  const times = (spans: Span[]) =>
+    spans.map((s) => `${s.start}–${s.end}`).join(", ");
+  return (
+    <div className="flex flex-col gap-0.5">
+      {list.map((p) => (
+        <p
+          key={`${p.window.start}-${p.window.end}`}
+          className="flex items-start gap-1 text-xs"
+        >
+          <OutlinedMark className="mt-px" />
+          <span>
+            <span className="font-medium">
+              Teilweise außerhalb des Stundenplans:
+            </span>{" "}
+            <span className="tabular-nums">
+              Zuweisung {times([p.window])} Uhr – nicht geplant:{" "}
+              {times(p.outside)} Uhr
+            </span>
+          </span>
+        </p>
+      ))}
+    </div>
   );
 }
 

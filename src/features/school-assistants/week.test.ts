@@ -31,6 +31,7 @@ function plannedOn(
     timeUnknown: false,
     lessons: [],
     regular: [],
+    partlyOutside: [],
     ...overrides,
   };
 }
@@ -271,6 +272,46 @@ describe("buildSchoolAssistantWeek", () => {
       );
       expect(holidays[0].tint).toBe("sbSick");
     });
+  });
+
+  // Review of the calendar feedback: a Stundenplan shortened later cut a
+  // Zuweisung without a mark (decided by the developer 2026-12-24: mark it).
+  it("marks the blocks of a Zuweisung reaching beyond a Stundenplan shortened later, not a Vertretung's", () => {
+    const outside = {
+      window: { start: "10:00", end: "13:00" },
+      outside: [{ start: "12:00", end: "13:00" }],
+    };
+    const days = week([
+      child({
+        days: [
+          plannedOn(
+            [
+              ["08:00", "09:00"],
+              ["10:00", "12:00"],
+            ],
+            { partlyOutside: [outside] },
+          ),
+        ],
+      }),
+      child({
+        id: "tom",
+        name: "Tom Berg",
+        days: [
+          plannedOn([["08:00", "12:00", "V"]], { partlyOutside: [outside] }),
+        ],
+      }),
+    ]);
+
+    expect(
+      days[0].planBoxes.map((b) => [
+        `${b.childName} ${b.start}-${b.end}`,
+        b.partlyOutside,
+      ]),
+    ).toEqual([
+      ["Lena Fischer 08:00-09:00", []],
+      ["Tom Berg 08:00-12:00", []],
+      ["Lena Fischer 10:00-12:00", [outside]],
+    ]);
   });
 
   describe("the child's Stundenplan and the weekly Zuweisung", () => {

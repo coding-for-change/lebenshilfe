@@ -383,10 +383,11 @@ export function CalendarLegend() {
 }
 
 /**
- * The red "!" (child calendar), only for what no other mark covers (decided
- * by the developer 2026-12-24): someone there without an entry of their own
- * while another entry fills the time. In a narrow box it stays when the time
- * has to go.
+ * The red "!" (child calendar), for now only for what no other mark
+ * covers: someone there without an entry of their own while another entry
+ * fills the time. Interim: whether this keeps the red "!" or becomes the
+ * person's own violet "−" is still open with the developer. In a narrow box
+ * it stays when the time has to go.
  */
 export function DeviationAlert({
   className,

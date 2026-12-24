@@ -1400,9 +1400,10 @@ describeInEachTimeZone(
 // dragging is done there by tapping, with the same Server Actions.
 // What a Stundenplan block shows in the child calendar: its time, and each
 // section's marks (decided by the developer 2026-12-24: solid circles, one
-// mark per meaning; the red "!" only where someone has no entry of their
-// own while another entry fills the time). A click names who covers when
-// and what is off. "Today" is Wednesday 21 October.
+// mark per meaning). For now the red "!" only where someone has no entry of
+// their own while another entry fills the time (interim, still open). A
+// click names who covers when and what is off. "Today" is Wednesday 21
+// October.
 describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
   const MONDAY_BLOCK = {
     schedules: [schedule(0, "08:00", "12:00"), schedule(3, "08:00", "12:00")],

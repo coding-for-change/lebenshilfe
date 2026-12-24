@@ -815,6 +815,51 @@ describeDb("children: plan", () => {
         expect(await databaseSnapshot()).toEqual(before);
       });
 
+      it("reads the sick day in its own transaction, not on a second connection", async () => {
+        const f = await fixture();
+        await createAbsence(f.child.id, { date: MONDAY_23 });
+        // Whether a transaction was open at each read of a sick day on the
+        // app's client, which is not the transaction's.
+        let open = 0;
+        const readsWhileOpen: boolean[] = [];
+        const transaction = prisma.$transaction.bind(prisma) as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        const transactions = vi.spyOn(prisma, "$transaction");
+        transactions.mockImplementation(((first: unknown, ...rest: unknown[]) =>
+          transaction(
+            typeof first === "function"
+              ? async (tx: unknown) => {
+                  open += 1;
+                  try {
+                    return await (first as (tx: unknown) => unknown)(tx);
+                  } finally {
+                    open -= 1;
+                  }
+                }
+              : first,
+            ...rest,
+          )) as never);
+        const findUnique = prisma.childAbsence.findUnique.bind(
+          prisma.childAbsence,
+        ) as (...args: unknown[]) => unknown;
+        const reads = vi.spyOn(prisma.childAbsence, "findUnique");
+        reads.mockImplementation(((...args: unknown[]) => {
+          readsWhileOpen.push(open > 0);
+          return findUnique(...args);
+        }) as never);
+
+        const result = await extend(f, MONDAY_23, "day", [
+          ["09:00", "13:00"],
+        ]).finally(() => {
+          reads.mockRestore();
+          transactions.mockRestore();
+        });
+
+        expect(result).toMatchObject({ ok: false, error: /Kind krank/ });
+        expect(readsWhileOpen).not.toContain(true);
+      });
+
       it("still refuses a child without any Stundenplan, and stores nothing", async () => {
         const f = await fixture();
         await prisma.schedulePlan.deleteMany({

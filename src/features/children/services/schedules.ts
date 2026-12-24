@@ -143,14 +143,18 @@ export async function deleteScheduleDay(
  * Whether a child is sick on a date (ChildAbsence) and the school holidays of
  * its school that include the date.
  */
-export async function findChildDayStatus(childId: string, dateIso: string) {
+export async function findChildDayStatus(
+  childId: string,
+  dateIso: string,
+  db: Db = prisma,
+) {
   const date = isoToDate(dateIso);
   const [absence, child] = await Promise.all([
-    prisma.childAbsence.findUnique({
+    db.childAbsence.findUnique({
       where: { childId_date: { childId, date } },
       select: { id: true },
     }),
-    prisma.child.findUnique({
+    db.child.findUnique({
       where: { id: childId },
       select: {
         school: {

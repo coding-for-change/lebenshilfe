@@ -383,8 +383,9 @@ async function extendStundenplan(
     await savePlanVersion({ childId, weekday, validFrom: date, blocks }, tx);
     return;
   }
-  // Nothing is planned on a day the child is sick (setDaySchedule).
-  if ((await findChildDayStatus(childId, date)).absent) {
+  // Nothing is planned on a day the child is sick (setDaySchedule). Read in
+  // the transaction, which holds the child's lock: no second connection.
+  if ((await findChildDayStatus(childId, date, tx)).absent) {
     throw new UserError(
       "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
     );

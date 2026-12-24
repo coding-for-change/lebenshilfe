@@ -131,7 +131,6 @@ export async function listSchoolHolidaysOfChildren(
   );
 }
 
-/** The names of children, by id. */
 /**
  * Of each child, its name and whether nothing is planned with it on `date`:
  * it is sick then (an absence), or its school has a holiday. Only that, no
@@ -174,6 +173,7 @@ export async function listChildrenOffOnDate(
   }));
 }
 
+/** The names of children, by id. */
 export async function listChildNames(ids: string[], db: Db = prisma) {
   const rows = await db.child.findMany({
     where: { id: { in: ids } },

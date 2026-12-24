@@ -226,7 +226,9 @@ export function NewEntrySheet({
   } | null>(null);
   // The day/child context we last auto-filled the Vertretung fields for, so the
   // fill happens once per context and never fights the SB's own edits.
-  const vertretungFilledKeyRef = useRef<string | null>(null);
+  const [vertretungFilledKey, setVertretungFilledKey] = useState<string | null>(
+    null,
+  );
   // The times on "Vertretung" when the SB switched to another kind of work,
   // with the date and the name: coming back brings them back (chooseWorkVariant).
   const vertretungTimesRef = useRef<{
@@ -486,6 +488,7 @@ export function NewEntrySheet({
       setNote("");
       setVertretungName(NO_CHILD_NAME);
       setIndirectName(NO_CHILD_NAME);
+      setVertretungFilledKey(null);
       setPlannedBlock(null);
     }
   }
@@ -534,7 +537,6 @@ export function NewEntrySheet({
   // and set them.
   useEffect(() => {
     if (!open) return;
-    vertretungFilledKeyRef.current = null;
     vertretungTimesRef.current = null;
   }, [open, defaultDate]);
 
@@ -583,29 +585,50 @@ export function NewEntrySheet({
   // and that block's quarter hours so the SB usually only has to confirm —
   // mirroring the indirect prefill and the Vertretung quick-picks.
   // Filling once per (date, child) context means we never fight an edit the SB
-  // makes afterwards.
-  useEffect(() => {
-    if (!open) return;
-    if (type !== EventType.WORK || workVariant !== "VERTRETUNG") return;
-    if (availableVertretungen.length !== 1) return;
-    const v = availableVertretungen[0];
-    const block = v.timeBlocks[0];
-    if (!block) return;
-    const key = `${date}·${v.childId}`;
-    if (vertretungFilledKeyRef.current === key) return;
-    vertretungFilledKeyRef.current = key;
-    setVertretungName({
-      text: v.childName,
-      picked: { childId: v.childId, date },
-    });
-    setStartTime(block.startTime);
-    setEndTime(block.endTime);
-    setPlannedBlock({
-      date,
-      childName: v.childName,
-      quarterHours: plannedBlockQuarterHours(substituteOn, date, v, block),
-    });
-  }, [open, type, workVariant, availableVertretungen, date, substituteOn]);
+  // makes afterwards. A name the SB typed stays, with their times, as for the
+  // indirect prefill: the planned Vertretung is still offered below, and the
+  // typed name is asked about like any typed name (decided 2026-12-24).
+  // Adjusted while rendering, once the opening's fresh start (`openedWith`)
+  // has applied, when the day's only planned Vertretung changes.
+  const onlyPlanned =
+    availableVertretungen.length === 1 ? availableVertretungen[0] : null;
+  const onlyPlannedBlock = onlyPlanned?.timeBlocks[0] ?? null;
+  const vertretungFillKey =
+    open &&
+    openedWith.open === open &&
+    openedWith.defaultDate === defaultDate &&
+    type === EventType.WORK &&
+    workVariant === "VERTRETUNG" &&
+    onlyPlanned &&
+    onlyPlannedBlock
+      ? `${date}·${onlyPlanned.childId}`
+      : null;
+  if (
+    vertretungFillKey !== null &&
+    vertretungFillKey !== vertretungFilledKey &&
+    onlyPlanned &&
+    onlyPlannedBlock
+  ) {
+    setVertretungFilledKey(vertretungFillKey);
+    if (vertretungName.text.trim() === "" || vertretungName.picked !== null) {
+      setVertretungName({
+        text: onlyPlanned.childName,
+        picked: { childId: onlyPlanned.childId, date },
+      });
+      setStartTime(onlyPlannedBlock.startTime);
+      setEndTime(onlyPlannedBlock.endTime);
+      setPlannedBlock({
+        date,
+        childName: onlyPlanned.childName,
+        quarterHours: plannedBlockQuarterHours(
+          substituteOn,
+          date,
+          onlyPlanned,
+          onlyPlannedBlock,
+        ),
+      });
+    }
+  }
 
   const duration = useMemo(() => {
     if (!startTime || !endTime) return null;

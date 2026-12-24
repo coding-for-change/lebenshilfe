@@ -2560,6 +2560,117 @@ describeInEachTimeZone(
         },
       );
 
+      // A name the user typed stays theirs: neither the indirect pre-fill
+      // nor the planned Vertretung's fill-in replaces it, when the page loads
+      // its data again (AutoRefresh) or the date changes, and nothing is
+      // sent as picked.
+      it("keeps a name typed for Indirekt when the page loads its data again and the date changes, and sends no answer", async () => {
+        const user = userEvent.setup();
+        save.createIndirectEventByName.mockResolvedValue({
+          ok: true,
+          data: { status: "QUEUED" },
+        });
+        const sheet = mountSheet(TUESDAY_1000_BERLIN);
+        const date = sheet.openOn(TUESDAY);
+        await user.click(screen.getByRole("button", { name: "Indirekt" }));
+        const field = screen.getByLabelText("Name des Kindes");
+        await user.clear(field);
+        await user.type(field, "Ida Neu");
+
+        sheet.refresh();
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue("Ida Neu");
+        fireEvent.change(date, { target: { value: "2026-11-30" } });
+        sheet.refresh();
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue("Ida Neu");
+
+        expect(anyQuestion()).toBeNull();
+        await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Förderplan");
+        await sign(user);
+        await waitFor(() =>
+          expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+        );
+        expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+          expect.objectContaining({ childNameText: "Ida Neu" }),
+        );
+        expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+          expect.not.objectContaining({ ownChildAnswer: expect.anything() }),
+        );
+      });
+
+      it("keeps a name typed for a Vertretung when the date changes to a day with one planned Vertretung, and sends no answer", async () => {
+        const user = userEvent.setup();
+        save.createVertretungRequest.mockResolvedValue({
+          ok: true,
+          data: { status: "QUEUED" },
+        });
+        const sheet = mountSheet(TUESDAY_1000_BERLIN, miaPlanned);
+        // Monday: no Vertretung is planned, so nothing is filled in.
+        const date = sheet.openOn("2026-11-30");
+        await user.click(screen.getByRole("button", { name: "Vertretung" }));
+        await user.type(screen.getByLabelText("Name des Kindes"), "Ida Neu");
+        setTime("Start", "13:00");
+        setTime("Ende", "14:00");
+
+        // Tuesday, with Mia's planned Vertretung: it is offered, not filled in.
+        fireEvent.change(date, { target: { value: TUESDAY } });
+        sheet.refresh();
+        expect(screen.getByLabelText("Name des Kindes")).toHaveValue("Ida Neu");
+        expect(screen.getByLabelText(/^Start/)).toHaveValue("13:00");
+        expect(screen.getByLabelText(/^Ende/)).toHaveValue("14:00");
+        expect(
+          screen.getByRole("button", { name: /Mia Vertretungskind/ }),
+        ).toBeVisible();
+
+        expect(anyQuestion()).toBeNull();
+        await sign(user);
+        await waitFor(() =>
+          expect(sheet.onOpenChange).toHaveBeenCalledWith(false),
+        );
+        expect(save.createVertretungRequest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            childNameText: "Ida Neu",
+            date: TUESDAY,
+            startTime: "13:00",
+            endTime: "14:00",
+          }),
+        );
+        expect(save.createVertretungRequest).toHaveBeenCalledWith(
+          expect.not.objectContaining({ ownChildAnswer: expect.anything() }),
+        );
+      });
+
+      it("takes a pick on its date only: the tapped child, also theirs by a Zuweisung on another day, is asked about there", async () => {
+        const user = userEvent.setup();
+        const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+          assignedChildren: [CHILD, MIA],
+          substituteOn: [
+            miaBlock,
+            {
+              ...miaBlock,
+              id: "block-lina-tue",
+              childId: CHILD.id,
+              childName: "Lina Beispielkind",
+              startTime: "13:00",
+              endTime: "14:00",
+            },
+          ],
+        });
+        const date = sheet.openOn(TUESDAY);
+        await user.click(screen.getByRole("button", { name: "Vertretung" }));
+        await user.click(
+          screen.getByRole("button", {
+            name: /Lina Beispielkind\s*13:00–14:00/,
+          }),
+        );
+        expect(anyQuestion()).toBeNull();
+
+        // Monday: Lina is theirs by the Zuweisung, but the pick was Tuesday's.
+        fireEvent.change(date, { target: { value: "2026-11-30" } });
+
+        expect(question(SINGLE)).toBeVisible();
+        expect(saveButton()).toBeDisabled();
+      });
+
       it("takes a pick only on its day: on another day the name goes as typed", async () => {
         const user = userEvent.setup();
         const sheet = mountSheet(TUESDAY_1000_BERLIN, miaPlanned);

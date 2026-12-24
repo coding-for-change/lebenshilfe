@@ -150,8 +150,11 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     In beiden Fällen wählen Sie, wofür die Änderung gilt:
     - **Nur dieser Tag:** nur an diesem Datum, auch an einem vergangenen Tag. Fehlt dadurch
       ein Teil der wöchentlichen Zuweisung, erscheint er blass und gestrichelt;
-      **Wieder den Wochenplan verwenden** in **Zuweisung bearbeiten** stellt die wöchentliche
-      Zuweisung für diesen Tag wieder her.
+      **Wieder hinzufügen** darin bringt nur diese Zeit zurück, die übrigen Änderungen des
+      Tages bleiben – das Fenster nennt vorher, was danach an dem Tag gilt.
+      **Wieder den Wochenplan verwenden** in **Zuweisung bearbeiten** setzt dagegen den ganzen
+      Tag zurück: Alle Änderungen dieses Tages gehen verloren, es gilt wieder die wöchentliche
+      Zuweisung.
     - **Ab diesem Datum:** an diesem Wochentag in allen folgenden Wochen, auch ab einem
       vergangenen Tag. Frühere Wochen und die anderen Wochentage bleiben, wie sie sind. Ist ab einem
       späteren Datum bereits eine andere Zuweisung geplant, weist das Fenster darauf hin – sie
@@ -164,11 +167,15 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     (auch in eine Pause zwischen zwei Blöcken), fragt das Fenster vor dem Speichern:
     - **Ja, Stundenplan … auch auf 07:00–12:30 ändern:** Zuweisung und Stundenplan werden
       zusammen gespeichert – für diesen Tag oder ab diesem Datum, wie die Zuweisung. Ist ab
-      einem späteren Datum schon eine Stundenplan-Änderung geplant, weist das Fenster darauf
-      hin – sie wird ersetzt. Für übergebene Monate und Vertretungen gelten dieselben Regeln
-      wie bei jeder Stundenplan-Änderung; wird etwas davon abgelehnt, bleibt beides
-      unverändert. An einem Krankheitstag des Kindes lässt sich der Stundenplan des Tages
-      nicht ändern.
+      einem späteren Datum schon eine Stundenplan-Änderung geplant, nennt das Fenster sie mit
+      Datum („Ersetzt auch die geplante Stundenplan-Änderung ab …“) – sie wird ersetzt. Hat
+      der gewählte Tag einen eigenen Stundenplan, wird bei **Ab diesem Datum** auch dieser
+      geändert, damit die Zeit schon an diesem Tag gilt; das Fenster sagt es vorher. Für
+      übergebene Monate und Vertretungen gelten dieselben Regeln wie bei jeder
+      Stundenplan-Änderung; wird etwas davon abgelehnt, bleibt beides unverändert. An einem
+      Krankheitstag des Kindes lässt sich der Stundenplan des Tages nicht ändern: Bei
+      **Nur dieser Tag** steht dann statt **Ja** „Kind krank – an diesem Tag kann der
+      Stundenplan nicht geändert werden.“
     - **Nein, nur innerhalb des Stundenplans zuweisen:** gespeichert wird nur die Zeit im
       Stundenplan; das Fenster nennt sie vorher.
 
@@ -211,10 +218,12 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     **Einzelner Tag:** Im Kalender selbst ändern Sie den Stundenplan nur für einen Tag –
     Block anlegen (klicken und ziehen), verschieben oder löschen. Die Tage davor und danach
     bleiben unverändert. Was vom Wochenstundenplan an diesem Tag fehlt, erscheint blass und
-    gestrichelt; **Wieder hinzufügen** darin stellt für diesen Tag den Wochenstundenplan
-    wieder her – auch wenn Sie alle Blöcke entfernt haben und das Kind an diesem Tag keinen
-    Unterricht hat. Bei einem verkürzten oder verschobenen Block geht das auch über den Klick
-    auf seine Uhrzeit: **Wieder den Wochenstundenplan verwenden**. An Ferientagen und Tagen,
+    gestrichelt; **Wieder hinzufügen** darin bringt für diesen Tag genau die fehlende Zeit
+    zurück und speichert sofort – auch wenn Sie alle Blöcke entfernt haben und das Kind an
+    diesem Tag keinen Unterricht hat. Andere Änderungen des Tages bleiben. Den ganzen Tag
+    setzen Sie über den Klick auf die Uhrzeit eines Blocks zurück:
+    **Wieder den Wochenstundenplan verwenden** – alle Änderungen am Stundenplan dieses Tages
+    gehen dann verloren. An Ferientagen und Tagen,
     an denen das Kind
     krank ist, ist kein Einsatz geplant – der Stundenplan ist dort ausgeblendet und lässt sich
     nicht ändern.
@@ -222,8 +231,10 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Vertretungen folgen automatisch, wenn sich Stundenplan oder Zuweisung an ihrem Datum
     ändern. Gäbe es danach für eine Vertretung nichts mehr zu vertreten, nennt die App sie und
     fragt vor dem Speichern nach. Speichern Sie trotzdem, bleibt die Vertretung im Tageskopf
-    stehen, durchgestrichen, damit Sie sie ändern oder löschen können. Die vertretende
-    Schulbegleitung sieht sie dann nicht mehr, und auf der Karte erscheint sie nicht.
+    stehen, durchgestrichen, damit Sie sie ändern oder löschen können. Sonst zählt sie nirgends
+    mehr: Die vertretende Schulbegleitung sieht sie nicht, auf der Karte erscheint sie nicht,
+    im Block ist ihre Zeit **ohne Zuweisung**, und auch **Handlungsbedarf** zählt sie nicht
+    als Vertretung.
   </Accordion>
   <Accordion title="Vertretungen">
     Eine Vertretung ersetzt an einem Tag **eine** Schulbegleitung, meist weil sie krank ist.
@@ -241,8 +252,10 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Wer schon ganz vertreten wird, ist ausgegraut. Im Block hat die Vertretung ihren eigenen
     Abschnitt mit orangem Rand und dem Zeichen ⇆, an der Stelle der vertretenen Person. Ein
     Klick darauf öffnet **Vertretung bearbeiten**: Sie sehen, wen sie vertritt, und ändern
-    die vertretende Person und die Zeit oder löschen die Vertretung. Ist die vertretende
-    Person selbst krank gemeldet, ist ihr Abschnitt warmgrau.
+    die vertretende Person und die Zeit oder löschen sie mit **Vertretung löschen** – vorher
+    fragt die App nach („Vertretung löschen?“). Darunter stehen unter **Einträge an diesem
+    Tag** die Einträge der vertretenden Person, jeder mit eigenem **Löschen**. Ist die
+    vertretende Person selbst krank gemeldet, ist ihr Abschnitt warmgrau.
   </Accordion>
   <Accordion title="Fehlzeiten">
     Krankheits- und Abwesenheitstage. Diese können Schulbegleitungen selbst melden – die

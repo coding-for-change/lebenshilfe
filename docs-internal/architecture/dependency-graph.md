@@ -31,6 +31,7 @@ flowchart LR
     uc_get_school_assistant_week["get-school-assistant-week"]
     uc_invite_admin_user["invite-admin-user"]
     uc_list_own_entries["list-own-entries"]
+    uc_list_sick_school_assistants["list-sick-school-assistants"]
     uc_resend_school_assistant_invitation["resend-school-assistant-invitation"]
   end
   subgraph features["Features"]
@@ -82,6 +83,8 @@ flowchart LR
   uc_invite_admin_user -->|"schemas"| f_users
   uc_list_own_entries --> f_timesheet
   uc_list_own_entries --> f_vertretung_requests
+  uc_list_sick_school_assistants --> f_school_assistants
+  uc_list_sick_school_assistants --> f_timesheet
   uc_resend_school_assistant_invitation --> f_invitations
   uc_resend_school_assistant_invitation --> f_school_assistants
 ```
@@ -102,6 +105,7 @@ flowchart LR
 | `get-school-assistant-week`          | `children`, `school-assistants`, `timesheet`                                                                      | —                             | —                  | —                        |
 | `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                  | —                        |
 | `list-own-entries`                   | `timesheet`, `vertretung-requests`                                                                                | —                             | —                  | —                        |
+| `list-sick-school-assistants`        | `school-assistants`, `timesheet`                                                                                  | —                             | —                  | —                        |
 | `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
 
 Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `health-check`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.

@@ -38,6 +38,7 @@ import type {
 } from "./serialize";
 import { getChildWeekEntries } from "@/use-cases/get-child-week-entries";
 import { getChildDay } from "@/use-cases/get-child-day";
+import { listSickSchoolAssistants } from "@/use-cases/list-sick-school-assistants";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { entryVersion } from "@/lib/entry-version";
 
@@ -146,6 +147,19 @@ export const listBusyTimesAction = serverAction(
     await requireAdmin();
     const day = formatIsoDateUtc(parseValidIsoDate(date));
     return ChildrenFacade.listBusyTimes(day, childId);
+  },
+);
+
+/**
+ * The Schulbegleiter reported sick on a date, for "Wer springt ein?"
+ * (offered last and disabled): profile ids only, the same for every admin.
+ * Crosses timesheet and school-assistants.
+ */
+export const listSickSchoolAssistantsAction = serverAction(
+  async (date: string): Promise<string[]> => {
+    await requireAdmin();
+    const day = formatIsoDateUtc(parseValidIsoDate(date));
+    return listSickSchoolAssistants(day);
   },
 );
 

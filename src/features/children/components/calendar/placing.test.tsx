@@ -29,6 +29,7 @@ const actions = vi.hoisted(() => ({
   updateVertretungAction: vi.fn(),
   deleteVertretungAction: vi.fn(),
   listBusyTimesAction: vi.fn(),
+  listSickSchoolAssistantsAction: vi.fn(),
   deleteWorkEventAsAdminAction: vi.fn(),
 }));
 vi.mock("../../actions", () => actions);
@@ -167,6 +168,10 @@ beforeEach(() => {
   actions.changeAssignmentAction.mockResolvedValue(ok);
   actions.createVertretungAction.mockResolvedValue(ok);
   actions.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
+  actions.listSickSchoolAssistantsAction.mockResolvedValue({
+    ok: true,
+    data: [],
+  });
   actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
   actions.listAssignmentVersionsFromAction.mockResolvedValue({
     ok: true,
@@ -593,6 +598,57 @@ describe("“Vertretung eintragen” from a person's section", () => {
     ).toHaveTextContent("Jonas Vogel · 10:00–12:30");
   });
 
+  // Found while reusing the card in Handlungsbedarf (2026-12-24): "Die
+  // ganze Zeit" for someone partly covered sent one Vertretung over the
+  // whole day, which the server refuses as it overlaps the covered part.
+  it("covers all of the time still open, one Vertretung each, when someone covers a part already", async () => {
+    const lea = slot(
+      "profile-lea",
+      "Lea Hoffmann",
+      "user-lea",
+      "08:00",
+      "12:00",
+    );
+    const { user } = renderSection(
+      { ...LEA_SECTION, end: "09:00" },
+      context({
+        assignments: [lea],
+        weeklyAssignments: [lea],
+        vertretungen: [{ ...VERTRETUNG, startTime: "09:00", endTime: "10:00" }],
+      }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Lea Hoffmann 08:00–09:00$/ }),
+    );
+    const panel = within(await screen.findByRole("dialog"));
+    await user.click(
+      panel.getByRole("button", { name: "Vertretung eintragen" }),
+    );
+    await user.click(panel.getByRole("combobox"));
+    await user.click(
+      await screen.findByRole("option", { name: /Jonas Vogel/ }),
+    );
+    await user.click(
+      panel.getByRole("checkbox", {
+        name: "Die ganze Zeit von Lea Hoffmann",
+      }),
+    );
+    await user.click(panel.getByRole("button", { name: "Anlegen" }));
+
+    await waitFor(() =>
+      expect(actions.createVertretungAction).toHaveBeenCalledTimes(2),
+    );
+    expect(
+      actions.createVertretungAction.mock.calls.map(([v]) => [
+        v.startTime,
+        v.endTime,
+      ]),
+    ).toEqual([
+      ["08:00", "09:00"],
+      ["10:00", "12:00"],
+    ]);
+  });
+
   it("is offered on a sick person's section instead of pointing to the “+”", async () => {
     const { user } = renderSection(
       { ...LEA_SECTION, kind: "sick" },
@@ -647,6 +703,86 @@ describe("the order of “Wer springt ein?”", () => {
 
   it("keeps the plain list while the busy times are not there", () => {
     expect(orderStandIns(OPTIONS, null, null)).toBe(OPTIONS);
+  });
+
+  // Decided by the developer (2026-12-24): those reported sick that day come
+  // last, listed but disabled, also when they are planned elsewhere.
+  it("lists those reported sick that day last, disabled, with the reason", () => {
+    const ordered = orderStandIns(
+      OPTIONS,
+      [busy("profile-lea", "08:00", "09:00")],
+      [{ start: "08:00", end: "10:00" }],
+      ["profile-lea", "profile-mira"],
+    );
+    expect(
+      ordered.map((o) => [o.name, o.group, o.hint, o.disabled ?? false]),
+    ).toEqual([
+      ["Jonas Vogel", "Frei", undefined, false],
+      ["Ida Busy", "Frei", undefined, false],
+      ["Lea Hoffmann", "Krank gemeldet", "an diesem Tag krank gemeldet", true],
+      ["Mira Albers", "Krank gemeldet", "an diesem Tag krank gemeldet", true],
+    ]);
+    // While the busy times load, the others keep their order.
+    expect(
+      orderStandIns(OPTIONS, null, null, ["profile-mira"]).map((o) => o.name),
+    ).toEqual(["Lea Hoffmann", "Jonas Vogel", "Ida Busy", "Mira Albers"]);
+  });
+
+  it("offers someone reported sick that day, but they can't be chosen", async () => {
+    actions.listSickSchoolAssistantsAction.mockResolvedValue({
+      ok: true,
+      data: ["profile-jonas"],
+    });
+    const { user } = renderSection(LEA_SECTION, context());
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00",
+      }),
+    );
+    const panel = within(await screen.findByRole("dialog"));
+    await user.click(
+      panel.getByRole("button", { name: "Vertretung eintragen" }),
+    );
+    expect(actions.listSickSchoolAssistantsAction).toHaveBeenCalledWith(DATE);
+    await user.click(panel.getByRole("combobox"));
+    await waitFor(() =>
+      expect(screen.getByText("Krank gemeldet")).toBeInTheDocument(),
+    );
+    const jonas = screen.getByRole("option", { name: /Jonas Vogel/ });
+    expect(jonas).toHaveTextContent("Jonas Vogelan diesem Tag krank gemeldet");
+    expect(jonas).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getAllByRole("option").at(-1)).toBe(jonas);
+
+    await user.click(jonas);
+    await user.click(panel.getByRole("button", { name: "Anlegen" }));
+    expect(
+      await panel.findByText("Bitte den Vertreter wählen."),
+    ).toBeInTheDocument();
+    expect(actions.createVertretungAction).not.toHaveBeenCalled();
+  });
+
+  it("says when it can't load who is reported sick, and still offers everyone", async () => {
+    actions.listSickSchoolAssistantsAction.mockResolvedValue({
+      ok: false,
+      error: "Fehler",
+    });
+    const { user } = renderSection(LEA_SECTION, context());
+    await user.click(
+      screen.getByRole("button", {
+        name: "Zuweisung Lea Hoffmann 08:00–10:00",
+      }),
+    );
+    const panel = within(await screen.findByRole("dialog"));
+    await user.click(
+      panel.getByRole("button", { name: "Vertretung eintragen" }),
+    );
+    expect(
+      await panel.findByText(
+        "Wer krank gemeldet ist, konnte nicht geladen werden.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(panel.getByRole("combobox"));
+    expect(screen.getAllByRole("option")).toHaveLength(3);
   });
 });
 

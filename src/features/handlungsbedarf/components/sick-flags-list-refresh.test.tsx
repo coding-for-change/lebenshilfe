@@ -12,37 +12,19 @@ import type { ProblemFlag } from "../schemas";
 // typed input").
 
 const createVertretung = vi.hoisted(() => vi.fn());
+const getChildDay = vi.hoisted(() => vi.fn());
 vi.mock("@/features/children/actions", () => ({
   createVertretungAction: createVertretung,
   updateVertretungAction: vi.fn(),
+  deleteVertretungAction: vi.fn(),
   deleteWorkEventAsAdminAction: vi.fn(),
+  getChildDayAction: getChildDay,
+  listBusyTimesAction: vi.fn(async () => ({ ok: true, data: [] })),
+  listSickSchoolAssistantsAction: vi.fn(async () => ({ ok: true, data: [] })),
 }));
-// The combobox as buttons: one per Schulbegleiter, and what is picked.
-vi.mock("@/features/children", () => ({
-  SchoolAssistantCombobox: ({
-    options,
-    value,
-    onChange,
-  }: {
-    options: { id: string; name: string }[];
-    value: string | null;
-    onChange: (id: string | null) => void;
-  }) => (
-    <div>
-      <span>Gewählt: {options.find((o) => o.id === value)?.name ?? "-"}</span>
-      {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          onClick={() => onChange(o.id)}
-        >
-          {o.name} wählen
-        </button>
-      ))}
-    </div>
-  ),
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { SickFlagsList } from "./sick-flags-list";
 
@@ -87,6 +69,38 @@ function list(flags: SickFlag[]) {
 /** The flags as a refresh delivers them: equal values, new objects. */
 const reloaded = (flags: SickFlag[]) => structuredClone(flags);
 
+/** The child's date as the card loads it: Anna Adler there all morning. */
+function dayOf(childId: string) {
+  const anna = {
+    id: `a-${childId}`,
+    profileId: `profile-sb-${childId}`,
+    userId: `sb-${childId}`,
+    userName: "Anna Adler",
+    weekday: 0,
+    startTime: null,
+    endTime: null,
+    source: "plan" as const,
+  };
+  return {
+    childId,
+    childName: childId,
+    blocks: [{ id: "b1", startTime: "08:00", endTime: "12:00" }],
+    weeklyBlocks: null,
+    hasPlan: true,
+    lessons: { day: null, weekly: [{ start: "08:00", end: "12:00" }] },
+    assignments: [anna],
+    weeklyAssignments: [anna],
+    vertretungen: [],
+    sickUserIds: [anna.userId],
+    absent: false,
+    holiday: false,
+  };
+}
+
+/** The card's field for the substitute. */
+const substituteField = () =>
+  within(screen.getByRole("dialog")).getByRole("combobox");
+
 /** Opens "Vertretung eintragen" in Mia's row and picks Ben Kurz. */
 async function pickForMia(flags: SickFlag[]) {
   const user = userEvent.setup();
@@ -97,19 +111,36 @@ async function pickForMia(flags: SickFlag[]) {
   await user.click(
     within(miaRow!).getByRole("button", { name: /Vertretung eintragen/ }),
   );
-  await user.click(screen.getByRole("button", { name: "Ben Kurz wählen" }));
-  expect(screen.getByText("Gewählt: Ben Kurz")).toBeInTheDocument();
+  await waitFor(() => expect(substituteField()).toBeInTheDocument());
+  await user.click(substituteField());
+  await user.click(await screen.findByRole("option", { name: /Ben Kurz/ }));
+  expect(substituteField()).toHaveTextContent("Ben Kurz");
   return { user, view };
 }
 
 async function save(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "Speichern" }));
+  await user.click(screen.getByRole("button", { name: "Anlegen" }));
   await waitFor(() => expect(createVertretung).toHaveBeenCalledTimes(1));
 }
+
+/** What the card books for Mia: all of Anna Adler's time. */
+const FOR_MIA = {
+  childId: "child-mia",
+  date: TODAY,
+  replacedProfileId: "profile-sb-child-mia",
+  substituteProfileId: "profile-ben",
+  startTime: null,
+  endTime: null,
+};
 
 beforeEach(() => {
   createVertretung.mockReset();
   createVertretung.mockResolvedValue({ ok: true, data: { success: true } });
+  getChildDay.mockReset();
+  getChildDay.mockImplementation(async (childId: string) => ({
+    ok: true,
+    data: dayOf(childId),
+  }));
 });
 
 describe("SickFlagsList: an open Vertretung popover across a refresh", () => {
@@ -119,14 +150,9 @@ describe("SickFlagsList: an open Vertretung popover across a refresh", () => {
     // Ada was reported meanwhile and sorts first: Mia's row moves down.
     view.rerender(list([ADA, ...reloaded([BEA, MIA])]));
 
-    expect(screen.getByText("Gewählt: Ben Kurz")).toBeInTheDocument();
+    expect(substituteField()).toHaveTextContent("Ben Kurz");
     await save(user);
-    expect(createVertretung).toHaveBeenCalledWith({
-      childId: "child-mia",
-      date: TODAY,
-      replacedProfileId: "profile-sb-child-mia",
-      substituteProfileId: "profile-ben",
-    });
+    expect(createVertretung).toHaveBeenCalledWith(FOR_MIA);
   });
 
   it("names the child and the day it books for, also after a refresh", async () => {
@@ -150,12 +176,7 @@ describe("SickFlagsList: an open Vertretung popover across a refresh", () => {
     view.rerender(list(reloaded([BEA, MIA])));
 
     await save(user);
-    expect(createVertretung).toHaveBeenCalledWith({
-      childId: "child-mia",
-      date: TODAY,
-      replacedProfileId: "profile-sb-child-mia",
-      substituteProfileId: "profile-ben",
-    });
+    expect(createVertretung).toHaveBeenCalledWith(FOR_MIA);
   });
 
   it("keeps the popover and the pick when the first case of an earlier day comes in", async () => {
@@ -170,14 +191,9 @@ describe("SickFlagsList: an open Vertretung popover across a refresh", () => {
     );
 
     expect(screen.getByText("Vergangene Tage (1)")).toBeInTheDocument();
-    expect(screen.getByText("Gewählt: Ben Kurz")).toBeInTheDocument();
+    expect(substituteField()).toHaveTextContent("Ben Kurz");
     await save(user);
-    expect(createVertretung).toHaveBeenCalledWith({
-      childId: "child-mia",
-      date: TODAY,
-      replacedProfileId: "profile-sb-child-mia",
-      substituteProfileId: "profile-ben",
-    });
+    expect(createVertretung).toHaveBeenCalledWith(FOR_MIA);
   });
 
   it("keeps the popover and the pick when the data is the same", async () => {
@@ -185,13 +201,8 @@ describe("SickFlagsList: an open Vertretung popover across a refresh", () => {
 
     view.rerender(list(reloaded([BEA, MIA])));
 
-    expect(screen.getByText("Gewählt: Ben Kurz")).toBeInTheDocument();
+    expect(substituteField()).toHaveTextContent("Ben Kurz");
     await save(user);
-    expect(createVertretung).toHaveBeenCalledWith({
-      childId: "child-mia",
-      date: TODAY,
-      replacedProfileId: "profile-sb-child-mia",
-      substituteProfileId: "profile-ben",
-    });
+    expect(createVertretung).toHaveBeenCalledWith(FOR_MIA);
   });
 });

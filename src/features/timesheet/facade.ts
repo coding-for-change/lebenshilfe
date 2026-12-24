@@ -23,6 +23,7 @@ import {
   getEventsForUserInMonth,
   getEventsForUserInRange,
   listSickDaysForUsers,
+  listSickUserIdsOnDate,
   getUserPoolId,
   insertIndirectEvent,
   insertMonthlyReport,
@@ -260,6 +261,11 @@ export const TimesheetFacade = {
   /** The days several Schulbegleiter reported sick in a range (inclusive). */
   async listSickDays(userIds: string[], from: Date, to: Date) {
     return listSickDaysForUsers(userIds, from, to);
+  },
+
+  /** The accounts reported sick on a date (UTC midnight): ids only. */
+  async listSickUserIdsOn(date: Date): Promise<string[]> {
+    return listSickUserIdsOnDate(date);
   },
 
   // The entries the "Änderungen bestätigen" dialog asks the Schulbegleiter to

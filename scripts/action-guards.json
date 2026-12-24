@@ -24,6 +24,7 @@
     "listChildWeekEntriesAction": "requireAdmin",
     "listPlanVersionsFromAction": "requireAdmin",
     "listSickDaysForSchoolAssistantAction": "requireAdmin",
+    "listSickSchoolAssistantsAction": "requireAdmin",
     "listWorkEventsForChildAction": "requireAdmin",
     "previewRestoreWorkEventAsAdminAction": "requireAdmin",
     "reportChildSickAction": "requireAuth",

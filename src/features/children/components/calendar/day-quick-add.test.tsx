@@ -93,6 +93,7 @@ const actions = vi.hoisted(() => ({
     >(),
   deleteAbsenceAction: vi.fn<(id: string) => Promise<Ok>>(),
   listBusyTimesAction: vi.fn(),
+  listSickSchoolAssistantsAction: vi.fn(),
   createSickDayAsAdminAction: vi.fn(),
   listSickDaysForSchoolAssistantAction: vi.fn(),
   updateAbsenceNoteAction:
@@ -304,6 +305,10 @@ beforeEach(() => {
   });
   actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
   actions.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
+  actions.listSickSchoolAssistantsAction.mockResolvedValue({
+    ok: true,
+    data: [],
+  });
   actions.listSickDaysForSchoolAssistantAction.mockResolvedValue({
     ok: true,
     data: { sickDays: [], handedOverMonths: [] },
@@ -1591,7 +1596,9 @@ describe("DayQuickAddSection", () => {
     expect(screen.queryByText("Weiter")).toBeNull();
 
     for (const action of Object.values(actions)) {
+      // The two reads of "Wer springt ein?".
       if (action === actions.listBusyTimesAction) continue;
+      if (action === actions.listSickSchoolAssistantsAction) continue;
       expect(action).not.toHaveBeenCalled();
     }
     expect(onChanged).not.toHaveBeenCalled();

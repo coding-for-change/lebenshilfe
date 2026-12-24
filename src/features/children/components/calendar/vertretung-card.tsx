@@ -263,18 +263,27 @@ export function VertretungCreateCard({
       );
       return;
     }
+    // All of their time, when someone covers a part already: one Vertretung
+    // for each time still open, as one over the whole day would overlap the
+    // part covered (the server refuses that).
+    const times =
+      time.whole && replaced.partly && left.length > 0
+        ? left.map((s) => ({ startTime: s.start, endTime: s.end }))
+        : [time.value];
     setBusy(true);
     setError(null);
     try {
-      await runAction(
-        createVertretungAction({
-          childId,
-          substituteProfileId,
-          replacedProfileId,
-          date: isoDate,
-          ...time.value,
-        }),
-      );
+      for (const t of times) {
+        await runAction(
+          createVertretungAction({
+            childId,
+            substituteProfileId,
+            replacedProfileId,
+            date: isoDate,
+            ...t,
+          }),
+        );
+      }
       toast.success("Vertretung gespeichert.");
       onSaved();
     } catch (err) {

@@ -39,6 +39,7 @@ const actions = vi.hoisted(() => ({
   deleteVertretungAction: vi.fn(),
   createVertretungAction: vi.fn(),
   listBusyTimesAction: vi.fn(),
+  listSickSchoolAssistantsAction: vi.fn(),
   deleteWorkEventAsAdminAction:
     vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
 }));
@@ -171,6 +172,10 @@ function renderButton(s: BlockSection, ctx = context()) {
 
 beforeEach(() => {
   actions.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
+  actions.listSickSchoolAssistantsAction.mockResolvedValue({
+    ok: true,
+    data: [],
+  });
   actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
   actions.listAssignmentVersionsFromAction.mockResolvedValue({
     ok: true,

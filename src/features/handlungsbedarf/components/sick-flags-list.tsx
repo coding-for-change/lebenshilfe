@@ -16,15 +16,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { deleteWorkEventAsAdminAction } from "@/features/children/actions";
 import {
-  createVertretungAction,
-  updateVertretungAction,
-  deleteWorkEventAsAdminAction,
-} from "@/features/children/actions";
-import {
-  SchoolAssistantCombobox,
+  SickDayVertretung,
   type SchoolAssistantOption,
 } from "@/features/children";
 import type { ChildAbsentWorkBookedFlag, ProblemFlag } from "../schemas";
@@ -154,7 +149,7 @@ function SeverityBadge({ kind }: { kind: KrankheitFlag["kind"] }) {
         }
       : kind === "SUBSTITUTE_ALSO_SICK"
         ? {
-            label: "Vertreter krank",
+            label: "Vertretung krank",
             classes:
               "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30",
           }
@@ -213,8 +208,8 @@ function FlagHint({ flag, past }: { flag: KrankheitFlag; past: boolean }) {
       return (
         <>
           Vertretung für <strong>{flag.replacedName}</strong> durch{" "}
-          <strong>{flag.substituteName}</strong>, der/die selbst am gleichen Tag
-          krank {past ? "war" : "ist"}.
+          <strong>{flag.substituteName}</strong> – {flag.substituteName}{" "}
+          {past ? "war" : "ist"} an diesem Tag selbst krank gemeldet.
         </>
       );
     case "CHILD_ABSENT_BUT_WORK_BOOKED":
@@ -250,66 +245,30 @@ function QuickAction({
   flag: KrankheitFlag;
   schoolAssistantOptions: SchoolAssistantOption[];
 }) {
+  // The calendar's Vertretung card (decided by the developer 2026-12-24).
   if (flag.kind === "SB_SICK_NO_SUBSTITUTE") {
-    const { open } = flag;
-    // Partly covered already: only the times still open, one Vertretung each.
-    const times = open
-      ? open.map((s) => ({ startTime: s.start, endTime: s.end }))
-      : [{}];
     return (
       <VertretungQuickAction
         title="Vertretung eintragen"
+        childId={flag.childId}
         childName={flag.childName}
         date={flag.date}
-        hint={
-          open
-            ? `Für die noch offene Zeit von ${flag.sbName}: ${open
-                .map((s) => `${s.start}–${s.end}`)
-                .join(", ")} Uhr.`
-            : `Für die ganze Zeit von ${flag.sbName}.`
-        }
-        success="Vertretung eingetragen."
-        schoolAssistantOptions={schoolAssistantOptions.filter(
-          (o) => o.id !== flag.sbProfileId,
-        )}
-        save={async (substituteProfileId) => {
-          for (const time of times) {
-            await runAction(
-              createVertretungAction({
-                childId: flag.childId,
-                date: flag.date,
-                replacedProfileId: flag.sbProfileId,
-                substituteProfileId,
-                ...time,
-              }),
-            );
-          }
-        }}
+        replacedProfileId={flag.sbProfileId}
+        schoolAssistantOptions={schoolAssistantOptions}
       />
     );
   }
   if (flag.kind === "SUBSTITUTE_ALSO_SICK") {
     // The Vertretung exists already: someone else takes it over.
-    const { vertretungId, startTime, endTime } = flag;
     return (
       <VertretungQuickAction
         title="Vertretung ändern"
+        childId={flag.childId}
         childName={flag.childName}
         date={flag.date}
-        hint={`Statt ${flag.substituteName} für ${flag.replacedName}.`}
-        success="Vertretung geändert."
-        schoolAssistantOptions={schoolAssistantOptions.filter(
-          (o) => o.id !== flag.replacedProfileId,
-        )}
-        save={(substituteProfileId) =>
-          runAction(
-            updateVertretungAction(vertretungId, {
-              substituteProfileId,
-              startTime,
-              endTime,
-            }),
-          )
-        }
+        replacedProfileId={flag.replacedProfileId}
+        vertretungId={flag.vertretungId}
+        schoolAssistantOptions={schoolAssistantOptions}
       />
     );
   }
@@ -321,50 +280,26 @@ function QuickAction({
 
 function VertretungQuickAction({
   title,
-  hint,
-  success,
+  childId,
   childName,
   date,
+  replacedProfileId,
+  vertretungId,
   schoolAssistantOptions,
-  save,
 }: {
   title: string;
-  hint: string;
-  success: string;
+  childId: string;
   childName: string;
   date: string;
+  replacedProfileId: string;
+  vertretungId?: string;
   schoolAssistantOptions: SchoolAssistantOption[];
-  save: (substituteProfileId: string) => Promise<unknown>;
 }) {
   const [open, setOpen] = useState(false);
-  const [substituteProfileId, setSubstituteProfileId] = useState<string | null>(
-    null,
-  );
-  const [pending, startTransition] = useTransition();
-
-  const handleSave = () => {
-    if (!substituteProfileId) return;
-    startTransition(async () => {
-      try {
-        await save(substituteProfileId);
-        toast.success(success);
-        setOpen(false);
-        setSubstituteProfileId(null);
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
-        );
-      }
-    });
-  };
-
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setSubstituteProfileId(null);
-      }}
+      onOpenChange={setOpen}
     >
       <PopoverTrigger asChild>
         <Button
@@ -376,38 +311,24 @@ function VertretungQuickAction({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-72 p-3"
+        className="w-80 p-3"
       >
-        <div className="flex flex-col gap-2 text-sm">
-          <div>
-            <div className="text-xs font-medium">{title}</div>
-            {/* Whom and which day "Anlegen" books, as the row may have moved
-                when the page loaded its data again. */}
-            <div className="text-xs text-muted-foreground">
-              {childName}, {formatDayWithWeekday(date)}
-            </div>
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs text-muted-foreground">Vertreter</Label>
-            <SchoolAssistantCombobox
-              options={schoolAssistantOptions}
-              value={substituteProfileId}
-              onChange={setSubstituteProfileId}
-              placeholder="Wer springt ein?"
-            />
-          </div>
-          <p className="text-[11px] text-muted-foreground">{hint}</p>
-          <div className="flex justify-end gap-2 pt-1">
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleSave}
-              disabled={!substituteProfileId || pending}
-            >
-              {pending ? "Speichert…" : "Speichern"}
-            </Button>
-          </div>
+        {/* Whom and which day it books, as the row may have moved when the
+            page loaded its data again. */}
+        <div className="mb-2 text-xs text-muted-foreground">
+          {childName}, {formatDayWithWeekday(date)}
         </div>
+        {open ? (
+          <SickDayVertretung
+            childId={childId}
+            date={date}
+            replacedProfileId={replacedProfileId}
+            vertretungId={vertretungId}
+            schoolAssistantOptions={schoolAssistantOptions}
+            onDone={() => setOpen(false)}
+            onCancel={() => setOpen(false)}
+          />
+        ) : null}
       </PopoverContent>
     </Popover>
   );

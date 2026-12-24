@@ -45,6 +45,11 @@ export type SchoolAssistantOption = {
    * the groups follow in the order of the options.
    */
   group?: string;
+  /**
+   * Listed, but can't be chosen, by pointer or keyboard: for example
+   * someone reported sick that day ("Krank gemeldet").
+   */
+  disabled?: boolean;
 };
 
 /** The options by `group`, in the order of their first option. */
@@ -159,7 +164,7 @@ export function SchoolAssistantCombobox({
                       key={o.id}
                       value={o.name}
                       keywords={o.hint ? [o.hint] : undefined}
-                      disabled={invited}
+                      disabled={invited || o.disabled}
                       onSelect={() => {
                         // The person already chosen again: a required field
                         // keeps them, another one clears.

@@ -48,6 +48,20 @@ export async function listSickDaysForUsers(
 }
 
 /**
+ * The accounts with a live sick report on a date (UTC midnight), each once:
+ * ids only, never the entry's note.
+ */
+export async function listSickUserIdsOnDate(date: Date): Promise<string[]> {
+  const rows = await prisma.event.findMany({
+    where: { type: EventType.SICK, date, deleted: false },
+    select: { userId: true },
+    distinct: ["userId"],
+    orderBy: { userId: "asc" },
+  });
+  return rows.map((r) => r.userId);
+}
+
+/**
  * The user's live entries from `start` up to `endExclusive`: the entries the
  * start page loads, and the hand-over dialog counts for a month. The
  * hand-over compares the month's with what the dialog counted

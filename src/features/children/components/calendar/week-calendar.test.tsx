@@ -106,6 +106,7 @@ const actions = vi.hoisted(() => ({
   saveWeeklyPlanAction: vi.fn<() => Promise<Ok>>(),
   listPlanVersionsFromAction: vi.fn<() => Promise<ActionResult<string[]>>>(),
   listBusyTimesAction: vi.fn(),
+  listSickSchoolAssistantsAction: vi.fn(),
   createSickDayAsAdminAction: vi.fn(),
   listSickDaysForSchoolAssistantAction: vi.fn(),
 }));
@@ -412,6 +413,10 @@ beforeEach(() => {
     }
   }
   actions.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
+  actions.listSickSchoolAssistantsAction.mockResolvedValue({
+    ok: true,
+    data: [],
+  });
 });
 
 afterEach(() => {

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import {
   getChildDayAction,
   listBusyTimesAction,
+  listSickSchoolAssistantsAction,
 } from "@/features/children/actions";
 import type {
   BusyTime,
@@ -36,7 +37,9 @@ import { describeAdminOnly } from "./fixtures/children-admin";
 // - getChildDayAction: one date of a child's plan (Stundenplan, Zuweisungen,
 //   Vertretungen, sick reports), what the calendar needs to place a
 //   Zuweisung or Vertretung there.
-// Both are admin-only and read only what the screen shows.
+// - listSickSchoolAssistantsAction: who is reported sick on a date, so "Wer
+//   springt ein?" can offer them last and disabled.
+// All are admin-only and read only what the screen shows.
 
 const MONDAY = "2026-11-23";
 const MONDAY_AFTER = "2026-11-30";
@@ -176,6 +179,42 @@ async function dayFixture() {
 }
 type DayFixture = Awaited<ReturnType<typeof dayFixture>>;
 
+/** A sick report (a live SICK entry) of `userId` on `date`. */
+const reportSick = (userId: string, date: string, deleted = false) =>
+  createEntry({
+    userId,
+    date,
+    type: EventType.SICK,
+    startTime: null,
+    endTime: null,
+    deleted,
+  });
+
+/**
+ * Who is reported sick when: Lea and Jonas on MONDAY, Mia on TUESDAY, Paul
+ * withdrew his for MONDAY, Ben worked on MONDAY, and an admin without a
+ * Schulbegleiter profile reported sick on MONDAY.
+ */
+async function sickFixture() {
+  const [lea, jonas, mia, paul, ben] = [
+    await createSchoolAssistant(),
+    await createSchoolAssistant(),
+    await createSchoolAssistant(),
+    await createSchoolAssistant(),
+    await createSchoolAssistant(),
+  ];
+  const child = await createChild();
+  await reportSick(lea.user.id, MONDAY);
+  await reportSick(jonas.user.id, MONDAY);
+  await reportSick(mia.user.id, TUESDAY);
+  await reportSick(paul.user.id, MONDAY, true);
+  await createEntry({ userId: ben.user.id, date: MONDAY, childId: child.id });
+  const admin = await createUser(Role.ADMIN);
+  await reportSick(admin.id, MONDAY);
+  return { lea, jonas, mia, paul, ben };
+}
+type SickFixture = Awaited<ReturnType<typeof sickFixture>>;
+
 /** The Zuweisung windows of a day, as [name, start, end, source]. */
 const windows = (list: SerializedChildDay["assignments"]) =>
   list
@@ -221,6 +260,48 @@ describeDb("children: the reads behind tap-to-place", () => {
       },
     },
   ]);
+
+  describeAdminOnly<SickFixture>(sickFixture, (f) => f.lea.user, [
+    {
+      name: "listSickSchoolAssistantsAction",
+      readOnly: true,
+      call: () => listSickSchoolAssistantsAction(MONDAY),
+      outcome: async (f, data) => {
+        expect(data).toEqual([f.lea.profile.id, f.jonas.profile.id].sort());
+      },
+    },
+  ]);
+
+  describeInEachTimeZone("listSickSchoolAssistantsAction", () => {
+    it("gives the profile ids of those with a live sick report that date, the same to every admin", async () => {
+      const f = await sickFixture();
+      const expected = [f.lea.profile.id, f.jonas.profile.id].sort();
+
+      actAs(await createUser(Role.ADMIN));
+      const first = ok(await listSickSchoolAssistantsAction(MONDAY));
+      actAs(await createUser(Role.OWNER));
+      const second = ok(await listSickSchoolAssistantsAction(MONDAY));
+
+      // Ids only: no reason, no note, no name.
+      expect(first).toEqual(expected);
+      expect(second).toEqual(expected);
+      expect(ok(await listSickSchoolAssistantsAction(TUESDAY))).toEqual([
+        f.mia.profile.id,
+      ]);
+      expect(ok(await listSickSchoolAssistantsAction(MONDAY_AFTER))).toEqual(
+        [],
+      );
+    });
+
+    it("refuses a date that does not exist", async () => {
+      actAs(await createUser(Role.ADMIN));
+
+      expect(await listSickSchoolAssistantsAction("2026-02-30")).toEqual({
+        ok: false,
+        error: "Ungültiges Datum.",
+      });
+    });
+  });
 
   describeInEachTimeZone("listBusyTimesAction", () => {
     beforeEach(async () => {

@@ -31,6 +31,19 @@ export async function findProfileById(id: string) {
   });
 }
 
+/** The profile ids of these accounts, of those that have a profile. */
+export async function findProfileIdsByUserIds(
+  userIds: string[],
+): Promise<string[]> {
+  if (userIds.length === 0) return [];
+  const rows = await prisma.schoolAssistantProfile.findMany({
+    where: { userId: { in: userIds } },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  return rows.map((r) => r.id);
+}
+
 export async function findProfileByEmail(email: string) {
   return prisma.schoolAssistantProfile.findUnique({
     where: { email },

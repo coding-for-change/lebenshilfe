@@ -77,6 +77,7 @@ const planning = vi.hoisted(() => ({
       ) => Promise<ActionResult<SerializedChildDay>>
     >(),
   listBusyTimesAction: vi.fn(),
+  listSickSchoolAssistantsAction: vi.fn(),
   createVertretungAction: vi.fn(),
   createSickDayAsAdminAction: vi.fn(),
   listSickDaysForSchoolAssistantAction: vi.fn(),
@@ -287,6 +288,10 @@ beforeEach(() => {
     data: childDay(childId, childId === "tom" ? "Tom Berg" : "Lena Fischer"),
   }));
   planning.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
+  planning.listSickSchoolAssistantsAction.mockResolvedValue({
+    ok: true,
+    data: [],
+  });
   for (const a of [
     planning.createVertretungAction,
     planning.createSickDayAsAdminAction,

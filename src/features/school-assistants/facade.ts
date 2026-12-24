@@ -22,6 +22,7 @@ import {
   findDeletionImpact,
   findProfileByEmail,
   findProfileById,
+  findProfileIdsByUserIds,
   findProfileForDataExport,
   findProfileForUpdate,
   linkUserToProfileByEmail,
@@ -141,6 +142,11 @@ export const SchoolAssistantsFacade = {
 
   async getByEmail(email: string) {
     return findProfileByEmail(email);
+  },
+
+  /** The Schulbegleiter profiles of these accounts: ids only. */
+  async listProfileIdsOfUsers(userIds: string[]): Promise<string[]> {
+    return findProfileIdsByUserIds(userIds);
   },
 
   async create(input: CreateSchoolAssistantInput) {

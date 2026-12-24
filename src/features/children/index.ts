@@ -27,6 +27,7 @@ export { SchoolAssistantAssignmentForm } from "./components/calendar/school-assi
 export { SchoolAssistantWeeklyPlanDialog } from "./components/calendar/school-assistant-weekly-plan-dialog";
 export { SchoolAssistantGhostPanel } from "./components/calendar/add-back-assignment";
 export { useDeleteEntry } from "./components/calendar/use-delete-entry";
+export { SickDayVertretung } from "./components/calendar/sick-day-vertretung";
 export {
   PlacingColumnLayer,
   PlacingList,

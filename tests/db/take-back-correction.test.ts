@@ -253,6 +253,13 @@ describeDb("taking back a correction", () => {
       [original.id]: [false, true, NOVEMBER],
       [correction.id]: [true, false, null],
     });
+    // Only the correction is an open one: its delete question warns that
+    // the original stays withdrawn.
+    expect(
+      Object.fromEntries(
+        (await novemberHistory()).map((e) => [e.id, e.isOpenCorrection]),
+      ),
+    ).toEqual({ [original.id]: false, [correction.id]: true });
     const replaced = await row(original.id);
     expect(replaced.deleted).toBe(true);
     const before = (await auditRecords()).at(-1)!.id;

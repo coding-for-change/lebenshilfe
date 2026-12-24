@@ -221,6 +221,11 @@ export const listWorkEventsForChildAction = serverAction(
         signed: !!e.signatureKey,
         signatureBase64: signaturesByEventId.get(e.id) ?? null,
         canTakeBackCorrection: takeBacks.corrections.has(e.id),
+        // An admin's correction that waits for the Schulbegleiter's
+        // signature (isOpenCorrection's rule). Deleting it leaves the signed
+        // entry it replaced withdrawn, and the delete question says so.
+        isOpenCorrection:
+          !e.deleted && !e.signatureKey && e.replacesEventId !== null,
         // A deleted, signed entry whose correction can be taken back: taking
         // it back brings this entry back with its signature.
         hasCorrectionToTakeBack: takeBacks.originals.has(e.id),

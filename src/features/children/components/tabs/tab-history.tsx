@@ -197,6 +197,35 @@ function canTakeBack(e: WorkEvent) {
 const TAKE_BACK_LABEL = "Korrektur zurücknehmen";
 
 /**
+ * The question before a delete. It names whose entry it is, the day and the
+ * time, so the admin sees which of two similar rows goes, and what a restore
+ * would bring back: a signed work or indirect entry comes back without its
+ * signature. Deleting an open correction leaves the signed entry it replaced
+ * withdrawn, which then comes back only without its signature too; where
+ * "Korrektur zurücknehmen" would bring it back signed, the question says so,
+ * like the admin's list of a Schulbegleiter's sick days.
+ */
+function deleteQuestion(e: WorkEvent): RestoreQuestion {
+  const when = formatEntryDayAndTime(e.date, e.startTime, e.endTime);
+  if (e.isOpenCorrection) {
+    const takeBack = canTakeBack(e)
+      ? ` Soll er mit seiner Unterschrift wieder gelten, nehmen Sie die Korrektur stattdessen zurück („${TAKE_BACK_LABEL}“).`
+      : "";
+    return {
+      title: "Korrektur löschen?",
+      description: `Korrektur von ${e.userName} am ${when} löschen? Der ursprüngliche, unterschriebene Eintrag bleibt dabei zurückgezogen und lässt sich danach nur ohne Unterschrift wiederherstellen.${takeBack}`,
+    };
+  }
+  const restore = losesSignatureOnRestore(e)
+    ? "Er lässt sich hier wiederherstellen, kommt dann aber ohne Unterschrift zurück und muss erneut unterschrieben werden."
+    : "Er lässt sich hier wiederherstellen.";
+  return {
+    title: "Eintrag löschen?",
+    description: `Eintrag von ${e.userName} am ${when} löschen? ${restore}`,
+  };
+}
+
+/**
  * A question before a change, asked in the app's own dialog (ConfirmDialog),
  * never the browser's box.
  */
@@ -441,12 +470,9 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     setDialogOpen(true);
   };
 
-  // The question names whose entry it is, the day and the time, so the admin
-  // sees which of two similar rows goes.
   const handleDelete = (e: WorkEvent) =>
     ask({
-      title: "Eintrag löschen?",
-      description: `Eintrag von ${e.userName} am ${formatEntryDayAndTime(e.date, e.startTime, e.endTime)} löschen? Er lässt sich hier wiederherstellen.`,
+      ...deleteQuestion(e),
       confirmLabel: "Löschen",
       variant: "destructive",
       run: async () => {

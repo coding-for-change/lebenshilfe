@@ -126,6 +126,7 @@ function deletedEntry(overrides: Partial<HistoryEvent>): HistoryEvent {
     signed: false,
     signatureBase64: null,
     canTakeBackCorrection: false,
+    isOpenCorrection: false,
     hasCorrectionToTakeBack: false,
     correctionToTakeBackMonth: null,
     ...overrides,
@@ -266,8 +267,9 @@ describe("TabHistory: deleting an entry", () => {
   it("asks in the app's own dialog, then deletes and loads the history again", async () => {
     const question = await askToDelete();
 
+    // Signed: a restore brings it back without its signature.
     expect(questionText(question)).toBe(
-      "Eintrag von Sam Muster am Mo 02.11.2026, 08:00–12:00 löschen? Er lässt sich hier wiederherstellen.",
+      "Eintrag von Sam Muster am Mo 02.11.2026, 08:00–12:00 löschen? Er lässt sich hier wiederherstellen, kommt dann aber ohne Unterschrift zurück und muss erneut unterschrieben werden.",
     );
     expect(deleteEntry).not.toHaveBeenCalled();
     await answer(userEvent, question, "Löschen");
@@ -301,6 +303,44 @@ describe("TabHistory: deleting an entry", () => {
     );
     await answer(userEvent, question, "Löschen");
     await waitFor(() => expect(deleteEntry).toHaveBeenCalledWith("tuesday"));
+  });
+
+  it("says that deleting an open correction leaves the signed original withdrawn, and points to the take-back", async () => {
+    showHistory([
+      liveEntry({
+        id: "correction",
+        endTime: "13:00",
+        isOpenCorrection: true,
+        canTakeBackCorrection: true,
+      }),
+    ]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Eintrag löschen" }),
+    );
+    const question = await findQuestion("Korrektur löschen?");
+
+    expect(questionText(question)).toBe(
+      "Korrektur von Sam Muster am Mo 02.11.2026, 08:00–13:00 löschen? Der ursprüngliche, unterschriebene Eintrag bleibt dabei zurückgezogen und lässt sich danach nur ohne Unterschrift wiederherstellen. Soll er mit seiner Unterschrift wieder gelten, nehmen Sie die Korrektur stattdessen zurück („Korrektur zurücknehmen“).",
+    );
+    await answer(userEvent, question, "Löschen");
+    await waitFor(() => expect(deleteEntry).toHaveBeenCalledWith("correction"));
+  });
+
+  it("warns without the take-back on an open correction that can't be taken back", async () => {
+    showHistory([
+      liveEntry({
+        endTime: "13:00",
+        isOpenCorrection: true,
+        canTakeBackCorrection: false,
+      }),
+    ]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Eintrag löschen" }),
+    );
+
+    expect(questionText(await findQuestion("Korrektur löschen?"))).toBe(
+      "Korrektur von Sam Muster am Mo 02.11.2026, 08:00–13:00 löschen? Der ursprüngliche, unterschriebene Eintrag bleibt dabei zurückgezogen und lässt sich danach nur ohne Unterschrift wiederherstellen.",
+    );
   });
 
   it("names no time for an entry without one", async () => {

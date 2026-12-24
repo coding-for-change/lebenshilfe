@@ -14,17 +14,23 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { toast } from "sonner";
 import {
   formatDateLong,
   formatDuration,
   formatMinutes,
   isSameUtcDay,
+  parseIsoDate,
   relativeLabel,
   timeToMinutes,
   type IsoDate,
 } from "@/lib/dates";
-import { formatDate } from "@/lib/utils";
+import {
+  formatDate,
+  formatDateWithWeekday,
+  formatEntryDayAndTime,
+} from "@/lib/utils";
 import { WeekStrip } from "./week-strip";
 import { deleteEventAction } from "../actions";
 import { cancelChildSickAction } from "@/features/children/actions";
@@ -52,6 +58,13 @@ import { TimesToCheckBadge } from "./times-to-check-badge";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
+};
+
+/** The question before a delete: what goes, and the delete itself. */
+type DeleteQuestion = {
+  title: string;
+  description: string;
+  run: () => Promise<void>;
 };
 
 type Props = {
@@ -112,6 +125,16 @@ export function TabDay({
   const [busyId, setBusyId] = useState<string | null>(null);
   // The correction whose "Ablehnen" asks first (RejectCorrectionDialog).
   const [askingRejectId, setAskingRejectId] = useState<string | null>(null);
+  // Every "Löschen" asks first. The question stays set while the dialog
+  // closes, so its text does not vanish during the fade.
+  const [deleteQuestion, setDeleteQuestion] = useState<DeleteQuestion | null>(
+    null,
+  );
+  const [askingDelete, setAskingDelete] = useState(false);
+  const askToDelete = (question: DeleteQuestion) => {
+    setDeleteQuestion(question);
+    setAskingDelete(true);
+  };
 
   const dayEvents = useMemo(
     () => events.filter((e) => isSameUtcDay(e.date, selectedDate)),
@@ -254,29 +277,65 @@ export function TabDay({
     [pendingIndirectRequests, selectedDateIso],
   );
 
-  const handleDeleteRequest = async (id: string) => {
+  // A delete the Schulbegleiter has confirmed. A refusal shows its message
+  // and throws, so the question stays open (ConfirmDialog).
+  const runDelete = async (
+    id: string,
+    remove: () => Promise<unknown>,
+    done: string,
+  ) => {
     setBusyId(id);
     try {
-      await runAction(deleteOwnVertretungRequestAction(id));
-      toast.success("Antrag gelöscht.");
+      await remove();
+      toast.success(done);
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Löschen fehlgeschlagen.");
+      throw e;
     } finally {
       setBusyId(null);
     }
   };
 
-  const handleDeleteVertretung = async (sbRequestId: string) => {
-    setBusyId(sbRequestId);
-    try {
-      await runAction(deleteOwnVertretungAction(sbRequestId));
-      toast.success("Vertretung gelöscht.");
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Löschen fehlgeschlagen.");
-    } finally {
-      setBusyId(null);
-    }
-  };
+  // "Mo 14.12.2026, 08:00–12:00": the selected day, and the times if given.
+  const dayAndTime = (startTime?: string | null, endTime?: string | null) =>
+    formatEntryDayAndTime(parseIsoDate(selectedDateIso), startTime, endTime);
+
+  // A request by a typed name, Vertretung or indirect: the question names
+  // the name as typed, in quotes.
+  const handleDeleteRequest = (
+    req: PendingVertretungRequestItem | PendingIndirectRequestItem,
+    what: "Vertretung" | "Indirekte Leistung",
+  ) =>
+    askToDelete({
+      title: `${what} löschen?`,
+      description: `${what} bei „${req.childNameText}“ am ${dayAndTime(req.startTime, req.endTime)} löschen?`,
+      run: () =>
+        runDelete(
+          req.id,
+          () => runAction(deleteOwnVertretungRequestAction(req.id)),
+          "Antrag gelöscht.",
+        ),
+    });
+
+  const handleDeleteVertretung = (g: {
+    sbRequestId: string;
+    childName: string;
+    timeBlocks: { startTime: string; endTime: string }[];
+  }) =>
+    askToDelete({
+      title: "Vertretung löschen?",
+      description: `Vertretung bei ${g.childName} am ${formatDateWithWeekday(
+        parseIsoDate(selectedDateIso),
+      )}, ${g.timeBlocks
+        .map((b) => `${b.startTime}–${b.endTime}`)
+        .join(", ")} löschen?`,
+      run: () =>
+        runDelete(
+          g.sbRequestId,
+          () => runAction(deleteOwnVertretungAction(g.sbRequestId)),
+          "Vertretung gelöscht.",
+        ),
+    });
 
   const sickEvent = dayEvents.find((e) => e.type === "SICK");
   const workEvents = dayEvents.filter(
@@ -314,16 +373,35 @@ export function TabDay({
   const totalMinutes = ownTotals(workEvents).totalMinutes;
   const totalDuration = totalMinutes > 0 ? formatMinutes(totalMinutes) : null;
 
-  const handleDelete = async (id: string) => {
-    setBusyId(id);
-    try {
-      await runAction(deleteEventAction(id));
-      toast.success("Eintrag gelöscht.");
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Löschen fehlgeschlagen.");
-    } finally {
-      setBusyId(null);
-    }
+  // The Schulbegleiter's own entry: a sick day, work or indirect work. The
+  // question names the child, the day and the time.
+  const handleDelete = (ev: EventWithChild) => {
+    const childName = ev.child
+      ? `${ev.child.firstName} ${ev.child.lastName}`
+      : null;
+    const [title, description] = match(ev.type)
+      .with("SICK", () => [
+        "Krankheitstag löschen?",
+        `Krankheitstag am ${dayAndTime()} löschen?`,
+      ])
+      .with("INDIRECT", () => [
+        "Indirekte Leistung löschen?",
+        `Indirekte Leistung${childName ? ` bei ${childName}` : ""} am ${dayAndTime(ev.startTime, ev.endTime)} löschen?`,
+      ])
+      .otherwise(() => [
+        "Eintrag löschen?",
+        `Eintrag${childName ? ` bei ${childName}` : ""} am ${dayAndTime(ev.startTime, ev.endTime)} löschen?`,
+      ]);
+    askToDelete({
+      title,
+      description,
+      run: () =>
+        runDelete(
+          ev.id,
+          () => runAction(deleteEventAction(ev.id)),
+          "Eintrag gelöscht.",
+        ),
+    });
   };
 
   // "Ablehnen" (#414): an admin's correction is not deleted but rejected, so
@@ -565,7 +643,12 @@ export function TabDay({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => handleDeleteVertretung(g.sbRequestId!)}
+                  onClick={() =>
+                    handleDeleteVertretung({
+                      ...g,
+                      sbRequestId: g.sbRequestId!,
+                    })
+                  }
                   disabled={busyId === g.sbRequestId}
                   className="text-muted-foreground"
                 >
@@ -598,7 +681,7 @@ export function TabDay({
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => handleDeleteRequest(req.id)}
+                onClick={() => handleDeleteRequest(req, "Vertretung")}
                 disabled={busyId === req.id}
                 className="text-muted-foreground"
               >
@@ -631,7 +714,7 @@ export function TabDay({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => handleDeleteRequest(req.id)}
+              onClick={() => handleDeleteRequest(req, "Indirekte Leistung")}
               disabled={busyId === req.id}
               className="text-muted-foreground"
             >
@@ -680,7 +763,7 @@ export function TabDay({
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => handleDelete(sickEvent.id)}
+                  onClick={() => handleDelete(sickEvent)}
                   disabled={busyId === sickEvent.id}
                 >
                   Löschen
@@ -806,7 +889,7 @@ export function TabDay({
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => handleDelete(ev.id)}
+                          onClick={() => handleDelete(ev)}
                           disabled={busyId === ev.id}
                           className="shrink-0"
                         >
@@ -860,6 +943,17 @@ export function TabDay({
         correctionId={askingRejectId}
         onClose={() => setAskingRejectId(null)}
         onBusyChange={setBusyId}
+      />
+      <ConfirmDialog
+        open={askingDelete}
+        onOpenChange={setAskingDelete}
+        title={deleteQuestion?.title ?? ""}
+        description={deleteQuestion?.description}
+        confirmLabel="Löschen"
+        variant="destructive"
+        onConfirm={async () => {
+          await deleteQuestion?.run();
+        }}
       />
     </div>
   );

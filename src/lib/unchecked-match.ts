@@ -54,7 +54,9 @@ export async function uncheckedVertretungMatchChildIds(
     select: { matchedChildId: true },
   });
   return new Set(
-    requests.flatMap((r) => (r.matchedChildId ? [r.matchedChildId] : [])),
+    requests
+      .map((r) => r.matchedChildId)
+      .filter((id): id is string => id !== null),
   );
 }
 

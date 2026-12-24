@@ -20,6 +20,8 @@ import type { AssignmentChangeInput } from "@/features/children";
 import type {
   PlanningChild,
   PlanningChildren,
+  SerializedAssignment,
+  SerializedChildDay,
 } from "@/features/children/serialize";
 import type { SerializedSchoolAssistantWeek } from "../../serialize";
 
@@ -67,6 +69,18 @@ const planning = vi.hoisted(() => ({
     >(),
   deleteWorkEventAsAdminAction:
     vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
+  getChildDayAction:
+    vi.fn<
+      (
+        childId: string,
+        date: string,
+      ) => Promise<ActionResult<SerializedChildDay>>
+    >(),
+  listBusyTimesAction: vi.fn(),
+  createVertretungAction: vi.fn(),
+  createSickDayAsAdminAction: vi.fn(),
+  listSickDaysForSchoolAssistantAction: vi.fn(),
+  saveAbsenceAction: vi.fn(),
 }));
 vi.mock("@/features/children/actions", () => planning);
 vi.mock("sonner", () => ({
@@ -165,6 +179,10 @@ function renderCalendar() {
     <SchoolAssistantCalendar
       profileId="sb-1"
       name="Anna Schmidt"
+      schoolAssistantOptions={[
+        { id: "sb-1", name: "Anna Schmidt" },
+        { id: "sb-2", name: "Ben Krause" },
+      ]}
     />,
   );
   return { user, container };
@@ -188,6 +206,44 @@ function toPlan(
       wd === 0 ? { lessons: LESSONS, windows } : { lessons: [], windows: [] },
     ),
     day: { lessons: LESSONS, windows, changed: false, holiday: false, ...day },
+  };
+}
+
+/** Anna's Zuweisung with a child, for the whole Stundenplan. */
+const annaWith = (childId: string): SerializedAssignment => ({
+  id: `a-anna-${childId}`,
+  profileId: "sb-1",
+  userId: "user-anna",
+  userName: "Anna Schmidt",
+  weekday: 0,
+  startTime: null,
+  endTime: null,
+  source: "plan",
+});
+
+/** A child's date as tap-to-place loads it: lessons 08–12 by default. */
+function childDay(
+  childId: string,
+  childName: string,
+  over: Partial<SerializedChildDay> = {},
+): SerializedChildDay {
+  return {
+    childId,
+    childName,
+    blocks: [{ id: `b-${childId}`, startTime: "08:00", endTime: "12:00" }],
+    weeklyBlocks: null,
+    hasPlan: true,
+    lessons: { day: LESSONS, weekly: LESSONS },
+    assignments: [],
+    weeklyAssignments: [],
+    vertretungen: [],
+    sickUserIds: [],
+    absent: false,
+    holiday: false,
+    ...over,
+    ...(over.assignments && !over.weeklyAssignments
+      ? { weeklyAssignments: over.assignments }
+      : {}),
   };
 }
 
@@ -227,6 +283,22 @@ beforeEach(() => {
   planning.changeAssignmentAction.mockResolvedValue({
     ok: true,
     data: { success: true, scheduleExtended: false },
+  });
+  planning.getChildDayAction.mockImplementation(async (childId) => ({
+    ok: true,
+    data: childDay(childId, childId === "tom" ? "Tom Berg" : "Lena Fischer"),
+  }));
+  planning.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
+  for (const a of [
+    planning.createVertretungAction,
+    planning.createSickDayAsAdminAction,
+    planning.saveAbsenceAction,
+  ]) {
+    a.mockResolvedValue({ ok: true, data: { success: true } });
+  }
+  planning.listSickDaysForSchoolAssistantAction.mockResolvedValue({
+    ok: true,
+    data: { sickDays: [], handedOverMonths: [] },
   });
   planning.listPlanVersionsFromAction.mockResolvedValue({
     ok: true,
@@ -885,123 +957,170 @@ describe("SchoolAssistantCalendar", () => {
       await user.click(await screen.findByRole("option", { name: child }));
     };
 
-    it("adds a Zuweisung, warns about two children at once, and loads the week again", async () => {
-      const { user, container } = renderCalendar();
-      const { desktop } = await views(container);
-
+    /** Opens "+" of a day, picks an entry and, for Zuweisung and Vertretung, a child. */
+    async function add(
+      user: ReturnType<typeof userEvent.setup>,
+      view: ReturnType<typeof within>,
+      dayName: string,
+      kind: string,
+      child?: string,
+    ) {
       await user.click(
-        desktop.getByRole("button", { name: "Zuweisung hinzufügen (Montag)" }),
-      );
-      const form = within(await screen.findByRole("dialog"));
-      await user.click(await form.findByRole("button", { name: "Anlegen" }));
-      expect(form.getByText("Bitte ein Kind wählen.")).toBeInTheDocument();
-      expect(form.queryByRole("status")).not.toBeInTheDocument();
-
-      await pick(user, form.getByRole("combobox"), "Tom Berg");
-      expect(form.getByRole("status")).toHaveTextContent(
-        "Gleichzeitig bei Lena Fischer und Tom Berg: 08:00–12:00",
-      );
-
-      await user.click(form.getByRole("button", { name: "Anlegen" }));
-      await waitFor(() =>
-        expect(planning.changeAssignmentAction).toHaveBeenCalledWith({
-          confirmed: undefined,
-          childId: "tom",
-          profileId: "sb-1",
-          date: MONDAY,
-          scope: "day",
-          blocks: [{ startTime: null, endTime: null }],
+        view.getByRole("button", {
+          name: `Zuweisung, Vertretung oder Krankheit hinzufügen (${dayName})`,
         }),
       );
-      await waitFor(() =>
-        expect(actions.getSchoolAssistantWeekAction).toHaveBeenCalledTimes(2),
+      await user.click(await screen.findByRole("button", { name: kind }));
+      if (!child) return;
+      await pick(user, await screen.findByRole("combobox"), child);
+      await user.click(screen.getByRole("button", { name: "Weiter" }));
+    }
+
+    it("offers the four entries of the child calendar's “+”", async () => {
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+      await user.click(
+        desktop.getByRole("button", {
+          name: "Zuweisung, Vertretung oder Krankheit hinzufügen (Montag)",
+        }),
       );
+      const menu = within(
+        await screen.findByRole("group", { name: "Hinzufügen" }),
+      );
+      expect(menu.getAllByRole("button").map((b) => b.textContent)).toEqual([
+        "Zuweisung",
+        "Vertretung",
+        "Schulbegleiter krank",
+        "Kind krank",
+      ]);
     });
 
-    // Lena is sick on Tuesday (absenceDates): "ja" for that day only would
-    // be refused on save, so the form says so up front.
-    it("says up front on the child's sick day that its Stundenplan can't change that day", async () => {
+    it("adds a Zuweisung by a tap on the child's Stundenplan, warns about two children at once, and loads the week again", async () => {
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
 
       await user.click(
         desktop.getByRole("button", {
-          name: "Zuweisung hinzufügen (Dienstag)",
+          name: "Zuweisung, Vertretung oder Krankheit hinzufügen (Montag)",
         }),
       );
-      const form = within(await screen.findByRole("dialog"));
-      await pick(user, await form.findByRole("combobox"), "Lena Fischer");
-      await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
-      fireEvent.change(form.getByLabelText("Von"), {
+      await user.click(
+        await screen.findByRole("button", { name: "Zuweisung" }),
+      );
+      await user.click(await screen.findByRole("button", { name: "Weiter" }));
+      expect(screen.getByText("Bitte ein Kind wählen.")).toBeInTheDocument();
+      await pick(user, screen.getByRole("combobox"), "Tom Berg");
+      await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Zuweisung für Anna Schmidt bei Tom Berg: Tippen Sie auf den Abschnitt im Stundenplan, für den sie gilt.",
+      );
+      expect(planning.getChildDayAction).toHaveBeenCalledWith("tom", MONDAY);
+      await user.click(
+        await desktop.findByRole("button", {
+          name: "Ohne Zuweisung 08:00–12:00: hier eintragen",
+        }),
+      );
+      const card = within(await screen.findByRole("dialog"));
+      expect(
+        card.getByText("Neue Zuweisung · Anna Schmidt"),
+      ).toBeInTheDocument();
+      expect(card.getByLabelText("Von")).toHaveValue("08:00");
+      expect(card.getByRole("status")).toHaveTextContent(
+        "Gleichzeitig bei Lena Fischer und Tom Berg: 08:00–12:00",
+      );
+
+      await user.click(card.getByRole("button", { name: "Anlegen" }));
+      await waitFor(() =>
+        expect(planning.changeAssignmentAction).toHaveBeenCalledWith(
+          expect.objectContaining({
+            childId: "tom",
+            profileId: "sb-1",
+            date: MONDAY,
+            scope: "day",
+            blocks: [{ startTime: "08:00", endTime: "12:00" }],
+          }),
+        ),
+      );
+      await waitFor(() =>
+        expect(actions.getSchoolAssistantWeekAction).toHaveBeenCalledTimes(2),
+      );
+      expect(
+        screen.queryByText(/Tippen Sie auf den Abschnitt/),
+      ).not.toBeInTheDocument();
+    });
+
+    // Lena is sick on Tuesday: nothing is planned, so nothing to tap; "Zeit
+    // eingeben" opens the times, and "ja" for that day only would be
+    // refused on save, so the form says so up front.
+    it("offers “Zeit eingeben” on the child's sick day, saying its Stundenplan can't change that day", async () => {
+      planning.getChildDayAction.mockResolvedValue({
+        ok: true,
+        data: childDay("lena", "Lena Fischer", {
+          absent: true,
+          blocks: [],
+          hasPlan: false,
+        }),
+      });
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+
+      await add(user, desktop, "Dienstag", "Zuweisung", "Lena Fischer");
+      await user.click(
+        await screen.findByRole("button", { name: "Zeit eingeben" }),
+      );
+      await user.click(screen.getByRole("checkbox", { name: /Ganzer Tag/ }));
+      fireEvent.change(screen.getByLabelText("Von"), {
         target: { value: "07:00" },
       });
 
       expect(
-        form.getByText(
+        screen.getByText(
           "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
         ),
       ).toBeInTheDocument();
       expect(
-        form.queryByRole("radio", { name: /^Ja, Stundenplan/ }),
+        screen.queryByRole("radio", { name: /^Ja, Stundenplan/ }),
       ).toBeNull();
     });
 
-    it("offers “ja” for a child who is not sick that day", async () => {
+    it("opens their own Zuweisung when they tap their own section, and offers “ja” beyond the Stundenplan", async () => {
+      planning.getChildDayAction.mockResolvedValue({
+        ok: true,
+        data: childDay("lena", "Lena Fischer", {
+          assignments: [annaWith("lena")],
+        }),
+      });
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
 
+      await add(user, desktop, "Montag", "Zuweisung", "Lena Fischer");
       await user.click(
-        desktop.getByRole("button", { name: "Zuweisung hinzufügen (Montag)" }),
+        await desktop.findByRole("button", {
+          name: "Zuweisung Anna Schmidt 08:00–12:00: hier eintragen",
+        }),
       );
-      const form = within(await screen.findByRole("dialog"));
-      await pick(user, await form.findByRole("combobox"), "Lena Fischer");
-      await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
-      fireEvent.change(form.getByLabelText("Von"), {
+      const card = within(await screen.findByRole("dialog"));
+      expect(
+        card.getByText("Zuweisung bearbeiten · Anna Schmidt"),
+      ).toBeInTheDocument();
+      await user.click(card.getByRole("checkbox", { name: /Ganzer Tag/ }));
+      fireEvent.change(card.getByLabelText("Von"), {
         target: { value: "07:00" },
       });
-
       expect(
-        form.getByRole("radio", { name: /^Ja, Stundenplan für diesen Tag/ }),
+        card.getByRole("radio", { name: /^Ja, Stundenplan für diesen Tag/ }),
       ).toBeInTheDocument();
-      expect(form.queryByText(/Kind krank – an diesem Tag/)).toBeNull();
     });
 
-    it("suggests the child's lessons as times", async () => {
-      planning.getPlanningChildrenAction.mockResolvedValue({
-        ok: true,
-        data: {
-          children: [
-            toPlan("tom", "Tom Berg", [], {
-              lessons: [
-                { start: "09:30", end: "11:00" },
-                { start: "11:15", end: "14:00" },
-              ],
-            }),
-          ],
-          later: [],
-        },
-      });
-      const { user, container } = renderCalendar();
-      const { desktop } = await views(container);
-      await user.click(
-        desktop.getByRole("button", { name: "Zuweisung hinzufügen (Montag)" }),
-      );
-      const form = within(await screen.findByRole("dialog"));
-      await pick(user, await form.findByRole("combobox"), "Tom Berg");
-
-      await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
-
-      expect(form.getByLabelText("Von")).toHaveValue("09:30");
-      expect(form.getByLabelText("Bis")).toHaveValue("14:00");
-    });
-
-    it("offers only children with lessons that day", async () => {
+    it("lists the children with lessons that day first, and none in the holidays", async () => {
       planning.getPlanningChildrenAction.mockResolvedValue({
         ok: true,
         data: {
           children: [
             toPlan("a", "Ohne Unterricht", [], { lessons: [] }),
             toPlan("b", "In Ferien", [], { holiday: true }),
+            toPlan("c", "Mit Unterricht", []),
           ],
           later: [],
         },
@@ -1009,13 +1128,131 @@ describe("SchoolAssistantCalendar", () => {
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
 
-      await user.click(
-        desktop.getByRole("button", { name: "Zuweisung hinzufügen (Montag)" }),
-      );
-
+      await add(user, desktop, "Montag", "Zuweisung");
+      await user.click(await screen.findByRole("combobox"));
       expect(
-        await screen.findByText("Kein Kind mit Stundenplan an diesem Tag."),
+        (await screen.findAllByRole("option")).map((o) => o.textContent),
+      ).toEqual(["Mit Unterricht", "Ohne Unterricht"]);
+      expect(
+        screen.getByText("Mit Stundenplan an diesem Tag"),
       ).toBeInTheDocument();
+    });
+
+    it("places a Vertretung by them on the absent person's section, and saves it", async () => {
+      planning.getChildDayAction.mockResolvedValue({
+        ok: true,
+        data: childDay("tom", "Tom Berg", {
+          assignments: [
+            {
+              id: "a-ben",
+              profileId: "sb-2",
+              userId: "user-ben",
+              userName: "Ben Krause",
+              weekday: 0,
+              startTime: null,
+              endTime: null,
+              source: "plan",
+            },
+          ],
+          sickUserIds: ["user-ben"],
+        }),
+      });
+      const { user, container } = renderCalendar();
+      const { mobile } = await views(container);
+      await user.click(mobile.getByRole("button", { name: /^Mo/ }));
+
+      await add(user, mobile, "Montag", "Vertretung", "Tom Berg");
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Vertretung durch Anna Schmidt bei Tom Berg: Tippen Sie auf den Abschnitt der Person, die ausfällt.",
+      );
+      await user.click(
+        await mobile.findByRole("button", {
+          name: "Schulbegleiter krank: Ben Krause 08:00–12:00: hier eintragen",
+        }),
+      );
+      expect(
+        await screen.findByText(
+          "Anna Schmidt vertritt Ben Krause · 08:00–12:00",
+        ),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      await waitFor(() =>
+        expect(planning.createVertretungAction).toHaveBeenCalledWith({
+          childId: "tom",
+          substituteProfileId: "sb-1",
+          replacedProfileId: "sb-2",
+          date: MONDAY,
+          startTime: "08:00",
+          endTime: "12:00",
+        }),
+      );
+    });
+
+    it("enters a Vertretung for them straight from their block, asking only who steps in", async () => {
+      planning.getChildDayAction.mockResolvedValue({
+        ok: true,
+        data: childDay("lena", "Lena Fischer", {
+          assignments: [annaWith("lena")],
+        }),
+      });
+      const { user, container } = renderCalendar();
+      const { mobile } = await views(container);
+      await user.click(mobile.getByRole("button", { name: /^Mo/ }));
+
+      await user.click(
+        mobile.getByRole("button", { name: "Vertretung eintragen" }),
+      );
+      expect(
+        await mobile.findByText(
+          (_, el) =>
+            el?.tagName === "P" &&
+            el.textContent === "Für Anna Schmidt · 08:00–12:00",
+        ),
+      ).toBeInTheDocument();
+      await pick(user, mobile.getByRole("combobox"), "Ben Krause");
+      await user.click(mobile.getByRole("button", { name: "Anlegen" }));
+
+      await waitFor(() =>
+        expect(planning.createVertretungAction).toHaveBeenCalledWith({
+          childId: "lena",
+          substituteProfileId: "sb-2",
+          replacedProfileId: "sb-1",
+          date: MONDAY,
+          startTime: "08:00",
+          endTime: "12:00",
+        }),
+      );
+    });
+
+    it("enters their own sick day for the date, without asking who", async () => {
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+      await add(user, desktop, "Montag", "Schulbegleiter krank");
+
+      expect(screen.queryByRole("combobox")).toBeNull();
+      await user.click(await screen.findByRole("button", { name: "Anlegen" }));
+      await waitFor(() =>
+        expect(planning.createSickDayAsAdminAction).toHaveBeenCalledWith({
+          profileId: "sb-1",
+          date: MONDAY,
+          note: null,
+        }),
+      );
+    });
+
+    it("asks which child is sick, and saves the child's sick day", async () => {
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+      await add(user, desktop, "Montag", "Kind krank");
+
+      await pick(user, await screen.findByRole("combobox"), "Tom Berg");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+      await waitFor(() =>
+        expect(planning.saveAbsenceAction).toHaveBeenCalledWith(
+          expect.objectContaining({ childId: "tom", date: MONDAY }),
+        ),
+      );
     });
 
     it("removes one of two windows and keeps the other, from the date on", async () => {
@@ -1111,38 +1348,6 @@ describe("SchoolAssistantCalendar", () => {
       ).toBeInTheDocument();
     });
 
-    it("goes back to the weekly schedule on a day without the child", async () => {
-      planning.getPlanningChildrenAction.mockResolvedValue({
-        ok: true,
-        data: {
-          children: [toPlan("lena", "Lena Fischer", [], { changed: true })],
-          later: [],
-        },
-      });
-      const { user, container } = renderCalendar();
-      const { mobile } = await views(container);
-
-      await user.click(
-        mobile.getByRole("button", {
-          name: "Zuweisung hinzufügen (Mittwoch)",
-        }),
-      );
-      const form = within(await screen.findByRole("dialog"));
-      await pick(user, await form.findByRole("combobox"), "Lena Fischer");
-      await user.click(
-        form.getByRole("button", { name: "Wieder den Wochenplan verwenden" }),
-      );
-
-      await waitFor(() =>
-        expect(planning.resetAssignmentDayAction).toHaveBeenCalledWith(
-          "lena",
-          "sb-1",
-          "2026-11-18",
-          undefined,
-        ),
-      );
-    });
-
     it("offers no change of a Vertretung", async () => {
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
@@ -1171,9 +1376,7 @@ describe("SchoolAssistantCalendar", () => {
         ok: false,
         error: "Nicht erreichbar.",
       });
-      await user.click(
-        desktop.getByRole("button", { name: "Zuweisung hinzufügen (Montag)" }),
-      );
+      await add(user, desktop, "Montag", "Zuweisung");
       expect(await screen.findByText("Nicht erreichbar.")).toBeInTheDocument();
     });
   });

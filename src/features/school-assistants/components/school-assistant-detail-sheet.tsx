@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { DataSubjectExportButton } from "@/features/data-subject-export";
+import type { SchoolAssistantOption } from "@/features/children";
 import { SchoolAssistantCalendar } from "./calendar/school-assistant-calendar";
 import type { SerializedProfile } from "../serialize";
 import { SchoolAssistantSickDays } from "./school-assistant-sick-days";
@@ -42,6 +43,8 @@ type Props = {
   workshops: WorkshopOption[];
   /** Show "Datenauskunft exportieren" (Hauptadmin only). */
   canExportData?: boolean;
+  /** Every Schulbegleiter, for "Wer springt ein?" in the calendar. */
+  schoolAssistantOptions?: SchoolAssistantOption[];
 };
 
 export function SchoolAssistantDetailSheet({
@@ -50,6 +53,7 @@ export function SchoolAssistantDetailSheet({
   onOpenChange,
   workshops,
   canExportData = false,
+  schoolAssistantOptions = [],
 }: Props) {
   const editor = useSchoolAssistantEditor(profile, workshops);
   const [askSave, setAskSave] = useState(false);
@@ -155,6 +159,7 @@ export function SchoolAssistantDetailSheet({
                   key={profile.id}
                   profileId={profile.id}
                   name={profile.name}
+                  schoolAssistantOptions={schoolAssistantOptions}
                 />
               </TabsContent>
               {/* Its buttons save the sick days on their own, not the

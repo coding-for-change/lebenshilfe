@@ -174,6 +174,8 @@ export function PlanBlockBox({
               dragOffset !== null && "cursor-grabbing",
             )}
             style={{ height: HEADER }}
+            // While placing, only the sections can be tapped.
+            disabled={context.placing?.date === context.isoDate}
             aria-label={`Stundenplan ${start}–${end}${alert ? ", Abweichung" : ""}`}
             title="Stundenplan – Details beim Anklicken, Verschieben durch Ziehen"
             onPointerDown={handlePointerDown}

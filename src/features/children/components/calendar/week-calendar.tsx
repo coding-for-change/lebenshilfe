@@ -56,6 +56,8 @@ import { buildChildDay, type ExtraBox, type PlanBox } from "../../child-day";
 import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
 import { DayQuickAddSection } from "./day-quick-add";
+import { ChildPlacementBanner } from "./child-placement";
+import type { PlaceStart, Placing } from "./placing";
 import { CalendarMobileView } from "./calendar-mobile-view";
 import { WeeklyPlanDialog } from "./weekly-plan-dialog";
 import {
@@ -145,6 +147,16 @@ export function KinderWeekCalendar({
   };
   const [drag, setDrag] = useState<DragState>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  // "+" → Zuweisung or Vertretung waits for a tap on that day's Stundenplan
+  // (decided 2026-12-24): the rest of the week is dimmed meanwhile.
+  const [placingStart, setPlacingStart] = useState<
+    (PlaceStart & { date: string }) | null
+  >(null);
+  const placing: Placing | undefined = placingStart
+    ? { ...placingStart, onDone: () => setPlacingStart(null) }
+    : undefined;
+  const startPlacing = (date: string) => (start: PlaceStart) =>
+    setPlacingStart({ ...start, date });
   const { ask, dialog: confirmDialog } = useConfirm();
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -392,19 +404,37 @@ export function KinderWeekCalendar({
       childName: childLabel,
       isoDate: date,
       lessons: formLessons(schedulePlans, dayPlans[weekday]),
+      hasPlan: hasStundenplan(dayPlans[weekday]),
+      blocks: dayPlans[weekday].blocks.map((b) => ({
+        start: b.startTime,
+        end: b.endTime,
+      })),
       assignments: assignmentsByWeekday.get(weekday) ?? [],
       weeklyAssignments: weeklyAssignmentsOn(assignmentSources, date),
       vertretungen: vertretungenByDate.get(date) ?? [],
+      sickUserIds: sickByDate.get(date),
       entries: dayViews[weekday].view.entries,
       schoolAssistantOptions,
+      placing,
       onChanged,
     };
   };
 
-  // Seven calendar days, not 7 × 24 hours: see week-utils.ts.
-  const goPrevWeek = () => setWeekStart((w) => addDays(w, -7));
-  const goNextWeek = () => setWeekStart((w) => addDays(w, 7));
-  const goToday = () => setWeekStart(currentWeekStart());
+  // Seven calendar days, not 7 × 24 hours: see week-utils.ts. Another week
+  // ends a placing: its day is no longer shown.
+  const goPrevWeek = () => {
+    setPlacingStart(null);
+    setWeekStart((w) => addDays(w, -7));
+  };
+  const goNextWeek = () => {
+    setPlacingStart(null);
+    setWeekStart((w) => addDays(w, 7));
+  };
+  const goToday = () => {
+    setPlacingStart(null);
+    setWeekStart(currentWeekStart());
+  };
+  const placingWeekday = placing ? weekDates.indexOf(placing.date) : -1;
 
   // Drag-to-create wiring on a per-day column.
   const handlePointerDown = useCallback(
@@ -498,6 +528,29 @@ export function KinderWeekCalendar({
         </p>
       ) : null}
 
+      {placing && placingWeekday >= 0 ? (
+        <div className="mb-3">
+          <ChildPlacementBanner
+            placing={placing}
+            sections={dayViews[placingWeekday].view.planBoxes.flatMap(
+              (p) => p.sections,
+            )}
+            unplaced={dayViews[placingWeekday].view.unplaced}
+            childId={childId}
+            childName={childLabel}
+            lessons={formLessons(schedulePlans, dayPlans[placingWeekday])}
+            assignments={assignmentsByWeekday.get(placingWeekday) ?? []}
+            weeklyAssignments={weeklyAssignmentsOn(
+              assignmentSources,
+              placing.date,
+            )}
+            schoolAssistantOptions={schoolAssistantOptions}
+            childSick={absencesByWeekday.has(placingWeekday)}
+            onChanged={onChanged}
+          />
+        </div>
+      ) : null}
+
       {/* Desktop: the 7-day drag-to-create grid. Hidden on phones, where the
           grid would be unreadable and drag fights page scroll. */}
       <div className="hidden flex-col gap-3 md:flex">
@@ -563,11 +616,13 @@ export function KinderWeekCalendar({
               return (
                 <div
                   key={label}
+                  inert={placing !== undefined && placing.date !== isoDate}
                   className={cn(
                     "flex min-w-0 flex-col items-center gap-1 border-l px-1.5 py-2 first:border-l-0",
                     isToday && "text-primary",
                     dayViews[weekday].view.tint &&
                       TINT_HEADER[dayViews[weekday].view.tint!],
+                    placing && placing.date !== isoDate && "opacity-40",
                   )}
                 >
                   <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -602,6 +657,8 @@ export function KinderWeekCalendar({
                       hasPlan={hasStundenplan(dayPlan)}
                       sickUserIds={sickByDate.get(isoDate)}
                       schoolAssistantOptions={schoolAssistantOptions}
+                      onPlace={startPlacing(isoDate)}
+                      placing={placing}
                       onChanged={onChanged}
                     />
                   )}
@@ -626,14 +683,19 @@ export function KinderWeekCalendar({
 
             {DAY_LABELS_DE.map((label, weekday) => {
               const dayView = dayViews[weekday];
+              const placingHere = placing?.date === weekDates[weekday];
               return (
                 <div
                   key={label}
+                  inert={placing !== undefined && !placingHere}
                   className={cn(
                     "relative border-l select-none",
                     dayView.view.tint && TINT_COLUMN[dayView.view.tint],
+                    placing && !placingHere && "opacity-40",
                   )}
                   onPointerDown={(e) => {
+                    // While placing, a tap goes to a section, not a new block.
+                    if (placing) return;
                     // Nothing is planned on sick days or in the holidays: the
                     // Stundenplan is hidden there, so it can't be changed.
                     const tint = dayView.view.tint;
@@ -657,27 +719,32 @@ export function KinderWeekCalendar({
                   ))}
 
                   {dayPlans[weekday].date === todayIso ? <NowLine /> : null}
-                  {dayView.view.scheduleGhosts.map((ghost) => (
-                    <ScheduleGhostBox
-                      key={`ghost-${ghost.key}`}
-                      ghost={ghost}
-                      onRestore={() =>
-                        addBackScheduleTime({
-                          childId,
-                          date: dayPlans[weekday].date,
-                          blocks: dayPlans[weekday].blocks,
-                          weeklyBlocks:
-                            weeklyBlocksOn(
-                              schedulePlans,
-                              dayPlans[weekday].date,
-                            ) ?? [],
-                          missing: ghost.missing,
-                          onChanged,
-                          ask,
-                        })
-                      }
-                    />
-                  ))}
+                  <div
+                    inert={placingHere}
+                    className={cn(placingHere && "opacity-30")}
+                  >
+                    {dayView.view.scheduleGhosts.map((ghost) => (
+                      <ScheduleGhostBox
+                        key={`ghost-${ghost.key}`}
+                        ghost={ghost}
+                        onRestore={() =>
+                          addBackScheduleTime({
+                            childId,
+                            date: dayPlans[weekday].date,
+                            blocks: dayPlans[weekday].blocks,
+                            weeklyBlocks:
+                              weeklyBlocksOn(
+                                schedulePlans,
+                                dayPlans[weekday].date,
+                              ) ?? [],
+                            missing: ghost.missing,
+                            onChanged,
+                            ask,
+                          })
+                        }
+                      />
+                    ))}
+                  </div>
                   {dayView.items.map(({ ev, plan, extra }) =>
                     plan ? (
                       <PlanBlockBox
@@ -702,18 +769,23 @@ export function KinderWeekCalendar({
                         onDelete={() => handleDeleteBlock(ev.id)}
                       />
                     ) : extra ? (
-                      <EntryOnlyBox
+                      <div
                         key={ev.id}
-                        ev={ev}
-                        start={extra.start}
-                        end={extra.end}
-                        entries={extra.entries}
-                        label={[
-                          ...new Set(extra.entries.map((e) => e.userName)),
-                        ].join(", ")}
-                        alert
-                        onDelete={deleteEntry}
-                      />
+                        inert={placingHere}
+                        className={cn(placingHere && "opacity-30")}
+                      >
+                        <EntryOnlyBox
+                          ev={ev}
+                          start={extra.start}
+                          end={extra.end}
+                          entries={extra.entries}
+                          label={[
+                            ...new Set(extra.entries.map((e) => e.userName)),
+                          ].join(", ")}
+                          alert
+                          onDelete={deleteEntry}
+                        />
+                      </div>
                     ) : null,
                   )}
 
@@ -815,6 +887,8 @@ export function KinderWeekCalendar({
           sickByDate={sickByDate}
           holidays={holidays}
           schoolAssistantOptions={schoolAssistantOptions}
+          placing={placing}
+          onPlace={(date, start) => setPlacingStart({ ...start, date })}
           onChanged={onChanged}
         />
       </div>

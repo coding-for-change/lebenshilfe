@@ -32,6 +32,7 @@ import {
   type PlanVersion,
 } from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
+import type { PlaceStart, Placing } from "./placing";
 import {
   PersonMissingLines,
   SickOpenLine,
@@ -103,6 +104,10 @@ type Props = {
   sickByDate: Map<string, Set<string>>;
   holidays: SerializedSchoolHoliday[];
   schoolAssistantOptions: SchoolAssistantOption[];
+  /** Tap-to-place in progress (the calendar shows its banner). */
+  placing?: Placing;
+  /** "+" → Zuweisung or Vertretung: start placing on that date. */
+  onPlace: (date: string, start: PlaceStart) => void;
   onChanged: () => void;
 };
 
@@ -134,6 +139,8 @@ export function CalendarMobileView({
   sickByDate,
   holidays,
   schoolAssistantOptions,
+  placing,
+  onPlace,
   onChanged,
 }: Props) {
   const todayIso = todayIsoBerlin();
@@ -190,7 +197,8 @@ export function CalendarMobileView({
       const dots: string[] = [];
       if (dayPlans[wd].blocks.length) dots.push("bg-sky-500");
       if (assignmentsByWeekday.get(wd)?.length) dots.push("bg-primary");
-      if (vertretungenByDate.get(iso)?.length) dots.push("bg-amber-500");
+      // The legend's colour of a Vertretung (decided 2026-12-24).
+      if (vertretungenByDate.get(iso)?.length) dots.push("bg-orange-500");
       if (absencesByWeekday.get(wd)) dots.push("bg-pink-500");
       out.push(dots);
     }
@@ -260,13 +268,19 @@ export function CalendarMobileView({
     childName,
     isoDate: selectedIso,
     lessons,
+    hasPlan: hasStundenplan(dayPlan),
+    blocks: dayPlan.blocks.map((b) => ({ start: b.startTime, end: b.endTime })),
     assignments: dayAssignments,
     weeklyAssignments,
     vertretungen: dayVertretungen,
+    sickUserIds: sickByDate.get(selectedIso),
     entries: childDay.entries,
     schoolAssistantOptions,
+    placing,
     onChanged,
   };
+  // While placing, only the day's sections (and chips) can be tapped.
+  const still = placing !== undefined;
   const { deleteEntry, dialog: entryDialog } = useDeleteEntry(onChanged);
 
   return (
@@ -274,7 +288,13 @@ export function CalendarMobileView({
       {confirmDialog}
       {entryDialog}
       {/* Week navigation */}
-      <div className="flex items-center justify-between gap-2">
+      <div
+        inert={still}
+        className={cn(
+          "flex items-center justify-between gap-2",
+          still && "opacity-40",
+        )}
+      >
         <Button
           variant="outline"
           size="icon"
@@ -306,7 +326,10 @@ export function CalendarMobileView({
       </div>
 
       {/* Week strip */}
-      <div className="grid grid-cols-7 gap-1">
+      <div
+        inert={still}
+        className={cn("grid grid-cols-7 gap-1", still && "opacity-40")}
+      >
         {DAY_SHORT_DE.map((label, wd) => {
           const iso = weekDates[wd];
           const isSelected = wd === selectedWeekday;
@@ -378,6 +401,8 @@ export function CalendarMobileView({
             hasPlan={hasStundenplan(dayPlan)}
             sickUserIds={sickByDate.get(selectedIso)}
             schoolAssistantOptions={schoolAssistantOptions}
+            onPlace={(start) => onPlace(selectedIso, start)}
+            placing={placing}
             onChanged={onChanged}
           />
         </section>
@@ -410,7 +435,9 @@ export function CalendarMobileView({
             variant="outline"
             // Nothing is planned on sick days or in the holidays (see the
             // note above), so the hidden Stundenplan can't be changed.
-            disabled={childDay.tint === "sick" || childDay.tint === "holiday"}
+            disabled={
+              still || childDay.tint === "sick" || childDay.tint === "holiday"
+            }
             onClick={() => setScheduleSheet({ mode: "create" })}
           >
             <Plus /> Block
@@ -419,7 +446,10 @@ export function CalendarMobileView({
         {/* The weekly Stundenplan where this date's leaves it out: faint,
             with "Wieder hinzufügen" (decided 2026-12-24). */}
         {childDay.scheduleGhosts.length > 0 ? (
-          <ul className="mb-2 flex flex-col gap-2">
+          <ul
+            inert={still}
+            className={cn("mb-2 flex flex-col gap-2", still && "opacity-30")}
+          >
             {childDay.scheduleGhosts.map((g) => (
               <li
                 key={g.key}
@@ -505,6 +535,7 @@ export function CalendarMobileView({
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <button
                       type="button"
+                      disabled={still}
                       aria-label={`Stundenplan ${s.startTime}–${s.endTime} bearbeiten${box?.alert ? ", Abweichung" : ""}`}
                       onClick={() =>
                         setScheduleSheet({ mode: "edit", schedule: s })
@@ -599,6 +630,7 @@ export function CalendarMobileView({
 
       <Button
         variant="outline"
+        disabled={still}
         onClick={onOpenWeeklyPlan}
       >
         <CalendarCog />

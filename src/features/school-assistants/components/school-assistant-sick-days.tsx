@@ -25,12 +25,8 @@ import {
   takeBackCorrectionAsAdminAction,
   updateSickDayAsAdminAction,
 } from "@/features/children/actions";
-import {
-  MONTHS_LONG,
-  currentMonthInBerlin,
-  isValidIsoDate,
-  todayIsoBerlin,
-} from "@/lib/dates";
+import { handedOverWarning } from "@/features/children";
+import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import { formatDate, formatShortDateWithWeekday } from "@/lib/utils";
 
@@ -44,7 +40,6 @@ type Listed = NonNullable<
   ActionData<typeof listSickDaysForSchoolAssistantAction>
 >;
 type SickDay = Listed["sickDays"][number];
-type Month = Listed["handedOverMonths"][number];
 
 type Loaded = {
   /** Which year of which person the rows are, and the load they came from. */
@@ -87,24 +82,6 @@ function deleteQuestion(day: SickDay) {
   return day.isCorrection
     ? `Korrektur am ${date} löschen?\n\nDer ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.`
     : `Krankheitstag am ${date} löschen?`;
-}
-
-/**
- * The warning when a sick day goes into a month the Schulbegleiter has
- * handed over to the teacher, like the restore's (#518): the sick day is not
- * in the month sum the teacher signed. A new sick day there, or one a change
- * moves there from another month (`from`, the sick day's day before the
- * change). A change that keeps it in its month warns not: the sick day was
- * there at the hand-over, signed (an unsigned one holds the hand-over back),
- * so it is in that sum. A warning only, the save stays allowed.
- */
-function handedOverWarning(date: string, months: Month[], from?: string) {
-  if (!isValidIsoDate(date)) return null;
-  if (from && from.slice(0, 7) === date.slice(0, 7)) return null;
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  if (!months.some((m) => m.year === year && m.month === month)) return null;
-  return `Der ${MONTHS_LONG[month - 1]} ${year} ist bereits an die Lehrkraft übergeben. Der Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten.`;
 }
 
 export function SchoolAssistantSickDays({ profileId, name }: Props) {

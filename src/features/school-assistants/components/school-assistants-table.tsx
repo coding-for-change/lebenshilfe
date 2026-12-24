@@ -201,6 +201,12 @@ export function SchoolAssistantsTable({
         onOpenChange={(next) => !next && setOpenProfileId(null)}
         workshops={workshops}
         canExportData={canExportData}
+        // Everyone, for "Wer springt ein?" in the calendar's Vertretung.
+        schoolAssistantOptions={profiles.map((p) => ({
+          id: p.id,
+          name: p.name,
+          invitationOpen: p.userId === null,
+        }))}
       />
     </>
   );

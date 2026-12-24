@@ -104,6 +104,9 @@ const actions = vi.hoisted(() => ({
     vi.fn<(childId: string, date: string) => Promise<Ok>>(),
   saveWeeklyPlanAction: vi.fn<() => Promise<Ok>>(),
   listPlanVersionsFromAction: vi.fn<() => Promise<ActionResult<string[]>>>(),
+  listBusyTimesAction: vi.fn(),
+  createSickDayAsAdminAction: vi.fn(),
+  listSickDaysForSchoolAssistantAction: vi.fn(),
 }));
 vi.mock("../../actions", () => actions);
 vi.mock("sonner", () => ({
@@ -290,15 +293,25 @@ async function addFromMenu(
   user: ReturnType<typeof userEvent.setup>,
   addButton: HTMLElement,
   ...[kind, person]:
-    [kind: "Zuweisung" | "Vertretung", person: string] | [kind: "Krankheit"]
+    [kind: "Zuweisung" | "Vertretung", person: string] | [kind: "Kind krank"]
 ) {
   await user.click(addButton);
   await user.click(await screen.findByRole("button", { name: kind }));
   if (person) {
     await user.click(screen.getByRole("combobox"));
     await user.click(await screen.findByRole("option", { name: person }));
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    // Then a tap on the day's Stundenplan (or a chip of someone without a
+    // place in it), or "Zeit eingeben" where there is nothing to tap.
+    const targets = screen.queryAllByRole("button", {
+      name: /: hier eintragen$/,
+    });
+    await user.click(
+      targets[0] ??
+        (await screen.findByRole("button", { name: "Zeit eingeben" })),
+    );
   }
-  await user.click(screen.getByRole("button", { name: "Anlegen" }));
+  await user.click(await screen.findByRole("button", { name: "Anlegen" }));
 }
 
 /**
@@ -369,6 +382,7 @@ beforeEach(() => {
       (action as (typeof actions)["deleteAbsenceAction"]).mockResolvedValue(ok);
     }
   }
+  actions.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
 });
 
 afterEach(() => {
@@ -480,7 +494,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     await addFromMenu(
       user,
       desktopDay(desktop, "So").getByRole("button", { name: ADD }),
-      "Krankheit",
+      "Kind krank",
     );
 
     expect(actions.saveAbsenceAction).toHaveBeenCalledWith({
@@ -497,7 +511,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     await addFromMenu(
       user,
       desktopDay(desktop, "Mo").getByRole("button", { name: ADD }),
-      "Krankheit",
+      "Kind krank",
     );
 
     expect(actions.saveAbsenceAction).toHaveBeenCalledWith({
@@ -709,7 +723,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     await addFromMenu(
       user,
       mobile.getByRole("button", { name: ADD }),
-      "Krankheit",
+      "Kind krank",
     );
 
     expect(actions.saveAbsenceAction).toHaveBeenCalledWith({
@@ -1370,7 +1384,7 @@ describeInEachTimeZone(
         await addFromMenu(
           user,
           mobile.getByRole("button", { name: ADD }),
-          "Krankheit",
+          "Kind krank",
         );
         expect(actions.saveAbsenceAction).toHaveBeenCalledWith({
           childId: CHILD_ID,
@@ -2180,7 +2194,7 @@ describe("KinderWeekCalendar, loading the week's entries", () => {
     );
 
     await user.click(desktopDay(desktop, "Do").getByRole("button"));
-    await user.click(await screen.findByRole("button", { name: "Krankheit" }));
+    await user.click(await screen.findByRole("button", { name: "Kind krank" }));
     await user.click(await screen.findByRole("button", { name: "Anlegen" }));
 
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
@@ -2206,5 +2220,132 @@ describe("KinderWeekCalendar, loading the week's entries", () => {
     expect(mondayBlock(desktop)).toHaveAccessibleName(
       "Stundenplan 08:00–12:00",
     );
+  });
+});
+
+// Choose, then tap (decided 2026-12-24): "+" → Zuweisung or Vertretung asks
+// who, then a banner asks for a tap on that day's Stundenplan. Only that
+// day's sections can be tapped; the rest of the week is inert meanwhile.
+describe("choose, then tap", () => {
+  const MONDAY_EINS: SerializedAssignment = {
+    ...MONDAY_ZUWEISUNG,
+    userId: "user-eins",
+    startTime: "08:00",
+    endTime: "10:00",
+  };
+  const DATA = {
+    schedules: [schedule(0, "08:00", "12:00")],
+    assignments: [MONDAY_EINS],
+  };
+
+  it("assigns the person chosen to the section tapped, for that Monday, and ends the banner", async () => {
+    const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, DATA);
+
+    await user.click(
+      desktopDay(desktop, "Mo").getByRole("button", { name: ADD }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Zuweisung" }));
+    await user.click(screen.getByRole("combobox"));
+    await user.click(
+      await screen.findByRole("option", { name: "Testperson Zwei" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Zuweisung für Testperson Zwei: Tippen Sie auf den Abschnitt im Stundenplan, für den sie gilt.",
+    );
+    // The other days can't be used meanwhile, nor another "+".
+    expect(desktopColumn(desktop, 1)).toHaveAttribute("inert");
+    expect(desktopColumn(desktop, 0)).not.toHaveAttribute("inert");
+    for (const add of screen.getAllByRole("button", { name: ADD })) {
+      expect(add).toBeDisabled();
+    }
+
+    await user.click(
+      within(desktopColumn(desktop, 0)).getByRole("button", {
+        name: "Ohne Zuweisung 10:00–12:00: hier eintragen",
+      }),
+    );
+    const card = within(await screen.findByRole("dialog"));
+    expect(card.getByLabelText("Von")).toHaveValue("10:00");
+    await user.click(card.getByRole("button", { name: "Anlegen" }));
+
+    expect(actions.changeAssignmentAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        childId: CHILD_ID,
+        profileId: "profile-2",
+        date: "2026-10-19",
+        scope: "day",
+        blocks: [{ startTime: "10:00", endTime: "12:00" }],
+      }),
+    );
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
+  it("saves a Vertretung for the sick person's section tapped on the phone", async () => {
+    const { user, mobile } = renderCalendar(WEEK_OF_19_OCT, {
+      ...DATA,
+      sick: [{ userId: "user-eins", date: "2026-10-19" }],
+    });
+    await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+    await user.click(mobile.getByRole("button", { name: ADD }));
+    await user.click(await screen.findByRole("button", { name: "Vertretung" }));
+    await user.click(screen.getByRole("combobox"));
+    await user.click(
+      await screen.findByRole("option", { name: "Testperson Zwei" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Vertretung durch Testperson Zwei: Tippen Sie auf den Abschnitt der Person, die ausfällt.",
+    );
+
+    await user.click(
+      mobile.getByRole("button", {
+        name: "Schulbegleiter krank: Testperson Eins 08:00–10:00: hier eintragen",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "Testperson Zwei vertritt Testperson Eins · 08:00–10:00",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+    expect(actions.createVertretungAction).toHaveBeenCalledWith({
+      childId: CHILD_ID,
+      substituteProfileId: "profile-2",
+      replacedProfileId: "profile-1",
+      date: "2026-10-19",
+      startTime: "08:00",
+      endTime: "10:00",
+    });
+  });
+
+  it("ends without saving on “Abbrechen”, and also when another week is shown", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, DATA);
+    const start = async () => {
+      await user.click(
+        desktopDay(desktop, "Mo").getByRole("button", { name: ADD }),
+      );
+      await user.click(
+        await screen.findByRole("button", { name: "Zuweisung" }),
+      );
+      await user.click(screen.getByRole("combobox"));
+      await user.click(
+        await screen.findByRole("option", { name: "Testperson Zwei" }),
+      );
+      await user.click(screen.getByRole("button", { name: "Weiter" }));
+    };
+
+    await start();
+    await user.click(screen.getByRole("button", { name: "Abbrechen" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(desktopColumn(desktop, 1)).not.toHaveAttribute("inert");
+
+    await start();
+    await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
   });
 });

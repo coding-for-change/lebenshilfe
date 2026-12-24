@@ -36,6 +36,8 @@ const actions = vi.hoisted(() => ({
   listPlanVersionsFromAction: vi.fn(),
   updateVertretungAction: vi.fn(),
   deleteVertretungAction: vi.fn(),
+  createVertretungAction: vi.fn(),
+  listBusyTimesAction: vi.fn(),
   deleteWorkEventAsAdminAction:
     vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
 }));
@@ -113,6 +115,8 @@ function context(over: Partial<DayContext> = {}): DayContext {
       day: [{ start: "08:00", end: "12:30" }],
       weekly: [{ start: "08:00", end: "12:30" }],
     },
+    hasPlan: true,
+    blocks: [{ start: "08:00", end: "12:30" }],
     assignments: [LEA],
     weeklyAssignments: [LEA],
     vertretungen: [VERTRETUNG],
@@ -143,6 +147,7 @@ function renderButton(s: BlockSection, ctx = context()) {
 }
 
 beforeEach(() => {
+  actions.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
   actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
   actions.listAssignmentVersionsFromAction.mockResolvedValue({
     ok: true,
@@ -446,6 +451,34 @@ describe("a Vertretung's section", () => {
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       "Vertretung bearbeiten",
     );
+  });
+
+  it("asks “Wer springt ein?” and names whom it replaces in one line (decided 2026-12-24)", async () => {
+    const { user } = renderButton(
+      section({
+        kind: "substitute",
+        name: "Mira Albers",
+        profileId: "profile-mira",
+        userId: "user-mira",
+        assignmentId: null,
+        vertretungId: VERTRETUNG.id,
+      }),
+      context({ sickUserIds: new Set(["user-lea"]) }),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Vertretung Mira Albers 08:00–10:00",
+      }),
+    );
+    const panel = within(await screen.findByRole("dialog"));
+    expect(panel.getByText("Wer fällt aus?")).toBeInTheDocument();
+    expect(
+      panel.getByText("Lea Hoffmann (krank)").parentElement,
+    ).toHaveTextContent("Für Lea Hoffmann (krank) · die ganze Zeit");
+    expect(panel.getByText("Wer springt ein?")).toBeInTheDocument();
+    expect(panel.getByRole("combobox")).toHaveTextContent("Mira Albers");
+    expect(panel.queryByText("Vertreter")).toBeNull();
   });
 
   it("lists the substitute's entries under their own heading, apart from “Vertretung löschen”", async () => {

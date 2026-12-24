@@ -10,8 +10,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Pencil,
-  Plus,
   Undo2,
+  UserCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -66,10 +66,20 @@ import {
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import {
+  PlacingColumnLayer,
+  PlacingList,
+  SchoolAssistantAddMenu,
   SchoolAssistantAssignmentForm,
   SchoolAssistantGhostPanel,
+  SchoolAssistantPlacementBanner,
+  SchoolAssistantStandInCard,
   SchoolAssistantWeeklyPlanDialog,
+  doubleBookingNotice,
+  useChildDay,
   useDeleteEntry,
+  usePlanningChildren,
+  type SchoolAssistantOption,
+  type SchoolAssistantPlacing,
 } from "@/features/children";
 import { getSchoolAssistantWeekAction } from "../../actions";
 import { minutesOf, toMin } from "@/lib/calendar-fill";
@@ -98,8 +108,29 @@ const NOTE_CHIPS = {
   "self-sick": "sbSick",
 } as const;
 
-/** Whose calendar it is, and what to do once a Zuweisung was saved. */
-type Planning = { profileId: string; name: string; onSaved: () => void };
+/**
+ * Whose calendar it is, what to do once something was saved, everyone for
+ * "Wer springt ein?", and tap-to-place (decided 2026-12-24) once "+" →
+ * Zuweisung or Vertretung chose a child.
+ */
+type Planning = {
+  profileId: string;
+  name: string;
+  onSaved: () => void;
+  options: SchoolAssistantOption[];
+  placing?: SchoolAssistantPlacing;
+  /** The placing child's day, loaded once for the banner and the blocks. */
+  placingDay: ReturnType<typeof useChildDay>;
+  /** "Gleichzeitig bei …" in a new Zuweisung's card. */
+  placingNotice?: ReturnType<typeof doubleBookingNotice>;
+  startPlacing: (
+    date: string,
+    start: {
+      kind: SchoolAssistantPlacing["kind"];
+      child: { id: string; name: string };
+    },
+  ) => void;
+};
 
 /**
  * Calendar of one Schulbegleiter for admins: their Einsätze per week, derived
@@ -110,9 +141,12 @@ type Planning = { profileId: string; name: string; onSaved: () => void };
 export function SchoolAssistantCalendar({
   profileId,
   name,
+  schoolAssistantOptions = [],
 }: {
   profileId: string;
   name: string;
+  /** Every Schulbegleiter, for "Wer springt ein?". */
+  schoolAssistantOptions?: SchoolAssistantOption[];
 }) {
   // Monday of the shown week, UTC midnight of its date (see week-utils.ts).
   const [weekStart, setWeekStart] = useState(() => currentWeekStart());
@@ -154,10 +188,47 @@ export function SchoolAssistantCalendar({
     });
   }, [result]);
   const loading = result?.weekIso !== weekIso;
+  const [placingStart, setPlacingStart] = useState<{
+    kind: SchoolAssistantPlacing["kind"];
+    child: { id: string; name: string };
+    date: string;
+  } | null>(null);
+  const placing: SchoolAssistantPlacing | undefined = placingStart
+    ? {
+        ...placingStart,
+        person: { id: profileId, name },
+        onDone: () => setPlacingStart(null),
+      }
+    : undefined;
+  const placingDay = useChildDay(
+    placingStart?.child.id ?? null,
+    placingStart?.date ?? weekIso,
+  );
+  // Their other children that date, for "Gleichzeitig bei …".
+  const placingChildren = usePlanningChildren(
+    placingStart?.kind === "assignment" ? profileId : null,
+    placingStart?.date ?? weekIso,
+  );
   const planning: Planning = {
     profileId,
     name,
     onSaved: () => setVersion((v) => v + 1),
+    options: schoolAssistantOptions,
+    placing,
+    placingDay,
+    placingNotice: placingStart
+      ? doubleBookingNotice(
+          placingChildren?.children ?? null,
+          placingStart.child.id,
+          placingStart.date,
+        )
+      : undefined,
+    startPlacing: (date, start) => setPlacingStart({ ...start, date }),
+  };
+  // Another week ends a placing: its day is no longer shown.
+  const goToWeek = (next: Date) => {
+    setPlacingStart(null);
+    setWeekStart(next);
   };
 
   return (
@@ -167,7 +238,7 @@ export function SchoolAssistantCalendar({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setWeekStart((w) => addDays(w, -7))}
+            onClick={() => goToWeek(addDays(weekStart, -7))}
             aria-label="Vorherige Woche"
           >
             <ChevronLeft />
@@ -175,14 +246,14 @@ export function SchoolAssistantCalendar({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setWeekStart(currentWeekStart())}
+            onClick={() => goToWeek(currentWeekStart())}
           >
             Heute
           </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setWeekStart((w) => addDays(w, 7))}
+            onClick={() => goToWeek(addDays(weekStart, 7))}
             aria-label="Nächste Woche"
           >
             <ChevronRight />
@@ -210,6 +281,15 @@ export function SchoolAssistantCalendar({
       ) : null}
       <CalendarLegend />
       {days ? <WeekTotals days={days} /> : null}
+      {placing ? (
+        <SchoolAssistantPlacementBanner
+          placing={placing}
+          loaded={placingDay}
+          options={schoolAssistantOptions}
+          notice={planning.placingNotice}
+          onChanged={planning.onSaved}
+        />
+      ) : null}
 
       {result?.error && !loading ? (
         <p className="text-sm text-destructive">{result.error}</p>
@@ -337,39 +417,30 @@ function ChildLink({ childId }: { childId: string }) {
   );
 }
 
-/** "+" of a day: a new Zuweisung with a child that has lessons then. */
+/**
+ * "+" of a day: the four entries of the child calendar's "+" (decided
+ * 2026-12-24), the person being the calendar's.
+ */
 function AddAssignment({ day, planning }: { day: SbDay; planning: Planning }) {
-  const [open, setOpen] = useState(false);
+  const dayChildren = [
+    ...new Map(
+      day.planBoxes.map((b) => [
+        b.childId,
+        { id: b.childId, name: b.childName },
+      ]),
+    ).values(),
+  ];
   return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-    >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Zuweisung hinzufügen (${DAY_LABELS_DE[day.weekday]})`}
-          className="flex h-6 w-full items-center justify-center rounded-md border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors hover:border-primary hover:bg-accent/50 hover:text-foreground"
-        >
-          <Plus className="size-3" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="center"
-        className="w-64 p-3"
-      >
-        <SchoolAssistantAssignmentForm
-          profileId={planning.profileId}
-          isoDate={day.date}
-          sickChildIds={day.sickChildIds}
-          onSaved={() => {
-            setOpen(false);
-            planning.onSaved();
-          }}
-          onCancel={() => setOpen(false)}
-        />
-      </PopoverContent>
-    </Popover>
+    <SchoolAssistantAddMenu
+      profileId={planning.profileId}
+      name={planning.name}
+      isoDate={day.date}
+      label={`Zuweisung, Vertretung oder Krankheit hinzufügen (${DAY_LABELS_DE[day.weekday]})`}
+      dayChildren={dayChildren}
+      disabled={planning.placing !== undefined}
+      onPlace={(start) => planning.startPlacing(day.date, start)}
+      onSaved={planning.onSaved}
+    />
   );
 }
 
@@ -394,6 +465,7 @@ function PlanDetails({
   onClose?: () => void;
 }) {
   const [editing, setEditing] = useState(direct);
+  const [standIn, setStandIn] = useState(false);
   const { deleteEntry, dialog: entryDialog } = useDeleteEntry(planning.onSaved);
   const entries =
     box.entries.length > 0 ? (
@@ -408,6 +480,38 @@ function PlanDetails({
         />
       </div>
     ) : null;
+  if (standIn) {
+    return (
+      <SchoolAssistantStandInCard
+        profileId={planning.profileId}
+        childId={box.childId}
+        isoDate={date}
+        time={box.plan}
+        options={planning.options}
+        onSaved={() => {
+          setStandIn(false);
+          onClose?.();
+          planning.onSaved();
+        }}
+        onCancel={() => setStandIn(false)}
+      />
+    );
+  }
+  // Straight from the block (decided 2026-12-24): they are out, only "Wer
+  // springt ein?" is left to ask.
+  const standInButton =
+    box.vertretung || planning.options.length === 0 ? null : (
+      <Button
+        type="button"
+        variant={box.sbSick ? "default" : "outline"}
+        size="sm"
+        className="self-start"
+        onClick={() => setStandIn(true)}
+      >
+        <UserCheck />
+        Vertretung eintragen
+      </Button>
+    );
   if (editing && !box.vertretung) {
     return (
       <div className="flex flex-col gap-2">
@@ -426,6 +530,7 @@ function PlanDetails({
             onClose?.();
           }}
         />
+        {standInButton}
         {entries}
         <ChildLink childId={box.childId} />
       </div>
@@ -480,6 +585,7 @@ function PlanDetails({
           Zuweisung bearbeiten
         </Button>
       )}
+      {standInButton}
       <ChildLink childId={box.childId} />
     </div>
   );
@@ -694,10 +800,17 @@ function DesktopWeek({
         {days.map((day) => (
           <div
             key={day.date}
+            inert={
+              planning.placing !== undefined &&
+              planning.placing.date !== day.date
+            }
             className={cn(
               "flex min-w-0 flex-col items-center gap-1 border-l px-1.5 py-2",
               day.date === todayIso && "text-primary",
               day.tint && TINT_HEADER[day.tint],
+              planning.placing &&
+                planning.placing.date !== day.date &&
+                "opacity-40",
             )}
           >
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
@@ -773,9 +886,16 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
     }));
   }, [day]);
 
+  const placing = planning.placing;
+  const placingHere = placing?.date === day.date;
   return (
     <div
-      className={cn("relative border-l", day.tint && TINT_COLUMN[day.tint])}
+      inert={placing !== undefined && !placingHere}
+      className={cn(
+        "relative border-l",
+        day.tint && TINT_COLUMN[day.tint],
+        placing && !placingHere && "opacity-40",
+      )}
       style={{ height: HOURS.length * HOUR_HEIGHT }}
     >
       {entryDialog}
@@ -801,35 +921,50 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
           })}
         />
       ))}
-      {items.map(({ ev, plan, extra, ghost }) =>
-        ghost ? (
-          <SbGhostBlock
-            key={ghost.key}
-            ghost={ghost}
-            date={day.date}
-            planning={planning}
-            ev={ev}
-          />
-        ) : plan ? (
-          <SbPlanBlock
-            key={plan.key}
-            box={plan}
-            date={day.date}
-            planning={planning}
-            ev={ev}
-          />
-        ) : extra ? (
-          <EntryOnlyBox
-            key={extra.key}
-            ev={ev}
-            start={extra.start}
-            end={extra.end}
-            entries={extra.entries}
-            label={extra.childName}
-            onDelete={deleteEntry}
-          />
-        ) : null,
-      )}
+      {placing && placingHere ? (
+        <PlacingColumnLayer
+          placing={placing}
+          loaded={planning.placingDay}
+          options={planning.options}
+          notice={planning.placingNotice}
+          onChanged={planning.onSaved}
+        />
+      ) : null}
+      {/* While placing, their own blocks stay visible but can't be tapped. */}
+      <div
+        inert={placingHere}
+        className={cn(placingHere && "opacity-30")}
+      >
+        {items.map(({ ev, plan, extra, ghost }) =>
+          ghost ? (
+            <SbGhostBlock
+              key={ghost.key}
+              ghost={ghost}
+              date={day.date}
+              planning={planning}
+              ev={ev}
+            />
+          ) : plan ? (
+            <SbPlanBlock
+              key={plan.key}
+              box={plan}
+              date={day.date}
+              planning={planning}
+              ev={ev}
+            />
+          ) : extra ? (
+            <EntryOnlyBox
+              key={extra.key}
+              ev={ev}
+              start={extra.start}
+              end={extra.end}
+              entries={extra.entries}
+              label={extra.childName}
+              onDelete={deleteEntry}
+            />
+          ) : null,
+        )}
+      </div>
     </div>
   );
 }
@@ -841,11 +976,15 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
     weekdayIndex(todayBerlinUtcMidnight()),
   );
   const day = days[weekday];
+  const placing = planning.placing;
 
   return (
     <div className="flex flex-col gap-3">
       {entryDialog}
-      <div className="grid grid-cols-7 gap-1">
+      <div
+        inert={placing !== undefined}
+        className={cn("grid grid-cols-7 gap-1", placing && "opacity-40")}
+      >
         {days.map((d, i) => {
           const selected = i === weekday;
           return (
@@ -897,107 +1036,122 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
         </div>
       ) : null}
 
-      {day.planBoxes.length === 0 &&
-      day.extraBoxes.length === 0 &&
-      day.ghosts.length === 0 ? (
-        <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
-          Kein Einsatz geplant oder erfasst.
-        </p>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {day.ghosts.map((g) => (
-            <li
-              key={`${day.date}:${g.key}`}
-              className={cn(
-                "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
-                GHOST_FRAME,
-              )}
-            >
-              <span className="text-muted-foreground">
-                Laut Wochenplan {g.childName}{" "}
-                <span className="tabular-nums">
-                  {g.start}–{g.end}
-                </span>
-              </span>
-              <GhostPopover
-                ghost={g}
-                date={day.date}
-                planning={planning}
-                trigger={
-                  <button
-                    type="button"
-                    aria-label={ghostLabel(g)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-background px-2 py-1 font-medium"
-                  >
-                    <Undo2
-                      aria-hidden
-                      className="size-3"
-                    />
-                    Wieder hinzufügen
-                  </button>
-                }
-              />
-            </li>
-          ))}
-          {day.planBoxes.map((box) => (
-            <li
-              // With the date: a form left open must not move to another day.
-              key={`${day.date}:${box.key}`}
-              className={cn(
-                "flex gap-2 rounded-md p-2",
-                isGreyedOut(box)
-                  ? cn(GREYED_OUT_FRAME, "text-muted-foreground")
-                  : PLAN_FRAME,
-                box.vertretung && VERTRETUNG_MARK,
-              )}
-            >
-              <span
-                aria-hidden
-                className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
+      {placing && placing.date === day.date ? (
+        <PlacingList
+          placing={placing}
+          loaded={planning.placingDay}
+          options={planning.options}
+          notice={planning.placingNotice}
+          onChanged={planning.onSaved}
+        />
+      ) : null}
+
+      <div
+        inert={placing !== undefined}
+        className={cn("flex flex-col gap-3", placing && "opacity-30")}
+      >
+        {day.planBoxes.length === 0 &&
+        day.extraBoxes.length === 0 &&
+        day.ghosts.length === 0 ? (
+          <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
+            Kein Einsatz geplant oder erfasst.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {day.ghosts.map((g) => (
+              <li
+                key={`${day.date}:${g.key}`}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
+                  GHOST_FRAME,
+                )}
               >
-                <FillLayer
-                  start={box.start}
-                  end={box.end}
-                  fills={box.fills}
-                />
-              </span>
-              <div className="min-w-0 flex-1">
-                <PlanDetails
-                  box={box}
+                <span className="text-muted-foreground">
+                  Laut Wochenplan {g.childName}{" "}
+                  <span className="tabular-nums">
+                    {g.start}–{g.end}
+                  </span>
+                </span>
+                <GhostPopover
+                  ghost={g}
                   date={day.date}
                   planning={planning}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={ghostLabel(g)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-background px-2 py-1 font-medium"
+                    >
+                      <Undo2
+                        aria-hidden
+                        className="size-3"
+                      />
+                      Wieder hinzufügen
+                    </button>
+                  }
                 />
-              </div>
-            </li>
-          ))}
-          {day.extraBoxes.map((x) => (
-            <li
-              key={`${day.date}:${x.key}`}
-              className={cn(
-                "flex flex-col gap-1 rounded-md p-2",
-                FILL_CLASSES.entryOnly,
-                ENTRY_ONLY_FRAME,
-              )}
-            >
-              <span className="text-xs font-medium">
-                {x.childName} ·{" "}
-                {x.entries.every((e) => e.indirect)
-                  ? "Indirekte Leistung"
-                  : "ohne Stundenplan (Überstunden, +)"}{" "}
-                ·{" "}
-                <span className="tabular-nums">
-                  {x.start}–{x.end}
+              </li>
+            ))}
+            {day.planBoxes.map((box) => (
+              <li
+                // With the date: a form left open must not move to another day.
+                key={`${day.date}:${box.key}`}
+                className={cn(
+                  "flex gap-2 rounded-md p-2",
+                  isGreyedOut(box)
+                    ? cn(GREYED_OUT_FRAME, "text-muted-foreground")
+                    : PLAN_FRAME,
+                  box.vertretung && VERTRETUNG_MARK,
+                )}
+              >
+                <span
+                  aria-hidden
+                  className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
+                >
+                  <FillLayer
+                    start={box.start}
+                    end={box.end}
+                    fills={box.fills}
+                  />
                 </span>
-              </span>
-              <EntryList
-                entries={x.entries}
-                onDelete={deleteEntry}
-              />
-              <ChildLink childId={x.childId} />
-            </li>
-          ))}
-        </ul>
-      )}
+                <div className="min-w-0 flex-1">
+                  <PlanDetails
+                    box={box}
+                    date={day.date}
+                    planning={planning}
+                  />
+                </div>
+              </li>
+            ))}
+            {day.extraBoxes.map((x) => (
+              <li
+                key={`${day.date}:${x.key}`}
+                className={cn(
+                  "flex flex-col gap-1 rounded-md p-2",
+                  FILL_CLASSES.entryOnly,
+                  ENTRY_ONLY_FRAME,
+                )}
+              >
+                <span className="text-xs font-medium">
+                  {x.childName} ·{" "}
+                  {x.entries.every((e) => e.indirect)
+                    ? "Indirekte Leistung"
+                    : "ohne Stundenplan (Überstunden, +)"}{" "}
+                  ·{" "}
+                  <span className="tabular-nums">
+                    {x.start}–{x.end}
+                  </span>
+                </span>
+                <EntryList
+                  entries={x.entries}
+                  onDelete={deleteEntry}
+                />
+                <ChildLink childId={x.childId} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <AddAssignment
         key={day.date}
         day={day}

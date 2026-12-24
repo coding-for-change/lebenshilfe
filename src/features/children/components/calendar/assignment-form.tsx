@@ -13,6 +13,7 @@ import {
   timeBeyond,
   toWindow,
   windowsOverlap,
+  windowsWithout,
 } from "@/lib/assignments";
 import type { Span } from "@/lib/calendar-fill";
 import { weekdayOfIso } from "@/lib/schedule";
@@ -49,6 +50,9 @@ import { TimeWindowFields, useTimeWindow } from "./time-window-fields";
 type Scope = "day" | "from";
 
 type Window = AssignmentChangeInput["blocks"][number];
+
+/** A hint about the windows as they are entered (see AssignmentEditor). */
+export type AssignmentNotice = (windows: Window[], scope: Scope) => ReactNode;
 
 /** "Ganzer Tag" or "08:00–12:00". */
 export function assignmentTimeLabel(a: {
@@ -98,6 +102,9 @@ export function AssignmentForm({
   schoolAssistantOptions,
   editing,
   initial,
+  person,
+  replacing,
+  notice,
   childSick = false,
   onSaved,
   onCancel,
@@ -116,18 +123,33 @@ export function AssignmentForm({
   editing?: SerializedAssignment;
   /** The times a new one starts with, e.g. those of a gap. */
   initial?: Span;
+  /** The Schulbegleiter of a new one, chosen already (tap-to-place). */
+  person?: { id: string; name: string };
+  /**
+   * Someone else's Zuweisung at the time tapped: the form asks "ersetzen"
+   * or "zusätzlich" (see AssignmentEditor).
+   */
+  replacing?: { profileId: string; name: string };
+  /** A hint about the windows entered, e.g. two children at once. */
+  notice?: AssignmentNotice;
   /** The child is sick that day: its Stundenplan can't change then. */
   childSick?: boolean;
   onSaved: () => void;
   onCancel: () => void;
 }) {
-  const [profileId, setProfileId] = useState(editing?.profileId ?? "");
+  const [profileId, setProfileId] = useState(
+    editing?.profileId ?? person?.id ?? "",
+  );
+  const windowsOf = (list: SerializedAssignment[], id: string) =>
+    list.filter((a) => a.profileId === id).map(toBlock);
   return (
     <AssignmentEditor
       title={
         editing
           ? `Zuweisung bearbeiten · ${editing.userName}`
-          : "Neue Zuweisung"
+          : person
+            ? `Neue Zuweisung · ${person.name}`
+            : "Neue Zuweisung"
       }
       childId={childId}
       childName={childName}
@@ -136,7 +158,7 @@ export function AssignmentForm({
       profileId={profileId}
       missing="Bitte Schulbegleiter wählen."
       picker={
-        editing ? null : (
+        editing || person ? null : (
           <SchoolAssistantCombobox
             options={schoolAssistantOptions}
             value={profileId || null}
@@ -155,9 +177,57 @@ export function AssignmentForm({
       editing={editing ? toBlock(editing) : undefined}
       changedDay={editing?.source === "day"}
       childSick={childSick}
+      notice={notice}
+      replacing={
+        replacing
+          ? {
+              ...replacing,
+              day: windowsOf(dayAssignments, replacing.profileId),
+              weekly: windowsOf(weeklyAssignments, replacing.profileId),
+            }
+          : undefined
+      }
       onSaved={onSaved}
       onCancel={onCancel}
     />
+  );
+}
+
+/**
+ * "Lea Hoffmann ersetzen" (preselected) or "zusätzlich zu Lea Hoffmann" for
+ * a tap on someone else's Zuweisung (decided 2026-12-24). Replacing is a
+ * plan change in the scope chosen: their Zuweisung loses the time.
+ */
+function ReplaceChoice({
+  name,
+  value,
+  onChange,
+  scopeHint,
+}: {
+  name: string;
+  value: "replace" | "add";
+  onChange: (value: "replace" | "add") => void;
+  scopeHint: string;
+}) {
+  const ids = useId();
+  return (
+    <fieldset className="flex flex-col gap-1">
+      <legend className="sr-only">Was gilt für {name}?</legend>
+      <ScopeOption
+        name={`${ids}-replace`}
+        checked={value === "replace"}
+        onSelect={() => onChange("replace")}
+        label={`${name} ersetzen`}
+        hint={`Die Zuweisung von ${name} wird für diese Zeit entfernt oder gekürzt (${scopeHint}).`}
+      />
+      <ScopeOption
+        name={`${ids}-replace`}
+        checked={value === "add"}
+        onSelect={() => onChange("add")}
+        label={`zusätzlich zu ${name}`}
+        hint="Zwei Schulbegleiter zur selben Zeit – das erscheint unter Handlungsbedarf."
+      />
+    </fieldset>
   );
 }
 
@@ -182,6 +252,7 @@ export function AssignmentEditor({
   suggested,
   changedDay,
   childSick = false,
+  replacing,
   onSaved,
   onCancel,
 }: {
@@ -196,7 +267,7 @@ export function AssignmentEditor({
   missing: string;
   picker?: ReactNode;
   /** A hint about their windows with the child as they are entered. */
-  notice?: (windows: Window[], scope: Scope) => ReactNode;
+  notice?: AssignmentNotice;
   /** The day's date, YYYY-MM-DD. */
   isoDate: string;
   /** The Schulbegleiter's other windows with the child on the date. */
@@ -213,10 +284,22 @@ export function AssignmentEditor({
   changedDay: boolean;
   /** The child is sick that day: its Stundenplan can't change then. */
   childSick?: boolean;
+  /**
+   * Someone else assigned at the time entered (tap-to-place): their windows
+   * on the date (`day`) and weekly on its weekday (`weekly`). The form asks
+   * whether the new Zuweisung replaces them for that time.
+   */
+  replacing?: {
+    profileId: string;
+    name: string;
+    day: Window[];
+    weekly: Window[];
+  };
   onSaved: () => void;
   onCancel: () => void;
 }) {
   const ids = useId();
+  const [mode, setMode] = useState<"replace" | "add">("replace");
   const time = useTimeWindow(
     editing
       ? editing.startTime && editing.endTime
@@ -280,6 +363,27 @@ export function AssignmentEditor({
       : null,
   );
 
+  /**
+   * "Ersetzen": the other person's windows in the scope less the time
+   * entered here, all of which the server saves with the new Zuweisung.
+   */
+  function replaced(): AssignmentChangeInput["replace"] {
+    const theirs = scope === "day" ? replacing!.day : replacing!.weekly;
+    const rest = windowsWithout(
+      theirs.map(toWindow),
+      toWindow(time.value),
+      reference ? { blocks: reference } : null,
+    );
+    return {
+      profileId: replacing!.profileId,
+      blocks: rest.map((w) =>
+        w.start !== null && w.end !== null
+          ? { startTime: w.start, endTime: w.end }
+          : { startTime: null, endTime: null },
+      ),
+    };
+  }
+
   /** Saves the windows entered, as the answer about the Stundenplan says. */
   function saveWindows() {
     if (!extension) return save(windows, "Zuweisung gespeichert.");
@@ -315,6 +419,7 @@ export function AssignmentEditor({
     }
     setBusy(true);
     setError(null);
+    const replace = replacing && mode === "replace" ? replaced() : undefined;
     try {
       const saved = await savePlanChange(
         (confirmed) =>
@@ -327,6 +432,7 @@ export function AssignmentEditor({
               scope,
               blocks,
               extendSchedule,
+              replace,
             }),
           ),
         ask,
@@ -337,6 +443,7 @@ export function AssignmentEditor({
           scope === "day"
             ? `Nur am ${dateLabel} – andere Tage bleiben unverändert.`
             : `Jeden ${weekday} ab ${dateLabel}.`,
+          replace ? `${replacing!.name} ist für diese Zeit ersetzt.` : null,
           saved.scheduleExtended ? "Der Stundenplan wurde mit geändert." : null,
         ]
           .filter(Boolean)
@@ -406,6 +513,18 @@ export function AssignmentEditor({
           hint={`Jeden ${weekday} ab ${dateLabel}`}
         />
       </fieldset>
+      {replacing ? (
+        <ReplaceChoice
+          name={replacing.name}
+          value={mode}
+          onChange={setMode}
+          scopeHint={
+            scope === "day"
+              ? `nur am ${dateLabel}`
+              : `jeden ${weekday} ab ${dateLabel}`
+          }
+        />
+      ) : null}
       {scope === "from" && past ? (
         <p className="text-xs text-muted-foreground">{PAST_START_HINT}</p>
       ) : null}

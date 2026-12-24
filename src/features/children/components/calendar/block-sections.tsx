@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeftRight, Bed, Undo2 } from "lucide-react";
+import { ArrowLeftRight, Bed, Undo2, UserCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Popover,
   PopoverContent,
@@ -25,10 +26,21 @@ import type {
   SerializedAssignment,
   SerializedVertretung,
 } from "../../serialize";
-import { AssignmentForm, type FormLessons } from "./assignment-form";
+import {
+  AssignmentForm,
+  type AssignmentNotice,
+  type FormLessons,
+} from "./assignment-form";
 import { VertretungForm } from "./day-quick-add";
 import type { SchoolAssistantOption } from "./school-assistant-combobox";
 import { useDeleteEntry } from "./use-delete-entry";
+import {
+  TARGET_ATTRIBUTE,
+  isPlacingTarget,
+  placingClasses,
+  type Placing,
+} from "./placing";
+import { assignedOnDay, VertretungCreateCard } from "./vertretung-card";
 
 // The sections of a Stundenplan block in the child calendar (decided
 // 2026-12-24): who is there when, each clickable. A Zuweisung opens
@@ -43,13 +55,45 @@ export type DayContext = {
   childName: string;
   isoDate: string;
   lessons: FormLessons;
+  /** Whether the date has a Stundenplan (`hasStundenplan`), and its blocks. */
+  hasPlan: boolean;
+  blocks: Span[];
   assignments: SerializedAssignment[];
   weeklyAssignments: SerializedAssignment[];
   vertretungen: SerializedVertretung[];
+  /** Accounts reported sick that day. */
+  sickUserIds?: Set<string>;
   entries: EntryView[];
   schoolAssistantOptions: SchoolAssistantOption[];
+  /** "+" → Zuweisung or Vertretung waits for a tap on this day (see Placing). */
+  placing?: Placing;
+  /** A hint in a new Zuweisung's card, e.g. two children at once. */
+  notice?: AssignmentNotice;
   onChanged: () => void;
 };
+
+/** The day's assigned people for the Vertretung's questions. */
+const peopleOf = (context: DayContext) =>
+  assignedOnDay({
+    hasPlan: context.hasPlan,
+    blocks: context.blocks,
+    assignments: context.assignments,
+    vertretungen: context.vertretungen,
+    sickUserIds: context.sickUserIds,
+  });
+
+/**
+ * A section's state while placing: not on another day (the whole column is
+ * dimmed there), a target, or faded and not tappable.
+ */
+function placingState(section: BlockSection, context: DayContext) {
+  const placing = context.placing;
+  if (!placing || placing.date !== context.isoDate) return null;
+  return {
+    target: isPlacingTarget(section, placing),
+    classes: placingClasses(section, placing),
+  };
+}
 
 /** Sections shorter than this show initials; the name is in the tooltip. */
 const SHORT_MINUTES = 30;
@@ -171,6 +215,7 @@ export function BlockSectionButton({
   const top = ((toMin(section.start) - s0) / length) * 100;
   const height = ((toMin(section.end) - toMin(section.start)) / length) * 100;
   const label = sectionLabel(section);
+  const placing = placingState(section, context);
   return (
     <Popover
       open={open}
@@ -180,8 +225,10 @@ export function BlockSectionButton({
         <button
           ref={ref}
           type="button"
-          aria-label={label}
+          aria-label={placing?.target ? `${label}: hier eintragen` : label}
           title={label}
+          disabled={placing !== null && !placing.target}
+          {...(placing?.target ? { [TARGET_ATTRIBUTE]: "" } : {})}
           className={cn(
             "absolute px-1",
             // A clear line where one person's time ends and the next's
@@ -189,6 +236,7 @@ export function BlockSectionButton({
             section.start !== boxStart &&
               "border-t-2 border-background dark:border-background",
             sectionClasses(section),
+            placing?.classes,
           )}
           style={{
             top: `${top}%`,
@@ -235,6 +283,7 @@ export function BlockSectionRow({
 }) {
   const [open, setOpen] = useState(false);
   const label = sectionLabel(section);
+  const placing = placingState(section, context);
   return (
     <Popover
       open={open}
@@ -243,13 +292,16 @@ export function BlockSectionRow({
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={label}
+          aria-label={placing?.target ? `${label}: hier eintragen` : label}
+          disabled={placing !== null && !placing.target}
+          {...(placing?.target ? { [TARGET_ATTRIBUTE]: "" } : {})}
           className={cn(
             "flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs",
             sectionClasses(section),
             section.kind === "open" && "border-red-500/40",
             (section.kind === "sick" || section.sick) &&
               "border-stone-500/50 bg-stone-400/30",
+            placing?.classes,
           )}
         >
           <SectionText section={section} />
@@ -293,6 +345,34 @@ function SectionPanel({
   );
   const entriesOf = (userId: string | null) =>
     userId === null ? [] : context.entries.filter((e) => e.userId === userId);
+  const [standIn, setStandIn] = useState(false);
+
+  const placing = context.placing;
+  if (placing && placing.date === context.isoDate) {
+    return (
+      <PlacementCard
+        section={section}
+        context={context}
+        placing={placing}
+        onCancel={onDone}
+      />
+    );
+  }
+  if (standIn && section.profileId) {
+    return (
+      <VertretungCreateCard
+        childId={context.childId}
+        isoDate={context.isoDate}
+        people={peopleOf(context)}
+        replacedId={section.profileId}
+        substitute={null}
+        initial={{ start: section.start, end: section.end }}
+        schoolAssistantOptions={context.schoolAssistantOptions}
+        onSaved={done}
+        onCancel={() => setStandIn(false)}
+      />
+    );
+  }
 
   if (section.kind === "ghost") {
     return (
@@ -310,7 +390,11 @@ function SectionPanel({
     if (!vertretung) return <Gone />;
     return (
       <VertretungForm
+        childId={context.childId}
         vertretung={vertretung}
+        replaced={peopleOf(context).find(
+          (p) => p.profileId === vertretung.replacedProfileId,
+        )}
         // A Vertretung with nothing to cover has no section (coverDay gives
         // it no time); it is a chip in the day head.
         empty={false}
@@ -357,10 +441,21 @@ function SectionPanel({
       {section.kind === "sick" ? (
         <p className="rounded-md border border-stone-500/50 bg-stone-400/30 px-2 py-1 text-xs text-stone-900 dark:text-stone-100">
           {section.name} ist krank gemeldet – niemand vertritt {section.start}–
-          {section.end} Uhr. Eine Vertretung tragen Sie über „+“ im Tageskopf
-          ein.
+          {section.end} Uhr.
         </p>
       ) : null}
+      {/* Straight from the person's time (decided 2026-12-24): only "Wer
+          springt ein?" is left to ask. */}
+      <Button
+        type="button"
+        size="sm"
+        variant={section.kind === "sick" ? "default" : "outline"}
+        className="self-start"
+        onClick={() => setStandIn(true)}
+      >
+        <UserCheck />
+        Vertretung eintragen
+      </Button>
       <PartlyOutsideLines list={section.partlyOutside} />
       {form(assignment)}
       {entries.length > 0 ? (
@@ -409,6 +504,74 @@ function GhostPanel({
       weekly={windowsOf(context.weeklyAssignments)}
       lessons={context.lessons.day}
       onDone={onDone}
+    />
+  );
+}
+
+/**
+ * The card after a tap while placing (decided 2026-12-24):
+ * - Zuweisung: the time of the section, editable, "Nur dieser Tag" / "Ab
+ *   diesem Datum" and "Anlegen"; on someone else's Zuweisung also "ersetzen"
+ *   or "zusätzlich"; on the person's own the Zuweisung to change.
+ * - Vertretung: "Mira Albers vertritt Lea Hoffmann · 08:00–10:00", the time
+ *   within that person's time, and "Anlegen".
+ * A save ends the placing; "Zurück" only closes the card.
+ */
+export function PlacementCard({
+  section,
+  context,
+  placing,
+  onCancel,
+}: {
+  section: BlockSection;
+  context: DayContext;
+  placing: Placing;
+  onCancel: () => void;
+}) {
+  const saved = () => {
+    placing.onDone();
+    context.onChanged();
+  };
+  const span = { start: section.start, end: section.end };
+  if (placing.kind === "vertretung") {
+    return (
+      <VertretungCreateCard
+        childId={context.childId}
+        isoDate={context.isoDate}
+        people={peopleOf(context)}
+        replacedId={section.profileId ?? ""}
+        substitute={placing.person}
+        initial={span}
+        schoolAssistantOptions={context.schoolAssistantOptions}
+        onSaved={saved}
+        onCancel={onCancel}
+      />
+    );
+  }
+  const own =
+    section.profileId === placing.person.id
+      ? context.assignments.find((a) => a.id === section.assignmentId)
+      : undefined;
+  const someoneElse =
+    section.kind !== "open" && !own && section.profileId
+      ? { profileId: section.profileId, name: section.name }
+      : undefined;
+  return (
+    <AssignmentForm
+      childId={context.childId}
+      childName={context.childName}
+      lessons={context.lessons}
+      isoDate={context.isoDate}
+      dayAssignments={context.assignments}
+      weeklyAssignments={context.weeklyAssignments}
+      schoolAssistantOptions={context.schoolAssistantOptions}
+      editing={own}
+      person={own ? undefined : placing.person}
+      initial={own ? undefined : span}
+      replacing={someoneElse}
+      notice={context.notice}
+      onSaved={saved}
+      onCancel={onCancel}
     />
   );
 }

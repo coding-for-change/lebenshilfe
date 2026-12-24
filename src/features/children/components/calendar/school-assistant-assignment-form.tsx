@@ -9,7 +9,6 @@ import { getPlanningChildrenAction } from "../../actions";
 import type { PlanningChild } from "../../serialize";
 import { AssignmentEditor } from "./assignment-form";
 import { DoubleBookingHint } from "./double-booking-hint";
-import { SchoolAssistantCombobox } from "./school-assistant-combobox";
 
 type Window = PlanningChild["day"]["windows"][number];
 
@@ -44,10 +43,10 @@ function joined(windows: Window[]): Window | undefined {
 }
 
 /**
- * A Zuweisung in the Schulbegleiter's own calendar: the admin picks the
- * child, or changes the one shown at `editing`. Only children with lessons
- * that day are offered; what is saved is the same Zuweisung as in the
- * child's calendar.
+ * "Zuweisung bearbeiten" in the Schulbegleiter's own calendar: the Zuweisung
+ * with the child shown at `editing`, the same Zuweisung as in the child's
+ * calendar. A new one is placed by tapping the child's Stundenplan after
+ * "+" (decided 2026-12-24; school-assistant-placing.tsx).
  */
 export function SchoolAssistantAssignmentForm({
   profileId,
@@ -60,7 +59,7 @@ export function SchoolAssistantAssignmentForm({
   profileId: string;
   /** YYYY-MM-DD */
   isoDate: string;
-  editing?: { childId: string; time: Span };
+  editing: { childId: string; time: Span };
   /**
    * The children sick that day, as the calendar shows them: for them the
    * Stundenplan of the day can't be changed, and the form says so.
@@ -71,7 +70,7 @@ export function SchoolAssistantAssignmentForm({
 }) {
   const [children, setChildren] = useState<PlanningChild[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [childId, setChildId] = useState(editing?.childId ?? "");
+  const childId = editing.childId;
 
   useEffect(() => {
     let cancelled = false;
@@ -97,10 +96,9 @@ export function SchoolAssistantAssignmentForm({
   }
 
   const child = children.find((c) => c.id === childId);
-  const shown =
-    editing && child ? windowsAt(child.day.windows, editing.time) : [];
+  const shown = child ? windowsAt(child.day.windows, editing.time) : [];
   const edited = joined(shown);
-  if (editing && !edited) {
+  if (!edited) {
     return (
       <p className="text-xs text-muted-foreground">
         Diese Zuweisung wurde inzwischen geändert. Bitte die Ansicht neu laden.
@@ -113,11 +111,7 @@ export function SchoolAssistantAssignmentForm({
 
   return (
     <AssignmentEditor
-      // Another child: its own time and hints.
-      key={childId}
-      title={
-        edited ? `Zuweisung bearbeiten · ${child!.name}` : "Neue Zuweisung"
-      }
+      title={`Zuweisung bearbeiten · ${child!.name}`}
       childId={childId}
       childName={child?.name ?? ""}
       lessons={{
@@ -126,26 +120,6 @@ export function SchoolAssistantAssignmentForm({
       }}
       profileId={profileId}
       missing="Bitte ein Kind wählen."
-      picker={
-        <>
-          {edited ? null : (
-            <SchoolAssistantCombobox
-              options={children.filter(
-                (c) => c.day.lessons.length > 0 && !c.day.holiday,
-              )}
-              value={childId || null}
-              onChange={(id) => setChildId(id ?? "")}
-              placeholder="Kind…"
-              emptyText="Kein Kind mit Stundenplan an diesem Tag."
-            />
-          )}
-          {!edited && child?.day.changed ? (
-            <p className="text-[11px] text-muted-foreground">
-              Für diesen Tag wurde die wöchentliche Zuweisung geändert.
-            </p>
-          ) : null}
-        </>
-      }
       notice={(windows, scope) => {
         if (!child) return null;
         // What the plan will say: this child with the time entered here.
@@ -163,7 +137,7 @@ export function SchoolAssistantAssignmentForm({
       isoDate={isoDate}
       others={others.map(toBlock)}
       weekly={(child?.week[weekday].windows ?? []).map(toBlock)}
-      editing={edited ? toBlock(edited) : undefined}
+      editing={toBlock(edited)}
       suggested={
         lessons.length > 0
           ? { start: lessons[0].start, end: lessons[lessons.length - 1].end }

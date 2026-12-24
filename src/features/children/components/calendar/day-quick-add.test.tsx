@@ -92,6 +92,9 @@ const actions = vi.hoisted(() => ({
       }) => Promise<Ok>
     >(),
   deleteAbsenceAction: vi.fn<(id: string) => Promise<Ok>>(),
+  listBusyTimesAction: vi.fn(),
+  createSickDayAsAdminAction: vi.fn(),
+  listSickDaysForSchoolAssistantAction: vi.fn(),
   updateAbsenceNoteAction:
     vi.fn<
       (
@@ -106,6 +109,8 @@ vi.mock("sonner", () => ({
 }));
 
 import { DayQuickAddSection } from "./day-quick-add";
+import { AssignmentForm } from "./assignment-form";
+import type { Placing } from "./placing";
 import { PAST_START_HINT } from "./past-start-hint";
 import type { SchoolAssistantOption } from "./school-assistant-combobox";
 
@@ -115,6 +120,7 @@ const DATE = "2026-10-22";
 const WEEKDAY = 3;
 const TODAY = "2026-10-21T08:00:00Z";
 const ADD = "Zuweisung, Vertretung oder Krankheit hinzufügen";
+type Kind = "Zuweisung" | "Vertretung" | "Schulbegleiter krank" | "Kind krank";
 const SCHOOL_ASSISTANTS: SchoolAssistantOption[] = [
   { id: "profile-1", name: "Testperson Eins" },
   { id: "profile-2", name: "Testperson Zwei" },
@@ -146,9 +152,12 @@ function renderDay(
     unplaced?: Unplaced;
     /** Left out: the day's blocks, both for the day and the weekly plan. */
     lessons?: { day: Span[] | null; weekly: Span[] | null };
+    /** Tap-to-place in progress. */
+    placing?: Placing;
   } = {},
 ) {
   const onChanged = vi.fn();
+  const onPlace = vi.fn();
   const user = userEvent.setup();
   const hasPlan = data.hasPlan ?? (data.daySchedules ?? []).length > 0;
   const lessons = hasPlan
@@ -188,6 +197,8 @@ function renderDay(
       daySchedules={data.daySchedules ?? []}
       sickUserIds={data.sickUserIds}
       schoolAssistantOptions={data.schoolAssistantOptions ?? SCHOOL_ASSISTANTS}
+      onPlace={onPlace}
+      placing={data.placing}
       onChanged={onChanged}
     />
   );
@@ -197,14 +208,44 @@ function renderDay(
   /** The calendar after it loaded the day again, with these Vertretungen. */
   const reloadVertretungen = (vertretungen: SerializedVertretung[]) =>
     rerender(day(data.absence ?? null, vertretungen));
-  return { user, onChanged, reload, reloadVertretungen };
+  return { user, onChanged, onPlace, reload, reloadVertretungen };
+}
+
+/**
+ * The Zuweisung form as a tap on a section or "Zeit eingeben" opens it
+ * (the "+" itself only asks who, then waits for a tap; see below).
+ */
+function renderAssignmentForm(
+  data: Parameters<typeof renderDay>[0] & object = {},
+) {
+  const onChanged = vi.fn();
+  const user = userEvent.setup();
+  const hasPlan = data.hasPlan ?? (data.daySchedules ?? []).length > 0;
+  const lessons = hasPlan
+    ? (data.daySchedules ?? []).map((b) => ({
+        start: b.startTime,
+        end: b.endTime,
+      }))
+    : null;
+  render(
+    <AssignmentForm
+      childId={CHILD_ID}
+      childName="Testkind Eins"
+      lessons={data.lessons ?? { day: lessons, weekly: lessons }}
+      isoDate={DATE}
+      dayAssignments={data.assignments ?? []}
+      weeklyAssignments={data.weeklyAssignments ?? data.assignments ?? []}
+      schoolAssistantOptions={data.schoolAssistantOptions ?? SCHOOL_ASSISTANTS}
+      childSick={(data.absence ?? null) !== null}
+      onSaved={onChanged}
+      onCancel={() => {}}
+    />,
+  );
+  return { user, onChanged };
 }
 
 /** Opens the "+" menu and picks a kind of entry. */
-async function choose(
-  user: ReturnType<typeof userEvent.setup>,
-  kind: "Zuweisung" | "Vertretung" | "Krankheit",
-) {
+async function choose(user: ReturnType<typeof userEvent.setup>, kind: Kind) {
   await user.click(screen.getByRole("button", { name: ADD }));
   await user.click(await screen.findByRole("button", { name: kind }));
 }
@@ -262,6 +303,11 @@ beforeEach(() => {
     data: [],
   });
   actions.listPlanVersionsFromAction.mockResolvedValue({ ok: true, data: [] });
+  actions.listBusyTimesAction.mockResolvedValue({ ok: true, data: [] });
+  actions.listSickDaysForSchoolAssistantAction.mockResolvedValue({
+    ok: true,
+    data: { sickDays: [], handedOverMonths: [] },
+  });
 });
 
 afterEach(() => {
@@ -298,9 +344,8 @@ async function assignmentForm(title: string) {
 describe("DayQuickAddSection", () => {
   describe("Zuweisung", () => {
     it("assigns the picked Schulbegleiter on this date only, for the whole Stundenplan", async () => {
-      const { user, onChanged } = renderDay();
+      const { user, onChanged } = renderAssignmentForm();
 
-      await choose(user, "Zuweisung");
       const form = await assignmentForm("Neue Zuweisung");
       expect(form.getByRole("checkbox", { name: /Ganzer Tag/ })).toBeChecked();
       expect(form.getByRole("radio", { name: /Nur dieser Tag/ })).toBeChecked();
@@ -319,18 +364,13 @@ describe("DayQuickAddSection", () => {
       expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.", {
         description: "Nur am 22.10.2026 – andere Tage bleiben unverändert.",
       });
-      // The menu closes.
-      await waitFor(() =>
-        expect(screen.queryByText("Neue Zuweisung")).toBeNull(),
-      );
     });
 
     // Decided on main 2026-12-22: the Schulbegleiter field starts empty, so
     // nobody is assigned just for being first in the list.
     it("starts with no Schulbegleiter picked, refuses to save until one is chosen, then saves the choice", async () => {
-      const { user, onChanged } = renderDay();
+      const { user, onChanged } = renderAssignmentForm();
 
-      await choose(user, "Zuweisung");
       const form = await assignmentForm("Neue Zuweisung");
       const field = form.getByRole("combobox");
       expect(field).not.toHaveTextContent("Testperson");
@@ -360,11 +400,10 @@ describe("DayQuickAddSection", () => {
     // Schulbegleiter whose invitation is open disabled; a Zuweisung can be
     // planned for them.
     it("lets the admin pick a Schulbegleiter whose invitation is open, and assigns them", async () => {
-      const { user, onChanged } = renderDay({
+      const { user, onChanged } = renderAssignmentForm({
         schoolAssistantOptions: [...SCHOOL_ASSISTANTS.slice(0, 2), INVITED],
       });
 
-      await choose(user, "Zuweisung");
       await user.click(screen.getByRole("combobox"));
       const invited = await screen.findByRole("option", {
         name: "Testperson Drei",
@@ -384,9 +423,8 @@ describe("DayQuickAddSection", () => {
         ok: true,
         data: [DATE, "2026-11-05"],
       });
-      const { user } = renderDay();
+      const { user } = renderAssignmentForm();
 
-      await choose(user, "Zuweisung");
       const form = await assignmentForm("Neue Zuweisung");
       await pick(user, "Testperson Zwei");
       await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
@@ -426,14 +464,13 @@ describe("DayQuickAddSection", () => {
     });
 
     it("adds the window to the Schulbegleiter's other windows of the date, and leaves the others' alone", async () => {
-      const { user } = renderDay({
+      const { user } = renderAssignmentForm({
         assignments: [
           slot("a1", "profile-1", "Testperson Eins", "08:00", "10:00"),
           slot("b1", "profile-2", "Testperson Zwei", "10:00", "12:00"),
         ],
       });
 
-      await choose(user, "Zuweisung");
       await pick(user, "Testperson Eins");
       const form = await assignmentForm("Neue Zuweisung");
       await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
@@ -466,7 +503,6 @@ describe("DayQuickAddSection", () => {
         from: string,
         to: string,
       ) {
-        await choose(user, "Zuweisung");
         await pick(user, "Testperson Eins");
         const form = await assignmentForm("Neue Zuweisung");
         await user.click(form.getByRole("checkbox", { name: /Ganzer Tag/ }));
@@ -480,7 +516,7 @@ describe("DayQuickAddSection", () => {
       }
 
       it("asks before saving, and saves nothing until answered", async () => {
-        const { user, onChanged } = renderDay({ daySchedules });
+        const { user, onChanged } = renderAssignmentForm({ daySchedules });
         const form = await enter(user, "07:00", "09:00");
 
         expect(form.getByText(QUESTION)).toBeInTheDocument();
@@ -498,7 +534,7 @@ describe("DayQuickAddSection", () => {
           ok: true,
           data: { success: true, scheduleExtended: true },
         } as Ok);
-        const { user, onChanged } = renderDay({ daySchedules });
+        const { user, onChanged } = renderAssignmentForm({ daySchedules });
         const form = await enter(user, "07:00", "09:00");
 
         await user.click(
@@ -524,7 +560,7 @@ describe("DayQuickAddSection", () => {
       });
 
       it("keeps the Zuweisung within the Stundenplan when the admin says no, and says what is saved", async () => {
-        const { user } = renderDay({ daySchedules });
+        const { user } = renderAssignmentForm({ daySchedules });
         const form = await enter(user, "07:00", "09:00");
 
         await user.click(
@@ -543,7 +579,7 @@ describe("DayQuickAddSection", () => {
       });
 
       it("saves nothing when no time stays within the Stundenplan", async () => {
-        const { user } = renderDay({ daySchedules });
+        const { user } = renderAssignmentForm({ daySchedules });
         const form = await enter(user, "13:00", "14:00");
 
         await user.click(
@@ -570,7 +606,7 @@ describe("DayQuickAddSection", () => {
             { weekday: 0, validFrom: "2026-11-02" },
           ],
         });
-        const { user } = renderDay({ daySchedules });
+        const { user } = renderAssignmentForm({ daySchedules });
         const form = await enter(user, "07:00", "09:00");
         await user.click(
           form.getByRole("radio", { name: /^Ja, Stundenplan für diesen Tag/ }),
@@ -611,7 +647,7 @@ describe("DayQuickAddSection", () => {
       // day (review of the calendar feedback): the question says so up
       // front instead of offering a "ja" that only fails on save.
       it("says up front on the child's sick day that the day's Stundenplan can't change, and still offers it from the date on", async () => {
-        const { user } = renderDay({
+        const { user } = renderAssignmentForm({
           daySchedules,
           absence: {
             id: "absence-1",
@@ -648,7 +684,7 @@ describe("DayQuickAddSection", () => {
       // "Ab diesem Datum" with "ja" extends a Stundenplan of the date's own
       // too (facade, tests/db/children-planning.test.ts); the form says so.
       it("says that “ja” from the date on also changes the date's own Stundenplan", async () => {
-        const { user } = renderDay({
+        const { user } = renderAssignmentForm({
           daySchedules,
           lessons: {
             day: [{ start: "09:00", end: "12:00" }],
@@ -671,7 +707,7 @@ describe("DayQuickAddSection", () => {
       });
 
       it("asks nothing when the times fit the Stundenplan", async () => {
-        const { user } = renderDay({ daySchedules });
+        const { user } = renderAssignmentForm({ daySchedules });
         const form = await enter(user, "09:00", "10:00");
 
         expect(form.queryByText(/reicht darüber hinaus/)).toBeNull();
@@ -717,9 +753,8 @@ describe("DayQuickAddSection", () => {
 
     it("offers “Ab diesem Datum” for a past day too, and says what that changes", async () => {
       vi.setSystemTime(new Date("2026-10-23T08:00:00Z"));
-      const { user } = renderDay();
+      const { user } = renderAssignmentForm();
 
-      await choose(user, "Zuweisung");
       const form = await assignmentForm("Neue Zuweisung");
 
       expect(form.queryByText(PAST_START_HINT)).not.toBeInTheDocument();
@@ -728,9 +763,10 @@ describe("DayQuickAddSection", () => {
     });
 
     it("asks for a Schulbegleiter when there is none to pick, and saves nothing", async () => {
-      const { user, onChanged } = renderDay({ schoolAssistantOptions: [] });
+      const { user, onChanged } = renderAssignmentForm({
+        schoolAssistantOptions: [],
+      });
 
-      await choose(user, "Zuweisung");
       expect(screen.getByRole("combobox")).toHaveTextContent(
         "Keine Schulbegleiter.",
       );
@@ -744,13 +780,12 @@ describe("DayQuickAddSection", () => {
     });
 
     it("keeps the form open with the server's refusal, and reports no change", async () => {
-      const { user, onChanged } = renderDay();
+      const { user, onChanged } = renderAssignmentForm();
       actions.changeAssignmentAction.mockResolvedValueOnce({
         ok: false,
         error: "Kind nicht gefunden.",
       });
 
-      await choose(user, "Zuweisung");
       await pick(user, "Testperson Zwei");
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
@@ -941,218 +976,11 @@ describe("DayQuickAddSection", () => {
       slot("a1", "profile-1", "Testperson Eins", null, null),
       slot("a3", "profile-3", "Testperson Drei", "10:00", "12:00"),
     ];
-    const withAccounts = assigned.map((a, i) => ({
-      ...a,
-      userId: `user-${i + 1}`,
-    }));
     const schedule = (startTime: string, endTime: string) => ({
       id: `schedule-${startTime}`,
       weekday: WEEKDAY,
       startTime,
       endTime,
-    });
-
-    it("replaces the picked Schulbegleiter, for their Zuweisung within the day's Stundenplan", async () => {
-      const { user, onChanged } = renderDay({
-        assignments: assigned,
-        daySchedules: [schedule("11:00", "13:00"), schedule("08:00", "10:00")],
-      });
-
-      await choose(user, "Vertretung");
-      expect(
-        screen.getByRole("radio", { name: "Testperson Eins" }),
-      ).toBeChecked();
-      expect(
-        screen.getByText(
-          "Zeit: 08:00–10:00, 11:00–13:00 (Zuweisung im Stundenplan)",
-        ),
-      ).toBeInTheDocument();
-      await user.click(screen.getByRole("radio", { name: "Testperson Drei" }));
-      expect(
-        screen.getByText("Zeit: 11:00–12:00 (Zuweisung im Stundenplan)"),
-      ).toBeInTheDocument();
-      // Another assigned Schulbegleiter may stand in too.
-      await pick(user, "Testperson Eins");
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-
-      expect(actions.createVertretungAction).toHaveBeenCalledTimes(1);
-      expect(actions.createVertretungAction).toHaveBeenCalledWith({
-        childId: CHILD_ID,
-        substituteProfileId: "profile-1",
-        replacedProfileId: "profile-3",
-        date: DATE,
-        startTime: null,
-        endTime: null,
-      });
-      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-      expect(toast.success).toHaveBeenCalledWith("Vertretung gespeichert.");
-    });
-
-    // Decided on main 2026-12-22: the Vertreter field starts empty, so nobody
-    // is booked as substitute just for being first in the list.
-    it("starts with no substitute picked, refuses to save until one is chosen, then saves the choice", async () => {
-      const { user, onChanged } = renderDay({ assignments: assigned });
-
-      await choose(user, "Vertretung");
-      const field = screen.getByRole("combobox");
-      expect(field).not.toHaveTextContent("Testperson");
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-
-      expect(
-        screen.getByText("Bitte den Vertreter wählen."),
-      ).toBeInTheDocument();
-      expect(actions.createVertretungAction).not.toHaveBeenCalled();
-      expect(onChanged).not.toHaveBeenCalled();
-
-      await pick(user, "Testperson Zwei");
-      expect(field).toHaveTextContent("Testperson Zwei");
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-
-      expect(actions.createVertretungAction).toHaveBeenCalledWith({
-        childId: CHILD_ID,
-        substituteProfileId: "profile-2",
-        replacedProfileId: "profile-1",
-        date: DATE,
-        startTime: null,
-        endTime: null,
-      });
-      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-    });
-
-    // Decided on main 2026-12-22: a Vertretung can be planned for a
-    // Schulbegleiter whose invitation is open.
-    it("lets the admin pick a substitute whose invitation is open, and books them", async () => {
-      const invited = { ...INVITED, id: "profile-4", name: "Testperson Vier" };
-      const { user, onChanged } = renderDay({
-        assignments: assigned,
-        schoolAssistantOptions: [...SCHOOL_ASSISTANTS, invited],
-      });
-
-      await choose(user, "Vertretung");
-      await user.click(screen.getByRole("combobox"));
-      const option = await screen.findByRole("option", {
-        name: "Testperson Vier",
-      });
-      expect(option).not.toHaveAttribute("aria-disabled", "true");
-      await user.click(option);
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-
-      expect(actions.createVertretungAction).toHaveBeenCalledWith(
-        expect.objectContaining({ substituteProfileId: "profile-4" }),
-      );
-      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
-      expect(toast.success).toHaveBeenCalledWith("Vertretung gespeichert.");
-    });
-
-    it("picks a sick Schulbegleiter first and marks them, and never offers them as their own substitute", async () => {
-      const { user } = renderDay({
-        assignments: withAccounts,
-        sickUserIds: new Set(["user-2"]),
-      });
-
-      await choose(user, "Vertretung");
-
-      const drei = screen.getByRole("radio", { name: /Testperson Drei/ });
-      expect(drei).toBeChecked();
-      expect(within(drei.closest("label")!).getByText("krank")).toBeVisible();
-      await user.click(screen.getByRole("combobox"));
-      expect(
-        (await screen.findAllByRole("option")).map((o) => o.textContent),
-      ).toEqual(["Testperson Eins", "Testperson Zwei"]);
-    });
-
-    it("greys out a Schulbegleiter already replaced that day", async () => {
-      const { user } = renderDay({
-        assignments: assigned,
-        vertretungen: [vertretungBlock()],
-      });
-
-      await choose(user, "Vertretung");
-
-      const eins = screen.getByRole("radio", { name: /Testperson Eins/ });
-      expect(eins).toBeDisabled();
-      expect(
-        within(eins.closest("label")!).getByText("schon vertreten"),
-      ).toBeVisible();
-      expect(
-        screen.getByRole("radio", { name: "Testperson Drei" }),
-      ).toBeChecked();
-    });
-
-    it.each([
-      ["nobody is assigned", [], []],
-      ["everyone assigned is replaced", assigned, ["profile-1", "profile-3"]],
-    ])("is not offered when %s", async (_why, assignments, replaced) => {
-      const { user } = renderDay({
-        assignments,
-        vertretungen: replaced.map((id) =>
-          vertretungBlock(null, null, { id, name: id }),
-        ),
-      });
-
-      await user.click(screen.getByRole("button", { name: ADD }));
-
-      expect(
-        await screen.findByRole("button", { name: "Zuweisung" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Vertretung" })).toBeNull();
-    });
-
-    it.each([
-      [
-        "the Zuweisung lies outside the Stundenplan",
-        [schedule("13:00", "15:00")],
-        "Zeit: nichts laut Stundenplan (Zuweisung im Stundenplan)",
-      ],
-      [
-        "the day has no Stundenplan",
-        [],
-        "Zeit: 10:00–12:00 (Zuweisung im Stundenplan)",
-      ],
-    ])("says what is covered when %s", async (_why, daySchedules, text) => {
-      const { user } = renderDay({ assignments: assigned, daySchedules });
-
-      await choose(user, "Vertretung");
-      await user.click(screen.getByRole("radio", { name: "Testperson Drei" }));
-
-      expect(screen.getByText(text)).toBeInTheDocument();
-    });
-
-    it("asks for a substitute when there is none to pick, and saves nothing", async () => {
-      const { user, onChanged } = renderDay({
-        assignments: assigned,
-        schoolAssistantOptions: [],
-      });
-
-      await choose(user, "Vertretung");
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-
-      expect(
-        screen.getByText("Bitte den Vertreter wählen."),
-      ).toBeInTheDocument();
-      expect(actions.createVertretungAction).not.toHaveBeenCalled();
-      expect(onChanged).not.toHaveBeenCalled();
-    });
-
-    it("keeps the form open with the server's refusal, and reports no change", async () => {
-      const { user, onChanged } = renderDay({ assignments: assigned });
-      actions.createVertretungAction.mockResolvedValueOnce({
-        ok: false,
-        error: "Laut Stundenplan gibt es an diesem Tag nichts zu vertreten.",
-      });
-
-      await choose(user, "Vertretung");
-      await pick(user, "Testperson Zwei");
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-
-      expect(
-        await screen.findByText(
-          "Laut Stundenplan gibt es an diesem Tag nichts zu vertreten.",
-        ),
-      ).toBeInTheDocument();
-      expect(screen.getByText("Vertretung eintragen")).toBeInTheDocument();
-      expect(toast.success).not.toHaveBeenCalled();
-      expect(onChanged).not.toHaveBeenCalled();
     });
 
     it("shows a Vertretung without a place in a block as a chip, with whom it replaces", () => {
@@ -1201,50 +1029,6 @@ describe("DayQuickAddSection", () => {
       expect(
         screen.getByTitle(/Testperson Zwei ist krank gemeldet/),
       ).toHaveClass("bg-stone-400/30");
-    });
-
-    // Clara 08–10 and Dan 10–12 may share a day.
-    it("offers the rest of the day when a part is covered, and saves it with its times", async () => {
-      const { user } = renderDay({
-        assignments: assigned,
-        daySchedules: [schedule("08:00", "12:00")],
-        vertretungen: [vertretungBlock("08:00", "10:00")],
-      });
-      expect(assignmentChip("Testperson Eins", "Ganzer Tag")).toHaveAttribute(
-        "title",
-        "Zuweisung Testperson Eins, Ganzer Tag – außerhalb des Stundenplans – vertreten 08:00–10:00",
-      );
-
-      await choose(user, "Vertretung");
-      expect(
-        screen.getByRole("radio", { name: "Testperson Eins" }),
-      ).toBeChecked();
-      expect(
-        screen.getByText("Noch offen: 10:00–12:00 (Zuweisung im Stundenplan)"),
-      ).toBeInTheDocument();
-      expect(screen.getByLabelText("Von")).toHaveValue("10:00");
-      expect(screen.getByLabelText("Bis")).toHaveValue("12:00");
-      await pick(user, "Testperson Drei");
-      await user.click(screen.getByRole("button", { name: "Anlegen" }));
-
-      expect(actions.createVertretungAction).toHaveBeenCalledWith({
-        childId: CHILD_ID,
-        substituteProfileId: "profile-3",
-        replacedProfileId: "profile-1",
-        date: DATE,
-        startTime: "10:00",
-        endTime: "12:00",
-      });
-    });
-
-    it("says when the time is not known", async () => {
-      const { user } = renderDay({ assignments: assigned });
-
-      await choose(user, "Vertretung");
-
-      expect(
-        screen.getByText("Zeit nicht bekannt (kein Stundenplan)"),
-      ).toBeInTheDocument();
     });
 
     it("greys out a Vertretung with nothing left to cover, and says so", async () => {
@@ -1296,7 +1080,10 @@ describe("DayQuickAddSection", () => {
       expect(
         await screen.findByText("Vertretung bearbeiten"),
       ).toBeInTheDocument();
-      expect(screen.getByText("Vertritt: Testperson Eins")).toBeInTheDocument();
+      expect(screen.getByText("Wer fällt aus?")).toBeInTheDocument();
+      expect(screen.getByText(/^Für/, { selector: "p" })).toHaveTextContent(
+        "Für Testperson Eins · 11:00–13:00",
+      );
       expect(screen.getByLabelText("Von")).toHaveValue("11:00");
       await pick(user, "Testperson Drei");
       fireEvent.change(screen.getByLabelText("Bis"), {
@@ -1328,7 +1115,7 @@ describe("DayQuickAddSection", () => {
       const field = screen.getByRole("combobox");
       expect(field).toHaveTextContent("Testperson Zwei");
       await pick(user, "Testperson Zwei");
-      expect(field).toHaveTextContent("Wer vertritt?");
+      expect(field).toHaveTextContent("Wer springt ein?");
       await user.click(screen.getByRole("button", { name: "Speichern" }));
 
       expect(
@@ -1492,7 +1279,7 @@ describe("DayQuickAddSection", () => {
     it("saves the day's date with the trimmed note", async () => {
       const { user, onChanged } = renderDay();
 
-      await choose(user, "Krankheit");
+      await choose(user, "Kind krank");
       await user.type(
         screen.getByPlaceholderText("Notiz (optional)…"),
         "  Arzttermin  ",
@@ -1515,13 +1302,13 @@ describe("DayQuickAddSection", () => {
         error: "Kind nicht gefunden.",
       });
 
-      await choose(user, "Krankheit");
+      await choose(user, "Kind krank");
       await user.click(screen.getByRole("button", { name: "Anlegen" }));
 
       expect(
         await screen.findByText("Kind nicht gefunden."),
       ).toBeInTheDocument();
-      expect(screen.getByText("Krankheitstag")).toBeInTheDocument();
+      expect(screen.getByText("Kind krank")).toBeInTheDocument();
       expect(onChanged).not.toHaveBeenCalled();
     });
   });
@@ -1779,13 +1566,13 @@ describe("DayQuickAddSection", () => {
   });
 
   it("saves nothing when the admin goes back or closes the menu, and opens it again at the choice", async () => {
-    const { user, onChanged } = renderDay({
+    const { user, onChanged, onPlace } = renderDay({
       assignments: [
         slot("a1", "profile-1", "Testperson Eins", "08:00", "12:00"),
       ],
     });
 
-    await choose(user, "Krankheit");
+    await choose(user, "Kind krank");
     await user.type(screen.getByPlaceholderText("Notiz (optional)…"), "Test");
     await user.click(screen.getByRole("button", { name: "Zurück" }));
     expect(
@@ -1793,21 +1580,310 @@ describe("DayQuickAddSection", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    expect(await screen.findByText("Weiter")).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByText("Vertretung eintragen")).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByText("Weiter")).toBeNull());
 
     await user.click(screen.getByRole("button", { name: ADD }));
     expect(
       await screen.findByRole("button", { name: "Zuweisung" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Vertretung eintragen")).toBeNull();
+    expect(screen.queryByText("Weiter")).toBeNull();
 
     for (const action of Object.values(actions)) {
+      if (action === actions.listBusyTimesAction) continue;
       expect(action).not.toHaveBeenCalled();
     }
     expect(onChanged).not.toHaveBeenCalled();
+    expect(onPlace).not.toHaveBeenCalled();
+  });
+});
+
+// The "+" of a day (decided 2026-12-24): four entries with the legend's
+// icons and colours. Zuweisung and Vertretung ask who, then the calendar
+// waits for a tap on the day's Stundenplan (onPlace; the tap itself is in
+// placing.test.tsx). The two sick entries save the existing sick days.
+describe("the “+” menu", () => {
+  it("offers the four entries in the legend's order", async () => {
+    const { user } = renderDay();
+    await user.click(screen.getByRole("button", { name: ADD }));
+    const menu = within(
+      await screen.findByRole("group", { name: "Hinzufügen" }),
+    );
+    expect(menu.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "Zuweisung",
+      "Vertretung",
+      "Schulbegleiter krank",
+      "Kind krank",
+    ]);
+  });
+
+  it("asks for whom a Zuweisung is, then hands the choice to the calendar to tap, saving nothing", async () => {
+    const { user, onPlace } = renderDay();
+    await choose(user, "Zuweisung");
+    expect(screen.getByText("Für wen?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    expect(
+      screen.getByText("Bitte einen Schulbegleiter wählen."),
+    ).toBeInTheDocument();
+    expect(onPlace).not.toHaveBeenCalled();
+
+    await pick(user, "Testperson Zwei");
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+    expect(onPlace).toHaveBeenCalledWith({
+      kind: "assignment",
+      person: { id: "profile-2", name: "Testperson Zwei" },
+    });
+    await waitFor(() => expect(screen.queryByText("Für wen?")).toBeNull());
+    expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
+  });
+
+  it("asks “Wer springt ein?” for a Vertretung, free people first, then hands it to the calendar", async () => {
+    actions.listBusyTimesAction.mockResolvedValue({
+      ok: true,
+      data: [
+        {
+          profileId: "profile-2",
+          childName: "Ida Winter",
+          start: "09:00",
+          end: "10:00",
+        },
+      ],
+    });
+    const { user, onPlace } = renderDay({
+      assignments: [slot("a1", "profile-1", "Testperson Eins", null, null)],
+      daySchedules: [
+        { id: "s1", weekday: WEEKDAY, startTime: "08:00", endTime: "12:00" },
+      ],
+    });
+    await choose(user, "Vertretung");
+    expect(actions.listBusyTimesAction).toHaveBeenCalledWith(CHILD_ID, DATE);
+    await user.click(screen.getByRole("combobox"));
+    await waitFor(() =>
+      expect(screen.getByText("Schon eingeplant")).toBeInTheDocument(),
+    );
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Testperson Eins",
+      "Testperson Drei",
+      "Testperson Zweihat 09:00–10:00 bei Ida Winter",
+    ]);
+    await user.click(screen.getByRole("option", { name: /Testperson Drei/ }));
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+    expect(onPlace).toHaveBeenCalledWith({
+      kind: "vertretung",
+      person: { id: "profile-3", name: "Testperson Drei" },
+    });
+    expect(actions.createVertretungAction).not.toHaveBeenCalled();
+  });
+
+  it("says there is nobody to stand in for on a day without a Zuweisung", async () => {
+    const { user, onPlace } = renderDay();
+    await choose(user, "Vertretung");
+    expect(
+      screen.getByText(/An diesem Tag ist niemand zugewiesen/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Weiter" })).toBeNull();
+    expect(onPlace).not.toHaveBeenCalled();
+  });
+
+  it("is not offered while the calendar waits for a tap", () => {
+    renderDay({
+      placing: {
+        kind: "assignment",
+        date: "2026-10-23",
+        person: { id: "profile-2", name: "Testperson Zwei" },
+        onDone: vi.fn(),
+      },
+    });
+    expect(screen.getByRole("button", { name: ADD })).toBeDisabled();
+  });
+
+  describe("Schulbegleiter krank", () => {
+    it("preselects the only person assigned that day and saves their sick day for this date", async () => {
+      const { user, onChanged } = renderDay({
+        assignments: [
+          slot("a1", "profile-1", "Testperson Eins", "08:00", "12:00"),
+        ],
+      });
+      await choose(user, "Schulbegleiter krank");
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Eins");
+      await user.type(screen.getByLabelText("Notiz"), "  Fieber  ");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+      await waitFor(() =>
+        expect(actions.createSickDayAsAdminAction).toHaveBeenCalledWith({
+          profileId: "profile-1",
+          date: DATE,
+          note: "Fieber",
+        }),
+      );
+      expect(actions.listSickDaysForSchoolAssistantAction).toHaveBeenCalledWith(
+        "profile-1",
+        2026,
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(toast.success).toHaveBeenCalledWith(
+        "Krankheitstag eingetragen. Er zählt, sobald die Schulbegleitung ihn bestätigt hat.",
+      );
+    });
+
+    it("lists the people assigned that day first, and offers nobody whose invitation is open", async () => {
+      const { user } = renderDay({
+        assignments: [
+          slot("a1", "profile-2", "Testperson Zwei", "08:00", "10:00"),
+          slot("a2", "profile-1", "Testperson Eins", "10:00", "12:00"),
+        ],
+        schoolAssistantOptions: [...SCHOOL_ASSISTANTS.slice(0, 2), INVITED],
+      });
+      await choose(user, "Schulbegleiter krank");
+      // Two assigned: nobody is chosen for the admin.
+      const field = screen.getByRole("combobox");
+      expect(field).toHaveTextContent("Schulbegleiter wählen");
+      await user.click(field);
+      expect(
+        (await screen.findAllByRole("option")).map((o) => o.textContent),
+      ).toEqual([
+        "Testperson Eins",
+        "Testperson Zwei",
+        "Testperson Drei (Einladung offen)",
+      ]);
+      expect(screen.getByText("An diesem Tag zugewiesen")).toBeInTheDocument();
+      expect(
+        screen.getByRole("option", { name: /Testperson Drei/ }),
+      ).toHaveAttribute("aria-disabled", "true");
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+      expect(
+        await screen.findByText("Bitte wählen, wer krank ist."),
+      ).toBeInTheDocument();
+      expect(actions.createSickDayAsAdminAction).not.toHaveBeenCalled();
+    });
+
+    it("warns when the month is handed over already, and still saves", async () => {
+      actions.listSickDaysForSchoolAssistantAction.mockResolvedValue({
+        ok: true,
+        data: { sickDays: [], handedOverMonths: [{ year: 2026, month: 10 }] },
+      });
+      const { user } = renderDay({
+        assignments: [
+          slot("a1", "profile-1", "Testperson Eins", "08:00", "12:00"),
+        ],
+      });
+      await choose(user, "Schulbegleiter krank");
+      expect(
+        await screen.findByText(
+          "Der Oktober 2026 ist bereits an die Lehrkraft übergeben. Der Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten.",
+        ),
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+      await waitFor(() =>
+        expect(actions.createSickDayAsAdminAction).toHaveBeenCalled(),
+      );
+    });
+
+    it("keeps the form open with the server's refusal, and reports no change", async () => {
+      actions.createSickDayAsAdminAction.mockResolvedValueOnce({
+        ok: false,
+        error: "Für diesen Tag gibt es schon einen Krankheitstag.",
+      });
+      const { user, onChanged } = renderDay({
+        assignments: [
+          slot("a1", "profile-1", "Testperson Eins", "08:00", "12:00"),
+        ],
+      });
+      await choose(user, "Schulbegleiter krank");
+      await user.click(screen.getByRole("button", { name: "Anlegen" }));
+      expect(
+        await screen.findByText(
+          "Für diesen Tag gibt es schon einen Krankheitstag.",
+        ),
+      ).toBeInTheDocument();
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// A Zuweisung without a place in a block (no Stundenplan, say) is tapped as
+// its chip while the calendar waits for a Vertretung's tap.
+describe("placing a Vertretung on a chip", () => {
+  const eins = slot("a1", "profile-1", "Testperson Eins", null, null);
+  const placing = (): Placing => ({
+    kind: "vertretung",
+    date: DATE,
+    person: { id: "profile-2", name: "Testperson Zwei" },
+    onDone: vi.fn(),
+  });
+
+  it("opens the card for the person whose chip it is, and saves for all of their time", async () => {
+    const p = placing();
+    const { user, onChanged } = renderDay({ assignments: [eins], placing: p });
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /^Zuweisung Testperson Eins, Ganzer Tag.*: hier eintragen$/,
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "Testperson Zwei vertritt Testperson Eins · Zeit nicht bekannt",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Anlegen" }));
+
+    await waitFor(() =>
+      expect(actions.createVertretungAction).toHaveBeenCalledWith({
+        childId: CHILD_ID,
+        substituteProfileId: "profile-2",
+        replacedProfileId: "profile-1",
+        date: DATE,
+        startTime: null,
+        endTime: null,
+      }),
+    );
+    expect(p.onDone).toHaveBeenCalled();
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+  });
+
+  it("asks who steps in again when “ändern” makes the substitute the one who is out", async () => {
+    const { user } = renderDay({
+      assignments: [
+        eins,
+        slot("a2", "profile-2", "Testperson Zwei", null, null),
+      ],
+      placing: placing(),
+    });
+    await user.click(
+      screen.getByRole("button", {
+        name: /^Zuweisung Testperson Eins, Ganzer Tag.*: hier eintragen$/,
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Wer fällt aus? Testperson Eins ändern",
+      }),
+    );
+    await user.click(screen.getByRole("radio", { name: /Testperson Zwei/ }));
+
+    expect(screen.getByRole("combobox")).toHaveTextContent("Wer springt ein?");
+    await user.click(screen.getByRole("button", { name: "Anlegen" }));
+    expect(
+      await screen.findByText("Bitte den Vertreter wählen."),
+    ).toBeInTheDocument();
+    expect(actions.createVertretungAction).not.toHaveBeenCalled();
+  });
+
+  it("leaves the substitute's own chip and the Vertretungen untappable", () => {
+    renderDay({
+      assignments: [slot("a2", "profile-2", "Testperson Zwei", null, null)],
+      vertretungen: [vertretungBlock()],
+      placing: placing(),
+    });
+    expect(
+      screen.getByRole("button", { name: /^Zuweisung Testperson Zwei/ }),
+    ).toBeDisabled();
+    expect(vertretungChip("Testperson Eins")).toBeDisabled();
   });
 });
 
@@ -1840,11 +1916,10 @@ describe("a Zuweisung from a day that was changed on its own", () => {
   }
 
   it("keeps the weekly times when one is added from the date on, and names them", async () => {
-    const { user } = renderDay({
+    const { user } = renderAssignmentForm({
       assignments: [],
       weeklyAssignments: [window("w1", "08:00", "10:00", "plan")],
     });
-    await choose(user, "Zuweisung");
     await pick(user, "Testperson Eins");
     await fillInTimes(user, "10:00", "12:00");
     await user.click(screen.getByRole("radio", { name: /Ab diesem Datum/ }));
@@ -1915,37 +1990,5 @@ describe("a day without lessons", () => {
       "title",
       expect.stringMatching(/außerhalb des Stundenplans/),
     );
-  });
-});
-
-describe("a Vertretung whose substitute turns out to be the one replaced", () => {
-  it("asks for the substitute again instead of taking someone else", async () => {
-    const person = (n: string, name: string): SerializedAssignment => ({
-      id: `a${n}`,
-      profileId: `profile-${n}`,
-      userId: null,
-      userName: name,
-      weekday: WEEKDAY,
-      startTime: null,
-      endTime: null,
-      source: "plan",
-    });
-    const { user } = renderDay({
-      assignments: [
-        person("1", "Testperson Eins"),
-        person("2", "Testperson Zwei"),
-      ],
-      daySchedules: [
-        { id: "s", weekday: WEEKDAY, startTime: "08:00", endTime: "12:00" },
-      ],
-    });
-    await choose(user, "Vertretung");
-    await user.click(screen.getByRole("radio", { name: /Testperson Eins/ }));
-    await pick(user, "Testperson Zwei");
-    await user.click(screen.getByRole("radio", { name: /Testperson Zwei/ }));
-
-    expect(screen.getByRole("combobox")).toHaveTextContent("Wer vertritt?");
-    await user.click(screen.getByRole("button", { name: "Anlegen" }));
-    expect(actions.createVertretungAction).not.toHaveBeenCalled();
   });
 });

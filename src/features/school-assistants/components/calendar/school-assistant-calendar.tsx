@@ -528,32 +528,10 @@ function PlanDetails({
         Vertretung eintragen
       </Button>
     );
-  if (editing && !box.vertretung) {
-    return (
-      <div className="flex flex-col gap-2">
-        <PartlyOutsideLines list={box.partlyOutside} />
-        <SchoolAssistantAssignmentForm
-          profileId={planning.profileId}
-          isoDate={date}
-          editing={{ childId: box.childId, time: box.plan }}
-          onSaved={() => {
-            setEditing(direct);
-            onClose?.();
-            planning.onSaved();
-          }}
-          onCancel={() => {
-            setEditing(direct);
-            onClose?.();
-          }}
-        />
-        {standInButton}
-        {entries}
-        <ChildLink childId={box.childId} />
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-2 text-sm">
+  // The block's overview, on top of the panel wherever it is opened (decided
+  // by the developer 2026-12-24, as in the child's calendar).
+  const overview = (
+    <>
       <div>
         <div className="font-medium">{box.childName}</div>
         <div className="text-xs text-muted-foreground">
@@ -584,6 +562,35 @@ function PlanDetails({
         planned={box.sbSick ? [] : [box.plan]}
         entries={box.entries}
       />
+    </>
+  );
+  if (editing && !box.vertretung) {
+    return (
+      <div className="flex flex-col gap-2 text-sm">
+        {overview}
+        <SchoolAssistantAssignmentForm
+          profileId={planning.profileId}
+          isoDate={date}
+          editing={{ childId: box.childId, time: box.plan }}
+          onSaved={() => {
+            setEditing(direct);
+            onClose?.();
+            planning.onSaved();
+          }}
+          onCancel={() => {
+            setEditing(direct);
+            onClose?.();
+          }}
+        />
+        {standInButton}
+        {entries}
+        <ChildLink childId={box.childId} />
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      {overview}
       {entries}
       {box.vertretung ? (
         <p className="text-[11px] text-muted-foreground">

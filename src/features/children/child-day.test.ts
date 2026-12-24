@@ -368,9 +368,47 @@ describe("buildChildDay", () => {
     // … but Carl's time until now has no entry of his.
     expect(d.planBoxes[0].people.map((p) => [p.name, p.missing])).toEqual([
       ["Anna", []],
-      ["Carl", [{ start: "08:00", end: "10:00" }]],
+      ["Carl", [{ start: "08:00", end: "10:00", running: true }]],
     ]);
     expect(d.planBoxes[0].alert).toBe(true);
+  });
+
+  // "Ohne Eintrag von Jonas Vogel: 10:00–10:59 (bis jetzt)" (decided by the
+  // developer 2026-12-24): only the span that ends now, today, while the
+  // planned time goes on.
+  it("marks time without an entry that runs until now, today, and no span that is over", () => {
+    // Today, 10:59: no entry from 10:00; 08:00–09:00 is over and done.
+    const today = day({
+      assignments: [anna],
+      entries: [entry("09:00", "10:00")],
+      pastUntil: 10 * 60 + 59,
+    });
+    expect(today.planBoxes[0].people[0].missing).toEqual([
+      { start: "08:00", end: "09:00" },
+      { start: "10:00", end: "10:59", running: true },
+    ]);
+
+    // A past day: nothing runs any more.
+    const past = day({
+      assignments: [anna],
+      entries: [entry("09:00", "10:00")],
+      pastUntil: 24 * 60,
+    });
+    expect(past.planBoxes[0].people[0].missing).toEqual([
+      { start: "08:00", end: "09:00" },
+      { start: "10:00", end: "12:00" },
+    ]);
+
+    // Today after the planned time: over, though it ended not long ago.
+    const after = day({
+      assignments: [anna],
+      entries: [entry("09:00", "10:00")],
+      pastUntil: 12 * 60,
+    });
+    expect(after.planBoxes[0].people[0].missing).toEqual([
+      { start: "08:00", end: "09:00" },
+      { start: "10:00", end: "12:00" },
+    ]);
   });
 
   it("does not warn about someone replaced, sick, or without an account", () => {

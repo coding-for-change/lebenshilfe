@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Pencil,
   Plus,
-  Trash2,
   Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,18 +32,19 @@ import {
 } from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
 import type { PlaceStart, Placing } from "./placing";
+import { blockBadges, blockMarkWords } from "./plan-block-box";
 import {
+  BlockPanel,
   PersonMissingLines,
   SickOpenLine,
   UnassignedLine,
-  blockBadges,
-  blockMarkWords,
-} from "./plan-block-box";
+  cardKey,
+} from "./block-panel";
 import { BlockSectionRow, type DayContext } from "./block-sections";
 import { useDeleteEntry } from "./use-delete-entry";
 import { formLessons, weeklyBlocksOn } from "../../day-lessons";
 import { holidayTitle } from "@/components/calendar/holiday-title";
-import { buildChildDay } from "../../child-day";
+import { buildChildDay, type BlockSection } from "../../child-day";
 import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
 import {
@@ -63,7 +63,7 @@ import {
   TINT_HEADER,
   VERTRETUNG_MARK,
 } from "@/components/calendar/plan-boxes";
-import { TimeRangeFields } from "./event-form-shell";
+import { ScheduleFormSheet } from "./schedule-form-sheet";
 import {
   DAY_LABELS_DE,
   DAY_SHORT_DE,
@@ -155,6 +155,13 @@ export function CalendarMobileView({
   // The dates of the days Mo … So; a day shows and saves exactly its date.
   const weekDates = useMemo(() => weekIsoDates(weekStart), [weekStart]);
   const [scheduleSheet, setScheduleSheet] = useState<ScheduleSheetState>(null);
+  // A block's panel (decided by the developer 2026-12-24, see BlockPanel):
+  // the card opened first, and while placing the section tapped.
+  const [blockSheet, setBlockSheet] = useState<{
+    blockId: string;
+    focus: string | null;
+    section: BlockSection | null;
+  } | null>(null);
 
   // The Stundenplan of each date of the visible week (the date's own, or the
   // weekly plan version in effect).
@@ -236,6 +243,32 @@ export function CalendarMobileView({
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : "Zurücksetzen fehlgeschlagen.",
+      );
+    }
+  }
+  // "Block an diesem Tag entfernen" from a block's panel.
+  async function deleteBlock(id: string) {
+    try {
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            setDayScheduleAction({
+              confirmed,
+              childId,
+              date: dayPlan.date,
+              blocks: dayPlan.blocks
+                .filter((b) => b.id !== id)
+                .map(({ startTime, endTime }) => ({ startTime, endTime })),
+            }),
+          ),
+        ask,
+      );
+      if (!saved) return;
+      toast.success("Block für diesen Tag entfernt.");
+      onChanged();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
       );
     }
   }
@@ -540,9 +573,15 @@ export function CalendarMobileView({
                     <button
                       type="button"
                       disabled={still}
-                      aria-label={`Stundenplan ${s.startTime}–${s.endTime} bearbeiten${box ? blockMarkWords(box) : ""}`}
+                      aria-label={`Stundenplan ${s.startTime}–${s.endTime}${box ? blockMarkWords(box) : ""}`}
                       onClick={() =>
-                        setScheduleSheet({ mode: "edit", schedule: s })
+                        box
+                          ? setBlockSheet({
+                              blockId: s.id,
+                              focus: null,
+                              section: null,
+                            })
+                          : setScheduleSheet({ mode: "edit", schedule: s })
                       }
                       className="flex items-center justify-between gap-2 text-left active:brightness-95"
                     >
@@ -553,7 +592,11 @@ export function CalendarMobileView({
                         {box ? <Badges kinds={blockBadges(box)} /> : null}
                         {box?.alert ? <DeviationAlert /> : null}
                       </span>
-                      <Pencil className="size-4 text-muted-foreground" />
+                      {box ? (
+                        <ChevronRight className="size-4 text-muted-foreground" />
+                      ) : (
+                        <Pencil className="size-4 text-muted-foreground" />
+                      )}
                     </button>
                     {!box ? (
                       <span className="text-xs">Kein Einsatz geplant</span>
@@ -565,6 +608,13 @@ export function CalendarMobileView({
                               section={section}
                               fills={box.fills}
                               context={context}
+                              onPick={(picked) =>
+                                setBlockSheet({
+                                  blockId: s.id,
+                                  focus: cardKey(picked),
+                                  section: still ? picked : null,
+                                })
+                              }
                             />
                           </li>
                         ))}
@@ -620,6 +670,47 @@ export function CalendarMobileView({
         </section>
       ) : null}
 
+      {(() => {
+        const box = blockSheet ? planBoxById.get(blockSheet.blockId) : null;
+        if (!blockSheet || !box) return null;
+        const block = dayPlan.blocks.find((b) => b.id === blockSheet.blockId);
+        return (
+          <MobileSheet
+            open
+            onOpenChange={(open) => {
+              if (!open) setBlockSheet(null);
+            }}
+            title={`Stundenplan ${box.block.startTime}–${box.block.endTime}`}
+            description={`${DAY_LABELS_DE[selectedWeekday]}, ${formatDate(parseIsoDate(dayPlan.date))}`}
+          >
+            <BlockPanel
+              key={`${blockSheet.focus}|${blockSheet.section?.key ?? ""}`}
+              box={{
+                block: { start: box.block.startTime, end: box.block.endTime },
+                fills: box.fills,
+                sections: box.sections,
+                people: box.people,
+                unassigned: box.unassigned,
+                sickOpen: box.sickOpen,
+                entries: box.entries,
+              }}
+              dayChanged={dayPlan.source === "day"}
+              onResetDay={resetDay}
+              onEditSchedule={
+                block
+                  ? () => setScheduleSheet({ mode: "edit", schedule: block })
+                  : undefined
+              }
+              onDelete={() => deleteBlock(blockSheet.blockId)}
+              context={context}
+              focus={blockSheet.focus}
+              placing={blockSheet.section}
+              onClose={() => setBlockSheet(null)}
+            />
+          </MobileSheet>
+        );
+      })()}
+
       {scheduleSheet ? (
         <ScheduleFormSheet
           open
@@ -646,156 +737,5 @@ export function CalendarMobileView({
         Wochenstundenplan bearbeiten
       </Button>
     </div>
-  );
-}
-
-function ScheduleFormSheet({
-  open,
-  onOpenChange,
-  childId,
-  date,
-  dayBlocks,
-  dayLabel,
-  schedule,
-  onChanged,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  childId: string;
-  /** Only this date's Stundenplan changes. */
-  date: string;
-  dayBlocks: DayBlock[];
-  dayLabel: string;
-  schedule: DayBlock | null;
-  onChanged: () => void;
-}) {
-  const isEdit = schedule != null;
-  const [start, setStart] = useState(schedule?.startTime ?? "08:00");
-  const [end, setEnd] = useState(schedule?.endTime ?? "13:00");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const { ask, dialog: confirmDialog } = useConfirm();
-
-  async function handleSave() {
-    setError(null);
-    setBusy(true);
-    try {
-      const blocks = schedule
-        ? dayBlocks.map((b) =>
-            b.id === schedule.id ? { ...b, startTime: start, endTime: end } : b,
-          )
-        : [...dayBlocks, { id: "new", startTime: start, endTime: end }];
-      const saved = await savePlanChange(
-        (confirmed) =>
-          runAction(
-            setDayScheduleAction({
-              confirmed,
-              childId,
-              date,
-              blocks: blocks.map(({ startTime, endTime }) => ({
-                startTime,
-                endTime,
-              })),
-            }),
-          ),
-        ask,
-      );
-      if (!saved) return;
-      toast.success(schedule ? "Block geändert." : "Block hinzugefügt.", {
-        description: "Nur für diesen Tag – andere Tage bleiben unverändert.",
-      });
-      onChanged();
-      onOpenChange(false);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDelete() {
-    if (!schedule) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const saved = await savePlanChange(
-        (confirmed) =>
-          runAction(
-            setDayScheduleAction({
-              confirmed,
-              childId,
-              date,
-              blocks: dayBlocks
-                .filter((b) => b.id !== schedule.id)
-                .map(({ startTime, endTime }) => ({ startTime, endTime })),
-            }),
-          ),
-        ask,
-      );
-      if (!saved) return;
-      toast.success("Block für diesen Tag entfernt.");
-      onChanged();
-      onOpenChange(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Löschen fehlgeschlagen.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <MobileSheet
-      open={open}
-      onOpenChange={onOpenChange}
-      title={isEdit ? "Block bearbeiten" : "Block hinzufügen"}
-      description={dayLabel}
-      footer={
-        <>
-          {isEdit ? (
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={busy}
-              className="mr-auto"
-            >
-              <Trash2 /> Löschen
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            disabled={busy}
-          >
-            Abbrechen
-          </Button>
-          <Button
-            type="button"
-            onClick={handleSave}
-            disabled={busy}
-          >
-            {busy ? "Speichert…" : isEdit ? "Speichern" : "Anlegen"}
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        {confirmDialog}
-        <TimeRangeFields
-          start={start}
-          end={end}
-          onStartChange={setStart}
-          onEndChange={setEnd}
-        />
-        <p className="text-xs text-muted-foreground">
-          Gilt nur für diesen Tag. Den Stundenplan für alle Wochen ändern Sie
-          unter „Wochenstundenplan bearbeiten“.
-        </p>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      </div>
-    </MobileSheet>
   );
 }

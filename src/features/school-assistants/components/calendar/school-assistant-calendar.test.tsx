@@ -638,6 +638,12 @@ describe("SchoolAssistantCalendar", () => {
     expect(
       await dialog.findByText("Zuweisung bearbeiten · Lena Fischer"),
     ).toBeInTheDocument();
+    // The block's overview on top, as in the child's calendar (decided by
+    // the developer 2026-12-24): the child, the plan and what is off.
+    expect(dialog.getByText("Geplant:").parentElement).toHaveTextContent(
+      "Geplant: 08:00–12:00",
+    );
+    expect(dialog.getByText(/^Überstunden \(\+\)/)).toBeInTheDocument();
     expect(dialog.getByText(/Ausflug/)).toBeInTheDocument();
     expect(
       dialog.getByRole("button", { name: "Eintrag 08:00–12:30 löschen" }),

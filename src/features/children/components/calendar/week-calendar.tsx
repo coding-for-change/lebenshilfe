@@ -60,6 +60,7 @@ import { ChildPlacementBanner } from "./child-placement";
 import type { PlaceStart, Placing } from "./placing";
 import { CalendarMobileView } from "./calendar-mobile-view";
 import { WeeklyPlanDialog } from "./weekly-plan-dialog";
+import { ScheduleFormSheet } from "./schedule-form-sheet";
 import {
   hasStundenplan,
   resolveDay,
@@ -276,6 +277,11 @@ export function KinderWeekCalendar({
   }
 
   const [weeklyPlanOpen, setWeeklyPlanOpen] = useState(false);
+  // "Stundenplan bearbeiten" from a block's panel or its handle ⋮⋮.
+  const [editingBlock, setEditingBlock] = useState<{
+    weekday: number;
+    id: string;
+  } | null>(null);
 
   // Map column → sick day on its date, restricted to the visible week.
   const absencesByWeekday = useMemo(() => {
@@ -766,6 +772,9 @@ export function KinderWeekCalendar({
                         entries={plan.entries}
                         context={contextOf(weekday)}
                         onMove={(s, e) => handleMoveBlock(ev, s, e)}
+                        onEditSchedule={() =>
+                          setEditingBlock({ weekday, id: ev.id })
+                        }
                         onDelete={() => handleDeleteBlock(ev.id)}
                       />
                     ) : extra ? (
@@ -891,6 +900,26 @@ export function KinderWeekCalendar({
           onChanged={onChanged}
         />
       </div>
+
+      {editingBlock &&
+      dayPlans[editingBlock.weekday].blocks.some(
+        (b) => b.id === editingBlock.id,
+      ) ? (
+        <ScheduleFormSheet
+          open
+          onOpenChange={(open) => {
+            if (!open) setEditingBlock(null);
+          }}
+          childId={childId}
+          date={dayPlans[editingBlock.weekday].date}
+          dayBlocks={dayPlans[editingBlock.weekday].blocks}
+          dayLabel={`${DAY_LABELS_DE[editingBlock.weekday]}, ${formatDate(parseIsoDate(dayPlans[editingBlock.weekday].date))}`}
+          schedule={dayPlans[editingBlock.weekday].blocks.find(
+            (b) => b.id === editingBlock.id,
+          )!}
+          onChanged={onChanged}
+        />
+      ) : null}
 
       {weeklyPlanOpen ? (
         <WeeklyPlanDialog

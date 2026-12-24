@@ -71,8 +71,29 @@ export type BlockPerson = {
   out: "vertreten" | "krank" | null;
   /** Their time already over without an entry of their own (only for
    *  someone there, with an account). */
-  missing: Span[];
+  missing: MissingSpan[];
 };
+
+/**
+ * Time over without an entry. `running`: it ends now, today, while the
+ * planned time goes on ("10:00–10:59 (bis jetzt)", decided by the developer
+ * 2026-12-24).
+ */
+export type MissingSpan = Span & { running?: true };
+
+/** Marks the span that ends at `pastUntil` while `planned` goes on. */
+function markRunning(
+  missing: Span[],
+  planned: Span[],
+  pastUntil: number,
+): MissingSpan[] {
+  const goesOn = planned.some(
+    (p) => toMin(p.start) < pastUntil && toMin(p.end) > pastUntil,
+  );
+  return missing.map((m) =>
+    goesOn && toMin(m.end) === pastUntil ? { ...m, running: true } : m,
+  );
+}
 
 export type PlanBox = Span & {
   /** The Stundenplan block; the box (start–end) may be longer when
@@ -369,7 +390,11 @@ export function buildChildDay(input: Input): ChildDay {
           // entry fills the block. Only a reported Vertretung stands in.
           missing:
             p.out === null && userId !== null
-              ? missingEntrySpans(p.spans, ownEntries, input.pastUntil)
+              ? markRunning(
+                  missingEntrySpans(p.spans, ownEntries, input.pastUntil),
+                  p.spans,
+                  input.pastUntil,
+                )
               : [],
         };
       }),

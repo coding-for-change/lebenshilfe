@@ -1,8 +1,7 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
-import { Trash2, Undo2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useRef, useState } from "react";
+import { GripVertical, Undo2 } from "lucide-react";
 import {
   Popover,
   PopoverAnchor,
@@ -16,10 +15,7 @@ import {
   type PositionedEvent,
 } from "@/components/calendar/week-utils";
 import {
-  Badge,
   DeviationAlert,
-  EntryList,
-  FillDeviationLines,
   FillLayer,
   GHOST_FRAME,
   PLAN_FRAME,
@@ -29,6 +25,7 @@ import {
   type BadgeKind,
   type EntryLike,
 } from "@/components/calendar/plan-boxes";
+import { BlockPanel, cardKey } from "./block-panel";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import { useBlockDrag } from "./use-block-drag";
 import {
@@ -36,7 +33,6 @@ import {
   sectionBadges,
   type DayContext,
 } from "./block-sections";
-import { useDeleteEntry } from "./use-delete-entry";
 import type { BlockPerson, BlockSection, ScheduleGhost } from "../../child-day";
 
 /** Height of the block's time on top of its frame, in px. */
@@ -82,10 +78,11 @@ export const blockLabel = (span: Span, box: Marked) =>
  * A Stundenplan block of the child calendar: the frame, filled by Zuweisung
  * and entries, with one section per Zuweisung, Vertretung or time without
  * Zuweisung inside (decided 2026-12-24; see BlockSectionButton), each with
- * its marks in the corner. Its time on top (with the red "!" only for what
- * no mark covers, see PlanBox.alert) opens the Stundenplan's details: the
- * deviations, the entries, back to the weekly Stundenplan, and removing the
- * block for this date. Dragging the time moves the block on this date only.
+ * its marks in the corner. A click anywhere on it opens one panel, the
+ * block's (BlockPanel, decided by the developer 2026-12-24); the section
+ * clicked only decides which person's card is open. The handle ⋮⋮ in its
+ * header moves the block on this date only: by dragging, or with Enter,
+ * which opens its times.
  */
 export function PlanBlockBox({
   ev,
@@ -105,13 +102,14 @@ export function PlanBlockBox({
   entries,
   context,
   onMove,
+  onEditSchedule,
   onDelete,
 }: {
   ev: PositionedEvent;
   /** Box range (may include joined Überstunden). */
   start: string;
   end: string;
-  /** The Stundenplan block itself (what drag moves / the popover shows). */
+  /** The Stundenplan block itself (what drag moves / the panel shows). */
   blockStart: string;
   blockEnd: string;
   fills: Fill[];
@@ -131,15 +129,22 @@ export function PlanBlockBox({
   /** Back to the weekly Stundenplan for this date. */
   onResetDay: () => void;
   vertretung: boolean;
-  entries: (EntryLike & { userName: string })[];
+  entries: (EntryLike & { userId?: string; userName: string })[];
   /** What the sections' forms need. */
   context: DayContext;
   onMove: (newStartHour: number, newEndHour: number) => void | Promise<void>;
+  /** The block's times in a form ("Stundenplan bearbeiten"). */
+  onEditSchedule: () => void;
   onDelete: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const resetHintId = useId();
+  // The panel, with the card opened first (see cardKey); while placing, the
+  // section tapped.
+  const [panel, setPanel] = useState<{
+    focus: string | null;
+    section: BlockSection | null;
+  } | null>(null);
   const justDragged = useRef(false);
+  const placingHere = context.placing?.date === context.isoDate;
   // The box, which may be longer than the block (joined Überstunden), stays
   // inside the grid; what moves is the Stundenplan block.
   const boxStartHour = timeToHours(start);
@@ -157,9 +162,6 @@ export function PlanBlockBox({
     },
   );
   const headerRef = useHideClipped<HTMLButtonElement>();
-  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(
-    context.onChanged,
-  );
   // The time on top stays clear of the marks in the top-right corner of
   // what starts with the box: Überstunden joined before the block, or the
   // block's leftmost section.
@@ -173,18 +175,21 @@ export function PlanBlockBox({
           ? { marks: sectionBadges(first, fills).length, lanes: first.lanes }
           : { marks: 0, lanes: 1 };
       })();
+  const label = blockLabel(
+    { start, end },
+    { fills, unassigned, sickOpen, alert },
+  );
 
-  // Opens on click (after the browser moved focus to this button), never on
-  // pointerdown — otherwise that focus change would close the popover again.
-  function handleClick() {
-    if (justDragged.current) {
-      justDragged.current = false;
-      return;
-    }
-    setOpen(true);
+  function openPanel(section: BlockSection | null) {
+    setPanel({
+      focus: section ? cardKey(section) : null,
+      section: placingHere ? section : null,
+    });
   }
 
-  function handlePointerDown(e: React.PointerEvent<HTMLButtonElement>) {
+  // Grabbing the handle moves the block; a click on it (or Enter) opens its
+  // times instead – unless it was the end of a drag.
+  function handleGripPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0) return;
     e.stopPropagation(); // no drag-to-create in the column underneath
     if (!e.isPrimary) return; // a second finger or a palm during a drag
@@ -193,45 +198,49 @@ export function PlanBlockBox({
   }
 
   return (
-    <div
-      className={cn(
-        "absolute z-10 overflow-hidden rounded bg-background text-[11px] leading-tight",
-        PLAN_FRAME,
-        vertretung && VERTRETUNG_MARK,
-        dragOffset !== null && "ring-2 ring-primary",
-      )}
-      style={slotStyle(ev, dragOffset)}
-      onPointerDown={(e) => e.stopPropagation()}
+    <Popover
+      open={panel !== null}
+      onOpenChange={(open) => {
+        if (!open) setPanel(null);
+      }}
     >
-      <FillLayer
-        start={start}
-        end={end}
-        fills={fills}
-        overBadge
-      />
-      {sections.map((section) => (
-        <BlockSectionButton
-          key={section.key}
-          section={section}
-          boxStart={start}
-          boxEnd={end}
-          headerSpace={HEADER}
-          fills={fills}
-          context={context}
-        />
-      ))}
-      <Popover
-        open={open}
-        onOpenChange={setOpen}
-      >
-        <PopoverAnchor asChild>
-          <button
-            ref={headerRef}
-            type="button"
-            className={cn(
-              "absolute top-0 left-0 z-20 flex cursor-grab items-center justify-between gap-1 px-1 text-left text-[10px] hover:bg-sky-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              dragOffset !== null && "cursor-grabbing",
-            )}
+      <PopoverAnchor asChild>
+        <div
+          data-plan-block=""
+          className={cn(
+            "absolute z-10 overflow-hidden rounded bg-background text-[11px] leading-tight",
+            PLAN_FRAME,
+            vertretung && VERTRETUNG_MARK,
+            dragOffset !== null && "ring-2 ring-primary",
+          )}
+          style={slotStyle(ev, dragOffset)}
+          onPointerDown={(e) => e.stopPropagation()}
+          // Where no section is (Überstunden joined to the block): the panel
+          // with every card collapsed.
+          onClick={() => {
+            if (!placingHere) openPanel(null);
+          }}
+        >
+          <FillLayer
+            start={start}
+            end={end}
+            fills={fills}
+            overBadge
+          />
+          {sections.map((section) => (
+            <BlockSectionButton
+              key={section.key}
+              section={section}
+              boxStart={start}
+              boxEnd={end}
+              headerSpace={HEADER}
+              fills={fills}
+              context={context}
+              onPick={openPanel}
+            />
+          ))}
+          <div
+            className="absolute top-0 left-0 z-20 flex items-center"
             style={{
               height: HEADER,
               width:
@@ -239,106 +248,94 @@ export function PlanBlockBox({
                   ? `calc(${100 / topMarks.lanes}% - ${topMarks.marks * MARK_WIDTH + 2}px)`
                   : "100%",
             }}
-            // While placing, only the sections can be tapped.
-            disabled={context.placing?.date === context.isoDate}
-            aria-label={blockLabel(
-              { start, end },
-              {
-                fills,
-                unassigned,
-                sickOpen,
-                alert,
-              },
-            )}
-            title="Stundenplan – Details beim Anklicken, Verschieben durch Ziehen"
-            onPointerDown={handlePointerDown}
-            onClick={handleClick}
           >
-            <span
-              {...FIT_PART}
-              className="min-w-0 overflow-hidden rounded bg-background/85 px-0.5 font-semibold whitespace-nowrap tabular-nums"
-            >
-              {start}–{end}
-            </span>
-            {alert ? (
-              <DeviationAlert
-                {...FIT_PART}
-                className="ml-auto"
-              />
-            ) : null}
-          </button>
-        </PopoverAnchor>
-        <PopoverContent
-          className="w-72 p-3"
-          align="start"
-          onPointerDown={(e) => e.stopPropagation()}
-          onPointerDownOutside={(e) => e.stopPropagation()}
-        >
-          {entryDialog}
-          <div className="flex flex-col gap-2 text-sm">
-            <div>
-              <div className="text-xs text-muted-foreground">Stundenplan</div>
-              <div className="font-medium tabular-nums">
-                {blockStart}–{blockEnd}
-              </div>
-              {dayChanged ? (
-                <p className="text-[11px] text-muted-foreground">
-                  Nur für diesen Tag geändert.
-                </p>
-              ) : null}
-            </div>
-            <BlockPeople people={people} />
-            <FillDeviationLines fills={fills} />
-            <PersonMissingLines people={people} />
-            <UnassignedLine spans={unassigned} />
-            <SickOpenLine spans={sickOpen} />
-            {entries.length > 0 ? (
-              <div className="border-t pt-2">
-                <EntryList
-                  entries={entries}
-                  onDelete={deleteEntry}
-                />
-              </div>
-            ) : null}
-            {dayChanged ? (
-              <div className="flex flex-col gap-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-describedby={resetHintId}
-                  onClick={() => {
-                    setOpen(false);
-                    onResetDay();
-                  }}
-                >
-                  <Undo2 />
-                  Wieder den Wochenstundenplan verwenden
-                </Button>
-                <p
-                  id={resetHintId}
-                  className="text-[11px] text-muted-foreground"
-                >
-                  Setzt den ganzen Tag zurück: Alle Änderungen am Stundenplan
-                  dieses Tages gehen verloren.
-                </p>
-              </div>
-            ) : null}
-            <Button
-              variant="destructive"
-              size="sm"
+            <button
+              type="button"
+              aria-label={`Block ${blockStart}–${blockEnd} verschieben`}
+              title="Ziehen zum Verschieben, Enter für die Zeiten"
+              // While placing, only the sections can be tapped.
+              disabled={placingHere}
+              className={cn(
+                "flex h-full shrink-0 cursor-grab items-center rounded-sm text-muted-foreground hover:bg-sky-950/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                dragOffset !== null && "cursor-grabbing",
+              )}
+              onPointerDown={handleGripPointerDown}
               onClick={(e) => {
-                e.preventDefault();
-                setOpen(false);
-                onDelete();
+                e.stopPropagation();
+                if (justDragged.current) {
+                  justDragged.current = false;
+                  return;
+                }
+                onEditSchedule();
               }}
             >
-              <Trash2 />
-              Block an diesem Tag entfernen
-            </Button>
+              <GripVertical
+                aria-hidden
+                className="size-3"
+              />
+            </button>
+            <button
+              ref={headerRef}
+              type="button"
+              className="flex h-full min-w-0 flex-1 items-center justify-between gap-1 pr-1 text-left text-[10px] hover:bg-sky-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              disabled={placingHere}
+              aria-label={label}
+              title={label}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                openPanel(null);
+              }}
+            >
+              <span
+                {...FIT_PART}
+                className="min-w-0 overflow-hidden rounded bg-background/85 px-0.5 font-semibold whitespace-nowrap tabular-nums"
+              >
+                {start}–{end}
+              </span>
+              {alert ? (
+                <DeviationAlert
+                  {...FIT_PART}
+                  className="ml-auto"
+                />
+              ) : null}
+            </button>
           </div>
-        </PopoverContent>
-      </Popover>
-    </div>
+        </div>
+      </PopoverAnchor>
+      <PopoverContent
+        className="max-h-[80dvh] w-80 overflow-y-auto p-3"
+        align="start"
+        side="right"
+        collisionPadding={12}
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerDownOutside={(e) => e.stopPropagation()}
+      >
+        {panel ? (
+          <BlockPanel
+            // A click on another section opens its card.
+            key={`${panel.focus}|${panel.section?.key ?? ""}`}
+            box={{
+              block: { start: blockStart, end: blockEnd },
+              fills,
+              sections,
+              people,
+              unassigned,
+              sickOpen,
+              entries,
+            }}
+            dayChanged={dayChanged}
+            onResetDay={onResetDay}
+            onEditSchedule={onEditSchedule}
+            onDelete={onDelete}
+            context={context}
+            focus={panel.focus}
+            placing={panel.section}
+            onClose={() => setPanel(null)}
+          />
+        ) : null}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -409,102 +406,3 @@ const ghostEvent: PositionedEvent = {
   col: 0,
   cols: 1,
 };
-
-/** "Schulbegleiter krank, ohne Vertretung: 08:00–10:00 Uhr". */
-export function SickOpenLine({ spans }: { spans: Span[] }) {
-  if (spans.length === 0) return null;
-  return (
-    <div className="flex items-start gap-1 text-xs font-medium text-stone-800 dark:text-stone-200">
-      <Badge kind="sbSick" />
-      <span>
-        Schulbegleiter krank, ohne Vertretung:{" "}
-        <span className="tabular-nums">
-          {spans.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
-        </span>
-      </span>
-    </div>
-  );
-}
-
-/** Who has time in the block: name, times, and why they are not there. */
-function BlockPeople({ people }: { people: BlockPerson[] }) {
-  if (people.length === 0) {
-    return <div className="text-xs text-muted-foreground">Keine Zuweisung</div>;
-  }
-  return (
-    <ul className="flex flex-col gap-0.5 text-xs">
-      {people.map((p) => (
-        <li
-          key={`${p.vertretung}|${p.name}`}
-          className="flex flex-wrap items-baseline gap-x-1.5"
-        >
-          <span
-            className={cn(
-              "font-medium",
-              p.vertretung && "text-amber-700 dark:text-amber-300",
-              p.out && "text-muted-foreground line-through",
-            )}
-          >
-            {p.name}
-          </span>
-          <span className="tabular-nums text-muted-foreground">
-            {p.spans.map((s) => `${s.start}–${s.end}`).join(", ")}
-          </span>
-          {p.vertretung ? (
-            <span className="text-muted-foreground">Vertretung</span>
-          ) : null}
-          {p.out ? (
-            <span className="text-muted-foreground">{p.out}</span>
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/**
- * "Ohne Eintrag von Anna: 08:00–10:00 Uhr" for each Schulbegleiter whose
- * time is over without an entry of their own, also when someone else's
- * entry fills the block.
- */
-export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
-  const missing = people.filter((p) => p.missing.length > 0);
-  if (missing.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-0.5">
-      {missing.map((p) => (
-        <div
-          key={`${p.vertretung}|${p.name}`}
-          className="flex items-start gap-1 text-xs font-medium text-violet-700 dark:text-violet-300"
-        >
-          <Badge kind="minus" />
-          <span>
-            Ohne Eintrag von {p.name}:{" "}
-            <span className="tabular-nums">
-              {p.missing.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
-            </span>
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/**
- * "Ohne Zuweisung: 10:00–12:00 Uhr" for the block's time nobody is
- * assigned to (and no entry fills), past or still to come.
- */
-export function UnassignedLine({ spans }: { spans: Span[] }) {
-  if (spans.length === 0) return null;
-  return (
-    <div className="flex items-start gap-1 text-xs font-medium text-sky-800 dark:text-sky-200">
-      <Badge kind="unassigned" />
-      <span>
-        Ohne Zuweisung:{" "}
-        <span className="tabular-nums">
-          {spans.map((s) => `${s.start}–${s.end}`).join(", ")} Uhr
-        </span>
-      </span>
-    </div>
-  );
-}

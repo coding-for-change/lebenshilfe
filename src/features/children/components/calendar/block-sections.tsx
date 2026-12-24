@@ -229,6 +229,7 @@ export function BlockSectionButton({
   headerSpace,
   fills = [],
   context,
+  onPick,
 }: {
   section: BlockSection;
   boxStart: string;
@@ -237,6 +238,12 @@ export function BlockSectionButton({
   /** The block's fills: where its time is over without an entry. */
   fills?: Fill[];
   context: DayContext;
+  /**
+   * The block's panel opens instead, with this section's card (decided by
+   * the developer 2026-12-24, see BlockPanel); without it, the section
+   * opens its own popover.
+   */
+  onPick?: (section: BlockSection) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useHideClipped<HTMLButtonElement>();
@@ -247,50 +254,59 @@ export function BlockSectionButton({
   const label = sectionLabel(section, fills);
   const marks = sectionBadges(section, fills).length;
   const placing = placingState(section, context);
+  const button = (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={placing?.target ? `${label}: hier eintragen` : label}
+      title={label}
+      disabled={placing !== null && !placing.target}
+      {...(placing?.target ? { [TARGET_ATTRIBUTE]: "" } : {})}
+      className={cn(
+        "absolute px-1",
+        // A clear line where one person's time ends and the next's
+        // begins; none on top of the block's own edge.
+        section.start !== boxStart &&
+          "border-t-2 border-background dark:border-background",
+        sectionClasses(section),
+        placing?.classes,
+      )}
+      style={{
+        top: `${top}%`,
+        height: `${height}%`,
+        left: `${(section.lane / section.lanes) * 100}%`,
+        width: `${100 / section.lanes}%`,
+        paddingTop: section.start === boxStart ? headerSpace : 2,
+        // The name keeps clear of the marks in the corner; under the
+        // block's time it is below them already.
+        paddingRight: section.start === boxStart ? undefined : marks * 17 + 4,
+      }}
+      // A click opens the section; no drag-to-create underneath.
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={
+        onPick
+          ? (e) => {
+              e.stopPropagation();
+              onPick(section);
+            }
+          : undefined
+      }
+    >
+      <SectionText section={section} />
+      <SectionMarks
+        section={section}
+        fills={fills}
+        className="absolute top-0.5 right-0.5"
+      />
+    </button>
+  );
+  if (onPick) return button;
   return (
     <Popover
       open={open}
       onOpenChange={setOpen}
     >
-      <PopoverTrigger asChild>
-        <button
-          ref={ref}
-          type="button"
-          aria-label={placing?.target ? `${label}: hier eintragen` : label}
-          title={label}
-          disabled={placing !== null && !placing.target}
-          {...(placing?.target ? { [TARGET_ATTRIBUTE]: "" } : {})}
-          className={cn(
-            "absolute px-1",
-            // A clear line where one person's time ends and the next's
-            // begins; none on top of the block's own edge.
-            section.start !== boxStart &&
-              "border-t-2 border-background dark:border-background",
-            sectionClasses(section),
-            placing?.classes,
-          )}
-          style={{
-            top: `${top}%`,
-            height: `${height}%`,
-            left: `${(section.lane / section.lanes) * 100}%`,
-            width: `${100 / section.lanes}%`,
-            paddingTop: section.start === boxStart ? headerSpace : 2,
-            // The name keeps clear of the marks in the corner; under the
-            // block's time it is below them already.
-            paddingRight:
-              section.start === boxStart ? undefined : marks * 17 + 4,
-          }}
-          // A click opens the section; no drag-to-create underneath.
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <SectionText section={section} />
-          <SectionMarks
-            section={section}
-            fills={fills}
-            className="absolute top-0.5 right-0.5"
-          />
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent
         className="w-80 p-3"
         align="start"
@@ -312,53 +328,59 @@ export function BlockSectionButton({
 }
 
 /**
- * A section as a row of the phone's list: the same forms in a popover.
+ * A section as a row of the phone's list: the block's panel with its card
+ * (`onPick`), or the same forms in a popover of its own.
  */
 export function BlockSectionRow({
   section,
   fills = [],
   context,
+  onPick,
 }: {
   section: BlockSection;
   /** The block's fills: where its time is over without an entry. */
   fills?: Fill[];
   context: DayContext;
+  onPick?: (section: BlockSection) => void;
 }) {
   const [open, setOpen] = useState(false);
   const label = sectionLabel(section, fills);
   const placing = placingState(section, context);
+  const button = (
+    <button
+      type="button"
+      aria-label={placing?.target ? `${label}: hier eintragen` : label}
+      disabled={placing !== null && !placing.target}
+      {...(placing?.target ? { [TARGET_ATTRIBUTE]: "" } : {})}
+      className={cn(
+        "flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs",
+        sectionClasses(section),
+        section.kind === "open" && "border-sky-700/40",
+        (section.kind === "sick" || section.sick) &&
+          "border-stone-500/50 bg-stone-400/30",
+        placing?.classes,
+      )}
+      onClick={onPick ? () => onPick(section) : undefined}
+    >
+      <span className="flex min-w-0 items-center gap-1.5">
+        <SectionText section={section} />
+        <SectionMarks
+          section={section}
+          fills={fills}
+        />
+      </span>
+      <span className="shrink-0 tabular-nums text-muted-foreground">
+        {section.start}–{section.end}
+      </span>
+    </button>
+  );
+  if (onPick) return button;
   return (
     <Popover
       open={open}
       onOpenChange={setOpen}
     >
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={placing?.target ? `${label}: hier eintragen` : label}
-          disabled={placing !== null && !placing.target}
-          {...(placing?.target ? { [TARGET_ATTRIBUTE]: "" } : {})}
-          className={cn(
-            "flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs",
-            sectionClasses(section),
-            section.kind === "open" && "border-sky-700/40",
-            (section.kind === "sick" || section.sick) &&
-              "border-stone-500/50 bg-stone-400/30",
-            placing?.classes,
-          )}
-        >
-          <span className="flex min-w-0 items-center gap-1.5">
-            <SectionText section={section} />
-            <SectionMarks
-              section={section}
-              fills={fills}
-            />
-          </span>
-          <span className="shrink-0 tabular-nums text-muted-foreground">
-            {section.start}–{section.end}
-          </span>
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent
         className="w-80 p-3"
         align="center"
@@ -375,8 +397,8 @@ export function BlockSectionRow({
   );
 }
 
-/** What a section opens. */
-function SectionPanel({
+/** What a section opens: its card in the block's panel, or its popover. */
+export function SectionPanel({
   section,
   context,
   onDone,

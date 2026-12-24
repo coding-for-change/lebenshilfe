@@ -330,6 +330,19 @@ function desktopBlock(desktop: View, times: string) {
   });
 }
 
+/**
+ * The handle ⋮⋮ that moves a block: the rest of the block opens its panel
+ * (decided by the developer 2026-12-24).
+ */
+function desktopGrip(desktop: View, times: string) {
+  return desktop.getByRole("button", { name: `Block ${times} verschieben` });
+}
+
+/** The drawn block around one of its buttons. */
+function frameOf(element: HTMLElement) {
+  return element.closest<HTMLElement>("[data-plan-block]")!;
+}
+
 // jsdom captures only pointer 1, the mouse (tests/setup-dom.ts). A mouse is
 // always a primary pointer; jsdom's events are not unless told so, and a
 // block's drag starts only for a primary pointer.
@@ -803,9 +816,10 @@ describeInEachTimeZone(
         await act(async () => {});
         return {
           ...view,
-          block: await view.desktop.findByRole("button", {
+          header: await view.desktop.findByRole("button", {
             name: /^Stundenplan\s*08:00–12:00/,
           }),
+          block: desktopGrip(view.desktop, "08:00–12:00"),
         };
       }
 
@@ -862,9 +876,10 @@ describeInEachTimeZone(
       it("saves nothing for a click, a twitch of a few pixels, or a drag back to where it started", async () => {
         const { user, block, onChanged } = await renderMondayBlock();
 
+        // A click on the handle opens the block's times (as Enter does).
         press(block);
         expect(
-          await screen.findByRole("button", { name: REMOVE_BLOCK }),
+          await screen.findByRole("dialog", { name: "Block bearbeiten" }),
         ).toBeInTheDocument();
         await user.keyboard("{Escape}");
 
@@ -881,7 +896,7 @@ describeInEachTimeZone(
           ok: false,
           error: "Blöcke überschneiden sich.",
         });
-        const top = block.style.top;
+        const top = frameOf(block).style.top;
 
         drag(block, [200, 200 + HOUR_HEIGHT]);
 
@@ -893,8 +908,8 @@ describeInEachTimeZone(
         expect(toast.success).not.toHaveBeenCalled();
         expect(onChanged).not.toHaveBeenCalled();
         // The block is back at 08:00–12:00, where the server still has it.
-        expect(block.style.top).toBe(top);
-        expect(block).toHaveTextContent("08:00–12:00");
+        expect(frameOf(block).style.top).toBe(top);
+        expect(frameOf(block)).toHaveTextContent("08:00–12:00");
       });
 
       it("shows a general error when the move fails on the way, and reports no change", async () => {
@@ -911,10 +926,10 @@ describeInEachTimeZone(
         expect(onChanged).not.toHaveBeenCalled();
       });
 
-      it("is removed for that day from the popover a click opens", async () => {
-        const { user, block, onChanged } = await renderMondayBlock();
+      it("is removed for that day from the panel a click opens", async () => {
+        const { user, header, onChanged } = await renderMondayBlock();
 
-        press(block);
+        await user.click(header);
         await user.click(
           await screen.findByRole("button", { name: REMOVE_BLOCK }),
         );
@@ -931,13 +946,13 @@ describeInEachTimeZone(
       });
 
       it("shows the server's refusal of a removal and reports no change", async () => {
-        const { user, block, onChanged } = await renderMondayBlock();
+        const { user, header, onChanged } = await renderMondayBlock();
         actions.setDayScheduleAction.mockResolvedValueOnce({
           ok: false,
           error: "Kind nicht gefunden.",
         });
 
-        press(block);
+        await user.click(header);
         await user.click(
           await screen.findByRole("button", { name: REMOVE_BLOCK }),
         );
@@ -1055,7 +1070,7 @@ describeInEachTimeZone(
         schedules: [schedule(0, "08:00", "12:00")],
       });
 
-      fireEvent.pointerDown(desktopBlock(desktop, "08:00–12:00"), {
+      fireEvent.pointerDown(desktopGrip(desktop, "08:00–12:00"), {
         ...MOUSE,
         button: 2,
       });
@@ -1110,8 +1125,8 @@ describeInEachTimeZone("KinderWeekCalendar, a drag the browser cancels", () => {
           workEvents,
         });
         await act(async () => {});
-        const block = desktopBlock(desktop, "08:00–12:00");
-        const top = block.style.top;
+        const block = desktopGrip(desktop, "08:00–12:00");
+        const top = frameOf(block).style.top;
 
         fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
         fireEvent.pointerMove(block, { ...MOUSE, clientY: 200 + HOUR_HEIGHT });
@@ -1120,7 +1135,7 @@ describeInEachTimeZone("KinderWeekCalendar, a drag the browser cancels", () => {
         expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
         expect(onChanged).not.toHaveBeenCalled();
         expect(toast.success).not.toHaveBeenCalled();
-        expect(block.style.top).toBe(top);
+        expect(frameOf(block).style.top).toBe(top);
 
         // A press the browser cancels is no click: no popover.
         fireEvent.pointerDown(block, { ...MOUSE, clientY: 200 });
@@ -1162,7 +1177,7 @@ describeInEachTimeZone(
           workEvents,
         });
         await act(async () => {});
-        return { ...view, block: desktopBlock(view.desktop, "08:00–12:00") };
+        return { ...view, block: desktopGrip(view.desktop, "08:00–12:00") };
       }
 
       it("saves the drop once and lets go of the pointer, though lostpointercapture follows the pointerup", async () => {
@@ -1194,13 +1209,13 @@ describeInEachTimeZone(
 
       it("no longer follows the mouse once it is dropped", async () => {
         const { block, onChanged } = await renderMondayBlock();
-        const top = block.style.top;
+        const top = frameOf(block).style.top;
 
         drag(block, [200, 200 + HOUR_HEIGHT]);
         await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
         // Until the calendar has the moved Stundenplan, the block stays where
         // it was.
-        expect(block.style.top).toBe(top);
+        expect(frameOf(block).style.top).toBe(top);
 
         // The mouse moves on over the block, with no button down.
         fireEvent.pointerMove(block, {
@@ -1208,7 +1223,7 @@ describeInEachTimeZone(
           clientY: 200 + 3 * HOUR_HEIGHT,
         });
 
-        expect(block.style.top).toBe(top);
+        expect(frameOf(block).style.top).toBe(top);
         expect(block).not.toHaveClass("cursor-grabbing");
         expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(1);
       });
@@ -1249,7 +1264,7 @@ describeInEachTimeZone(
             workEvents,
           });
           await act(async () => {});
-          const block = desktopBlock(desktop, "08:00–12:00");
+          const block = desktopGrip(desktop, "08:00–12:00");
           // jsdom captures only pointer 1. On a touch screen the block can
           // capture every finger.
           vi.spyOn(block, "setPointerCapture").mockImplementation(() => {});
@@ -1259,20 +1274,20 @@ describeInEachTimeZone(
             ...FIRST,
             clientY: 200 + HOUR_HEIGHT,
           });
-          const draggedTop = block.style.top;
+          const draggedTop = frameOf(block).style.top;
 
           fireEvent.pointerDown(block, { ...SECOND, clientY: 300 });
           fireEvent.pointerMove(block, {
             ...SECOND,
             clientY: 300 + 3 * HOUR_HEIGHT,
           });
-          expect(block.style.top).toBe(draggedTop);
+          expect(frameOf(block).style.top).toBe(draggedTop);
           endSecond(block);
           // The browser lets go of the second finger's capture after it.
           fireEvent.lostPointerCapture(block, SECOND);
 
           expect(actions.setDayScheduleAction).not.toHaveBeenCalled();
-          expect(block.style.top).toBe(draggedTop);
+          expect(frameOf(block).style.top).toBe(draggedTop);
           expect(block).toHaveClass("cursor-grabbing");
 
           // The first finger drags on, one more hour, and lifts.
@@ -1548,9 +1563,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     );
     // One mark per meaning: the section's blue "!", no red one.
     expect(within(friday).queryByRole("img")).toBeNull();
-    expect(
-      friday.parentElement!.querySelector(".bg-sky-500\\/15"),
-    ).not.toBeNull();
+    expect(frameOf(friday).querySelector(".bg-sky-500\\/15")).not.toBeNull();
     // The time nobody is assigned to is a section of its own.
     const gap = within(desktopColumn(desktop, 4)).getByRole("button", {
       name: "ohne Zuweisung, 08:00–12:00",
@@ -1646,7 +1659,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
 
     const header = await mobile.findByRole("button", {
-      name: "Stundenplan 08:00–12:00 bearbeiten, Minusstunden, ohne Zuweisung, Ohne eigenen Eintrag",
+      name: "Stundenplan 08:00–12:00, Minusstunden, ohne Zuweisung, Ohne eigenen Eintrag",
     });
     const block = within(header.closest("li")!);
     expect(
@@ -1669,6 +1682,90 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       "Ohne Eintrag von Testperson Eins: 08:00–10:00 Uhr",
     );
     expect(header.closest("li")).not.toHaveTextContent("Ohne Eintrag:");
+  });
+
+  // One panel per block (decided by the developer 2026-12-24): where the
+  // block is clicked only decides which person's card is open.
+  it("opens one panel wherever the block is clicked, with the clicked card open", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+    const column = within(desktopColumn(desktop, 0));
+
+    await user.click(
+      await column.findByRole("button", {
+        name: "ohne Zuweisung, 10:00–12:00",
+      }),
+    );
+    const panel = within(await screen.findByRole("dialog"));
+    expect(
+      panel.getByRole("button", { name: "Block an diesem Tag entfernen" }),
+    ).toBeVisible();
+    expect(
+      panel.getByRole("button", { name: /^Ohne Zuweisung · 10:00–12:00/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      panel.getByRole("button", { name: /^Testperson Eins · 08:00–10:00/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+    // The missing entries in violet with the "−", like the calendar.
+    expect(
+      panel.getByText(/^Ohne Eintrag von Testperson Eins:/).parentElement,
+    ).toHaveClass("text-violet-700");
+
+    // Another section of the same block: the same panel, its card open.
+    await user.keyboard("{Escape}");
+    await user.click(
+      column.getByRole("button", {
+        name: "Zuweisung Testperson Eins 08:00–10:00, Minusstunden",
+      }),
+    );
+    const again = within(await screen.findByRole("dialog"));
+    expect(
+      again.getByRole("button", { name: /^Testperson Eins · 08:00–10:00/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(again.getByLabelText("Von")).toHaveValue("08:00");
+  });
+
+  it("moves a block from the keyboard: Enter on its handle opens its times", async () => {
+    const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00")],
+    });
+
+    desktopGrip(desktop, "08:00–12:00").focus();
+    await user.keyboard("{Enter}");
+    const sheet = within(
+      await screen.findByRole("dialog", { name: "Block bearbeiten" }),
+    );
+    fireEvent.change(sheet.getByLabelText("Von"), {
+      target: { value: "09:00" },
+    });
+    fireEvent.change(sheet.getByLabelText("Bis"), {
+      target: { value: "13:00" },
+    });
+    await user.click(sheet.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+      mondaySaved(["09:00", "13:00"]),
+    );
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it("opens the block's panel on the phone from any of its rows, with that card open", async () => {
+    const { user, mobile } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+
+    await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+    await user.click(
+      await mobile.findByRole("button", {
+        name: "Zuweisung Testperson Eins 08:00–10:00, Minusstunden",
+      }),
+    );
+    const sheet = within(
+      await screen.findByRole("dialog", { name: "Stundenplan 08:00–12:00" }),
+    );
+    expect(
+      sheet.getByRole("button", { name: /^Testperson Eins · 08:00–10:00/ }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(
+      sheet.getByRole("button", { name: "Block an diesem Tag entfernen" }),
+    ).toBeVisible();
   });
 });
 
@@ -1908,10 +2005,15 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+    // The block's panel, then its times (decided by the developer
+    // 2026-12-24: one panel per block).
     await user.click(
-      mobile.getByRole("button", {
-        name: /^Stundenplan 08:00–12:00 bearbeiten/,
-      }),
+      mobile.getByRole("button", { name: /^Stundenplan 08:00–12:00/ }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Stundenplan 08:00–12:00" }),
+      ).getByRole("button", { name: "Stundenplan bearbeiten" }),
     );
     const sheet = await screen.findByRole("dialog", {
       name: "Block bearbeiten",
@@ -1942,10 +2044,15 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+    // The block's panel, then its times (decided by the developer
+    // 2026-12-24: one panel per block).
     await user.click(
-      mobile.getByRole("button", {
-        name: /^Stundenplan 08:00–12:00 bearbeiten/,
-      }),
+      mobile.getByRole("button", { name: /^Stundenplan 08:00–12:00/ }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Stundenplan 08:00–12:00" }),
+      ).getByRole("button", { name: "Stundenplan bearbeiten" }),
     );
     const sheet = await screen.findByRole("dialog", {
       name: "Block bearbeiten",
@@ -1970,10 +2077,15 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
       .mockResolvedValueOnce({ ok: false, error: "Kind nicht gefunden." });
 
     await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+    // The block's panel, then its times (decided by the developer
+    // 2026-12-24: one panel per block).
     await user.click(
-      mobile.getByRole("button", {
-        name: /^Stundenplan 08:00–12:00 bearbeiten/,
-      }),
+      mobile.getByRole("button", { name: /^Stundenplan 08:00–12:00/ }),
+    );
+    await user.click(
+      within(
+        await screen.findByRole("dialog", { name: "Stundenplan 08:00–12:00" }),
+      ).getByRole("button", { name: "Stundenplan bearbeiten" }),
     );
     const sheet = await screen.findByRole("dialog", {
       name: "Block bearbeiten",
@@ -2110,7 +2222,7 @@ describeInEachTimeZone(
             : [],
         });
         await act(async () => {});
-        return desktopBlock(desktop, `${startTime}–${endTime}`);
+        return desktopGrip(desktop, `${startTime}–${endTime}`);
       }
 
       it.each([
@@ -2154,8 +2266,7 @@ describeInEachTimeZone(
           const block = await renderMondayBlock(startTime, endTime);
 
           // Two hours inside the grid, less the gap of 3px above and below.
-          // The time on top is the handle; its frame is the block.
-          const frame = block.parentElement!;
+          const frame = frameOf(block);
           expect(frame.style.top).toBe(top);
           expect(frame.style.height).toBe(`${2 * HOUR_HEIGHT - 6}px`);
         },

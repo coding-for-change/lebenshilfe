@@ -27,6 +27,11 @@ import {
   NON_BERLIN_TIME_ZONES,
   runInTimeZone,
 } from "../../../../../tests/time-zone";
+import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../../tests/confirm-dialog";
 
 // The Server Actions the history calls (through runAction), replaced by mocks
 // the tests control. They return an ActionResult like the real ones.
@@ -64,11 +69,14 @@ const updateEntry = vi.hoisted(() =>
 const createEntry = vi.hoisted(() =>
   vi.fn<(input: WorkEventInput) => Promise<ActionResult<{ success: true }>>>(),
 );
+const deleteEntry = vi.hoisted(() =>
+  vi.fn<(id: string) => Promise<ActionResult<{ success: true }>>>(),
+);
 vi.mock("../../actions", () => ({
   listWorkEventsForChildAction: listEvents,
   createWorkEventAsAdminAction: createEntry,
   updateWorkEventAsAdminAction: updateEntry,
-  deleteWorkEventAsAdminAction: vi.fn(),
+  deleteWorkEventAsAdminAction: deleteEntry,
   previewRestoreWorkEventAsAdminAction: previewRestore,
   restoreWorkEventAsAdminAction: restoreEntry,
   takeBackCorrectionAsAdminAction: takeBackCorrection,
@@ -237,21 +245,74 @@ describe("TabHistory: editing an entry with a note", () => {
   });
 });
 
-describe("TabHistory: restoring a deleted entry", () => {
-  let confirmSpy: ReturnType<typeof vi.spyOn>;
+// The questions before a delete, a restore and a take-back are the app's own
+// dialog (ConfirmDialog), never the browser's box (decided 2026-12-24).
+const RESTORE_QUESTION = "Eintrag wiederherstellen?";
 
+describe("TabHistory: deleting an entry", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    deleteEntry.mockResolvedValue({ ok: true, data: { success: true } });
+  });
+
+  async function askToDelete() {
+    showHistory([liveEntry({ id: "entry", signed: true })]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Eintrag löschen" }),
+    );
+    return findQuestion("Eintrag löschen?");
+  }
+
+  it("asks in the app's own dialog, then deletes and loads the history again", async () => {
+    const question = await askToDelete();
+
+    expect(questionText(question)).toBe("Eintrag wirklich löschen?");
+    expect(deleteEntry).not.toHaveBeenCalled();
+    await answer(userEvent, question, "Löschen");
+
+    await waitFor(() => expect(deleteEntry).toHaveBeenCalledWith("entry"));
+    expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht.");
+    await waitFor(() => expect(listEvents).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+  });
+
+  it("deletes nothing when the admin cancels", async () => {
+    const question = await askToDelete();
+
+    await answer(userEvent, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(deleteEntry).not.toHaveBeenCalled();
+    expect(listEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the server's refusal and keeps the question open", async () => {
+    deleteEntry.mockResolvedValue({
+      ok: false,
+      error: "Dieser Eintrag wurde inzwischen geändert.",
+    });
+    const question = await askToDelete();
+
+    await answer(userEvent, question, "Löschen");
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Dieser Eintrag wurde inzwischen geändert.",
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(question).toBeInTheDocument();
+  });
+});
+
+describe("TabHistory: restoring a deleted entry", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     restoreEntry.mockResolvedValue({ ok: true, data: { success: true } });
     previewRestore.mockResolvedValue({ ok: true, data: { withdrawals: [] } });
-    confirmSpy = vi.spyOn(window, "confirm");
-  });
-  afterEach(() => {
-    confirmSpy.mockRestore();
   });
 
   it("says that a signed entry comes back without its signature, and restores it once confirmed", async () => {
-    confirmSpy.mockReturnValue(true);
     showHistory([deletedEntry({ id: "signed-entry", signed: true })]);
 
     await userEvent.click(
@@ -260,11 +321,15 @@ describe("TabHistory: restoring a deleted entry", () => {
       }),
     );
 
-    const question = confirmSpy.mock.calls[0][0] as string;
-    expect(question).toContain("Die Unterschrift wird dabei entfernt.");
-    expect(question).toContain(
+    const question = await findQuestion(RESTORE_QUESTION);
+    expect(questionText(question)).toContain(
+      "Die Unterschrift wird dabei entfernt.",
+    );
+    expect(questionText(question)).toContain(
       "erst wieder abgerechnet, wenn Sam Muster ihn in der App neu bestätigt hat",
     );
+    expect(restoreEntry).not.toHaveBeenCalled();
+    await answer(userEvent, question, "Wiederherstellen");
     await waitFor(() =>
       expect(restoreEntry).toHaveBeenCalledWith("signed-entry", []),
     );
@@ -276,7 +341,6 @@ describe("TabHistory: restoring a deleted entry", () => {
   });
 
   it("restores nothing when the admin cancels", async () => {
-    confirmSpy.mockReturnValue(false);
     showHistory([deletedEntry({ signed: true })]);
 
     await userEvent.click(
@@ -284,8 +348,10 @@ describe("TabHistory: restoring a deleted entry", () => {
         name: "Wiederherstellen (ohne Unterschrift)",
       }),
     );
+    const question = await findQuestion(RESTORE_QUESTION);
+    await answer(userEvent, question, "Abbrechen");
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(question).not.toBeInTheDocument());
     expect(restoreEntry).not.toHaveBeenCalled();
   });
 
@@ -296,10 +362,10 @@ describe("TabHistory: restoring a deleted entry", () => {
       await screen.findByRole("button", { name: "Wiederherstellen" }),
     );
 
-    expect(confirmSpy).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(restoreEntry).toHaveBeenCalledWith("admin-entry", []),
     );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
         "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat.",
@@ -322,17 +388,16 @@ describe("TabHistory: restoring a deleted entry", () => {
       await screen.findByRole("button", { name: "Wiederherstellen" }),
     );
 
-    expect(confirmSpy).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(restoreEntry).toHaveBeenCalledWith("sick-day", []),
     );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Eintrag wiederhergestellt."),
     );
   });
 
-  it("shows the server's refusal", async () => {
-    confirmSpy.mockReturnValue(true);
+  it("shows the server's refusal and keeps the question open", async () => {
     restoreEntry.mockResolvedValue({
       ok: false,
       error: "Dieser Eintrag ist nicht gelöscht.",
@@ -344,6 +409,8 @@ describe("TabHistory: restoring a deleted entry", () => {
         name: "Wiederherstellen (ohne Unterschrift)",
       }),
     );
+    const question = await findQuestion(RESTORE_QUESTION);
+    await answer(userEvent, question, "Wiederherstellen");
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
@@ -351,6 +418,27 @@ describe("TabHistory: restoring a deleted entry", () => {
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();
+    expect(question).toBeInTheDocument();
+  });
+
+  it("shows the server's refusal of a restore it did not ask about", async () => {
+    restoreEntry.mockResolvedValue({
+      ok: false,
+      error: "Dieser Eintrag ist nicht gelöscht.",
+    });
+    showHistory([deletedEntry({ signed: false })]);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Wiederherstellen" }),
+    );
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Dieser Eintrag ist nicht gelöscht.",
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 
@@ -1028,35 +1116,27 @@ function withdrawal(overrides: Partial<RestoreWithdrawal>): RestoreWithdrawal {
 // correction the Schulbegleiter already confirmed. The question names each
 // one, and what that means for the bill, before the admin confirms.
 describe("TabHistory: what a restore withdraws", () => {
-  let confirmSpy: ReturnType<typeof vi.spyOn>;
-
   beforeEach(() => {
     vi.clearAllMocks();
     restoreEntry.mockResolvedValue({ ok: true, data: { success: true } });
-    confirmSpy = vi.spyOn(window, "confirm");
-  });
-  afterEach(() => {
-    confirmSpy.mockRestore();
   });
 
+  /** Clicks the restore and returns the question it asks. */
   async function restore(
     entry: HistoryEvent,
     withdrawals: RestoreWithdrawal[],
-    answer: boolean,
   ) {
-    confirmSpy.mockReturnValue(answer);
     previewRestore.mockResolvedValue({ ok: true, data: { withdrawals } });
     showHistory([entry]);
     await userEvent.click(
       await screen.findByRole("button", { name: /^Wiederherstellen/ }),
     );
-    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    const question = await findQuestion(RESTORE_QUESTION);
     expect(previewRestore).toHaveBeenCalledWith(entry.id);
-    return confirmSpy.mock.calls[0][0] as string;
+    return question;
   }
 
   it("warns that the month is handed over when the server says so", async () => {
-    confirmSpy.mockReturnValue(true);
     previewRestore.mockResolvedValue({
       ok: true,
       data: { withdrawals: [], handedOverMonth: { year: 2026, month: 11 } },
@@ -1065,11 +1145,12 @@ describe("TabHistory: what a restore withdraws", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: /^Wiederherstellen/ }),
     );
-    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
-    expect(confirmSpy.mock.calls[0][0]).toBe(
-      "Eintrag wiederherstellen?\n\nDer November 2026 ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten.",
+    const question = await findQuestion(RESTORE_QUESTION);
+    expect(questionText(question)).toBe(
+      "Der November 2026 ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten.",
     );
     // A warning only: confirming restores.
+    await answer(userEvent, question, "Wiederherstellen");
     await waitFor(() => expect(restoreEntry).toHaveBeenCalled());
   });
 
@@ -1079,15 +1160,14 @@ describe("TabHistory: what a restore withdraws", () => {
     const question = await restore(
       deletedEntry({ id: "original", signed: true }),
       [confirmed],
-      true,
     );
 
-    expect(question).toBe(
-      "Eintrag wiederherstellen?\n\n" +
-        "Die von Sam Muster bereits bestätigte Korrektur (08:00–13:00) wird zurückgenommen.\n\n" +
+    expect(questionText(question)).toBe(
+      "Die von Sam Muster bereits bestätigte Korrektur (08:00–13:00) wird zurückgenommen.\n\n" +
         "Die Unterschrift des wiederhergestellten Eintrags wird entfernt.\n\n" +
         "Sam Muster muss den wiederhergestellten Eintrag erneut bestätigen; bis dahin wird er nicht abgerechnet.",
     );
+    await answer(userEvent, question, "Wiederherstellen");
     // The restore gets what the admin was told, to refuse if it changed.
     await waitFor(() =>
       expect(restoreEntry).toHaveBeenCalledWith("original", [confirmed]),
@@ -1105,20 +1185,19 @@ describe("TabHistory: what a restore withdraws", () => {
     const question = await restore(
       deletedEntry({ id: "first-correction", signed: false }),
       [open],
-      true,
     );
 
-    expect(question).toBe(
-      "Eintrag wiederherstellen?\n\n" +
-        "Die von Sam Muster noch nicht bestätigte Korrektur (08:00–14:00) wird zurückgenommen.\n\n" +
+    expect(questionText(question)).toBe(
+      "Die von Sam Muster noch nicht bestätigte Korrektur (08:00–14:00) wird zurückgenommen.\n\n" +
         "Sam Muster muss den wiederhergestellten Eintrag bestätigen; bis dahin wird er nicht abgerechnet.",
     );
+    await answer(userEvent, question, "Wiederherstellen");
     await waitFor(() =>
       expect(restoreEntry).toHaveBeenCalledWith("first-correction", [open]),
     );
   });
 
-  it("lists several versions, with the day when it is another one", async () => {
+  it("lists several versions, with the day when it is another one, each on its own line", async () => {
     const question = await restore(
       deletedEntry({ id: "first-correction", signed: false }),
       [
@@ -1134,29 +1213,36 @@ describe("TabHistory: what a restore withdraws", () => {
           confirmed: false,
         }),
       ],
-      true,
     );
 
-    expect(question).toBe(
-      "Eintrag wiederherstellen?\n\n" +
-        "Dabei werden zurückgenommen:\n" +
+    expect(questionText(question)).toBe(
+      "Dabei werden zurückgenommen:\n" +
         "– der von Sam Muster signierte Eintrag (08:00–12:00)\n" +
         "– die von Alex Beispiel noch nicht bestätigte Korrektur (03.11.2026, 08:00–13:00)\n\n" +
         "Sam Muster muss den wiederhergestellten Eintrag bestätigen; bis dahin wird er nicht abgerechnet.",
     );
+    // The dialog shows the line breaks of its text (white-space: pre-line).
+    expect(
+      document.getElementById(question.getAttribute("aria-describedby")!),
+    ).toHaveClass("whitespace-pre-line");
   });
 
   it("restores nothing when the admin cancels", async () => {
-    await restore(deletedEntry({ signed: true }), [withdrawal({})], false);
+    const question = await restore(deletedEntry({ signed: true }), [
+      withdrawal({}),
+    ]);
 
+    await answer(userEvent, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
     expect(restoreEntry).not.toHaveBeenCalled();
   });
 
   it("keeps the old question when nothing else is withdrawn", async () => {
-    const question = await restore(deletedEntry({ signed: true }), [], true);
+    const question = await restore(deletedEntry({ signed: true }), []);
 
-    expect(question).toBe(
-      "Eintrag wiederherstellen?\n\nDie Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn Sam Muster ihn in der App neu bestätigt hat.",
+    expect(questionText(question)).toBe(
+      "Die Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn Sam Muster ihn in der App neu bestätigt hat.",
     );
   });
 
@@ -1174,22 +1260,18 @@ describe("TabHistory: what a restore withdraws", () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Etwas ist schiefgelaufen."),
     );
-    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(restoreEntry).not.toHaveBeenCalled();
   });
 });
 
 describe("TabHistory: taking back a correction", () => {
-  let confirmSpy: ReturnType<typeof vi.spyOn>;
   const TAKE_BACK = { name: "Korrektur zurücknehmen" };
+  const TAKE_BACK_QUESTION = "Korrektur zurücknehmen?";
 
   beforeEach(() => {
     vi.clearAllMocks();
     takeBackCorrection.mockResolvedValue({ ok: true, data: { success: true } });
-    confirmSpy = vi.spyOn(window, "confirm");
-  });
-  afterEach(() => {
-    confirmSpy.mockRestore();
   });
 
   it("offers it only on a live correction that is not confirmed yet", async () => {
@@ -1359,16 +1441,18 @@ describe("TabHistory: taking back a correction", () => {
   });
 
   it("asks first, then takes the correction back", async () => {
-    confirmSpy.mockReturnValue(true);
     showHistory([
       liveEntry({ id: "open-correction", canTakeBackCorrection: true }),
     ]);
 
     await userEvent.click(await screen.findByRole("button", TAKE_BACK));
 
-    expect(confirmSpy.mock.calls[0][0]).toBe(
-      "Korrektur zurücknehmen?\n\nDie Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; Sam Muster muss nichts neu bestätigen.",
+    const question = await findQuestion(TAKE_BACK_QUESTION);
+    expect(questionText(question)).toBe(
+      "Die Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; Sam Muster muss nichts neu bestätigen.",
     );
+    expect(takeBackCorrection).not.toHaveBeenCalled();
+    await answer(userEvent, question, "Zurücknehmen");
     await waitFor(() =>
       expect(takeBackCorrection).toHaveBeenCalledWith("open-correction"),
     );
@@ -1383,19 +1467,19 @@ describe("TabHistory: taking back a correction", () => {
   });
 
   it("takes nothing back when the admin cancels", async () => {
-    confirmSpy.mockReturnValue(false);
     showHistory([
       liveEntry({ id: "open-correction", canTakeBackCorrection: true }),
     ]);
 
     await userEvent.click(await screen.findByRole("button", TAKE_BACK));
+    const question = await findQuestion(TAKE_BACK_QUESTION);
+    await answer(userEvent, question, "Abbrechen");
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(question).not.toBeInTheDocument());
     expect(takeBackCorrection).not.toHaveBeenCalled();
   });
 
-  it("shows the server's refusal", async () => {
-    confirmSpy.mockReturnValue(true);
+  it("shows the server's refusal and keeps the question open", async () => {
     takeBackCorrection.mockResolvedValue({
       ok: false,
       error:
@@ -1406,6 +1490,8 @@ describe("TabHistory: taking back a correction", () => {
     ]);
 
     await userEvent.click(await screen.findByRole("button", TAKE_BACK));
+    const question = await findQuestion(TAKE_BACK_QUESTION);
+    await answer(userEvent, question, "Zurücknehmen");
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
@@ -1413,6 +1499,7 @@ describe("TabHistory: taking back a correction", () => {
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();
+    expect(question).toBeInTheDocument();
   });
 });
 

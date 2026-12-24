@@ -242,7 +242,8 @@ export function SchoolAssistantCalendar({
  * Minutes of a day: planned, recorded, Minus (missed), Über (extra).
  * Planned is the time the Schulbegleiter is expected to work: on their own
  * sick day nothing, whether someone stands in or not (decided 2026-12-24).
- * Their greyed-out blocks still show what the day would have been.
+ * Their greyed-out blocks still show what the day would have been, and
+ * what they recorded that day is all Über (`sickDayFills` in week.ts).
  */
 function dayTotals(day: SbDay) {
   const selfSick = day.tint === "sbSick";
@@ -437,12 +438,24 @@ function PlanDetails({
       </div>
       <div className="text-xs">
         <span className="text-muted-foreground">Geplant: </span>
-        <span className="tabular-nums">
-          {box.plan.start}–{box.plan.end}
-        </span>
+        {box.sbSick ? (
+          <span>
+            nichts, Schulbegleiter krank (laut Plan{" "}
+            <span className="tabular-nums">
+              {box.plan.start}–{box.plan.end}
+            </span>
+            )
+          </span>
+        ) : (
+          <span className="tabular-nums">
+            {box.plan.start}–{box.plan.end}
+          </span>
+        )}
       </div>
+      {/* On their own sick day nothing is planned: what they recorded
+          is all Überstunden. */}
       <DeviationLines
-        planned={[box.plan]}
+        planned={box.sbSick ? [] : [box.plan]}
         entries={box.entries}
       />
       {entries}

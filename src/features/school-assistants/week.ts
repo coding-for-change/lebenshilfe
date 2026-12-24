@@ -46,6 +46,11 @@ export type SbPlanBox = Span & {
   fills: Fill[];
   entries: SbEntry[];
   vertretung: boolean;
+  /**
+   * The Schulbegleiter is sick that day: nothing is planned ("Geplant" 0),
+   * the block only shows what the day would have been.
+   */
+  sbSick: boolean;
 };
 
 export type SbExtraBox = Span & {
@@ -99,10 +104,19 @@ function addDaysIso(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** The planned time without an entry in grey; recorded time stays as it is. */
-const greyOutOpenTime = (fills: Fill[]): Fill[] =>
+/**
+ * A block on the Schulbegleiter's own sick day: the time without an entry
+ * in grey, and time they recorded all the same as Überstunden ("+"), since
+ * nothing was planned that day (decided by the developer 2026-12-24), so
+ * the totals add up and the admin sees it.
+ */
+const sickDayFills = (fills: Fill[]): Fill[] =>
   fills.map((f) =>
-    f.kind === "planUnassigned" ? { ...f, kind: "greyedOut" } : f,
+    f.kind === "planUnassigned"
+      ? { ...f, kind: "greyedOut" }
+      : f.kind === "planEntry"
+        ? { ...f, kind: "entryOnly" }
+        : f,
   );
 
 export function buildSchoolAssistantWeek(
@@ -254,10 +268,11 @@ export function buildSchoolAssistantWeek(
           childName: child.name,
           schoolName: child.schoolName,
           fills: selfSick
-            ? greyOutOpenTime(fillPlanBlock(p, [], inBlock))
+            ? sickDayFills(fillPlanBlock(p, [], inBlock))
             : fillPlanBlock(p, [p], inBlock, pastUntil),
           entries: inBlock,
           vertretung: p.vertretung,
+          sbSick: selfSick,
         });
       }
       const childBoxes = day.planBoxes.filter((b) => b.childId === child.id);

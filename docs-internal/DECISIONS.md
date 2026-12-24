@@ -493,7 +493,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### A tinted day means the person whose calendar it is, is sick
 
 - **Date:** 2026-12-23, changed 2026-12-24
-- **Decision:** In the admin's calendar of a Schulbegleiter, the day column is tinted only when the Schulbegleiter is sick: warm grey (stone), with the chip "Schulbegleiter krank"; their planned time is then grey too, and time they recorded all the same keeps its colour. A sick child is only named in the day head: a pink chip "Kind krank" with the child's name. In a child's calendar the day of a sick child is pink, and a sick Schulbegleiter is named once: their section of the Stundenplan block is warm grey with a bed icon, and still opens the Zuweisung. Changed 2026-12-24: was red for both, and a red, struck-through chip in the child's calendar.
+- **Decision:** In the admin's calendar of a Schulbegleiter, the day column is tinted only when the Schulbegleiter is sick: warm grey (stone), with the chip "Schulbegleiter krank"; their planned time is then grey too, and time they recorded all the same is Überstunden, violet with "+" (see "'Geplant' is the time the Schulbegleiter was expected to work"; was: kept its colour). A sick child is only named in the day head: a pink chip "Kind krank" with the child's name. In a child's calendar the day of a sick child is pink, and a sick Schulbegleiter is named once: their section of the Stundenplan block is warm grey with a bed icon, and still opens the Zuweisung. Changed 2026-12-24: was red for both, and a red, struck-through chip in the child's calendar.
 - **Why:** A Schulbegleiter can be with several children on one day, so one sick child says nothing about the rest of it. The child's calendar showed a sick Schulbegleiter twice, as a red label and as an ordinary chip. Red for both sick child and sick Schulbegleiter could not tell the two apart (see "Colours and marks").
 - **Status:** Built on the calendar rework branch; colours changed in #TBD (calendar feedback).
 
@@ -528,8 +528,8 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### "Geplant" is the time the Schulbegleiter was expected to work
 
 - **Date:** 2026-12-24
-- **Decision:** The week's "Geplant" in the Schulbegleiter's calendar counts only time they were expected to work: their Zuweisungen and Vertretungen within the child's Stundenplan, without the child's sick days, holidays and their own sick days. A Zuweisung that meets no lesson that day plans nothing, and the calendar sends no day for it.
-- **Why:** "Geplant 8:00 h" on a week in which the Schulbegleiter was sick for two days made Minusstunden out of a sick day.
+- **Decision:** The week's "Geplant" in the Schulbegleiter's calendar counts only time they were expected to work: their Zuweisungen and Vertretungen within the child's Stundenplan, without the child's sick days, holidays and their own sick days. A Zuweisung that meets no lesson that day plans nothing, and the calendar sends no day for it. Work they record on their own sick day counts as Überstunden ("+") against "Geplant" 0, in the day (violet with "+", "Überstunden (+)" in the block's details) and in the week's total: Geplant 4:00 and Erfasst 5:30, 1:30 of it on the sick day, shows "+1:30" (decided by the developer 2026-12-24).
+- **Why:** "Geplant 8:00 h" on a week in which the Schulbegleiter was sick for two days made Minusstunden out of a sick day. Work on a sick day counted as "Erfasst" with no "+" anywhere, so the totals didn't add up and the admin didn't see it; now they see it and can check or delete the entry.
 - **Status:** Built in #TBD (calendar feedback).
 
 ### A partly covered sick day names the time still open

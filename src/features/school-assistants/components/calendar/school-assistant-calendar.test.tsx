@@ -360,6 +360,69 @@ describe("SchoolAssistantCalendar", () => {
     );
   });
 
+  // Review of the calendar feedback: work recorded on their own sick day
+  // counted as "Erfasst" against "Geplant" 0, but showed no "+" anywhere.
+  // It is Überstunden now, in the day and in the week's total (decided by
+  // the developer 2026-12-24).
+  it("counts work recorded on their own sick day as Überstunden, in the block and in the week's total", async () => {
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => {
+        const week = weekOf(weekStart);
+        return {
+          ok: true,
+          data: {
+            ...week,
+            entries: [
+              {
+                id: "sick-monday",
+                childId: "lena",
+                date: "2026-11-16",
+                startTime: "08:00",
+                endTime: "09:30",
+                signed: true,
+                indirect: false,
+                note: null,
+              },
+              {
+                id: "wednesday",
+                childId: "tom",
+                date: "2026-11-18",
+                startTime: "09:00",
+                endTime: "13:00",
+                signed: true,
+                indirect: false,
+                note: null,
+              },
+            ],
+            sickDates: ["2026-11-16"],
+          },
+        };
+      },
+    );
+    const { user, container } = renderCalendar();
+    const { desktop, mobile } = await views(container);
+
+    // Geplant 4:00 (Wednesday), Erfasst 1:30 + 4:00, all of Monday "+".
+    const totals = screen.getByText("Diese Woche:").parentElement!;
+    expect(totals).toHaveTextContent("Geplant 4:00 h· Erfasst 5:30 h· +1:30");
+    expect(totals).not.toHaveTextContent("−");
+
+    const monday = desktop.getByRole("button", {
+      name: "Zuweisung Lena Fischer 08:00–12:00",
+    });
+    expect(monday.querySelector(".bg-violet-500\\/35")).not.toBeNull();
+    // The phone lists the block with its details.
+    await user.click(mobile.getByRole("button", { name: /^Mo/ }));
+    const details = mobile;
+    expect(details.getByText(/nichts, Schulbegleiter krank/)).toHaveTextContent(
+      "nichts, Schulbegleiter krank (laut Plan 08:00–12:00)",
+    );
+    expect(details.getByText(/Überstunden \(\+\)/)).toHaveTextContent(
+      "Überstunden (+): 08:00–09:30 Uhr (1:30 h)",
+    );
+    expect(details.queryByText(/Minusstunden/)).toBeNull();
+  });
+
   it("greys out the Einsätze of the Schulbegleiter's sick day only, on the desktop and on the phone", async () => {
     actions.getSchoolAssistantWeekAction.mockImplementation(
       async (_profileId, weekStart) => ({

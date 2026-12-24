@@ -239,16 +239,22 @@ describe("buildSchoolAssistantWeek", () => {
       expect(days[1].tint).toBeNull();
     });
 
-    it("keeps the colour of time a sick Schulbegleiter recorded", () => {
+    // Nothing is planned on their own sick day (Geplant 0), so time they
+    // recorded all the same is Überstunden: the totals add up and the admin
+    // sees it (decided by the developer 2026-12-24; was: kept the colour of
+    // recorded plan time, with no "+").
+    it("shows time a sick Schulbegleiter recorded as Überstunden", () => {
       const days = week(
         [child({ days: [plannedOn()] })],
         [entry(MONDAY, "08:00", "10:00")],
         [MONDAY],
       );
       expect(fills(days)).toEqual([
-        "planEntry 08:00-10:00",
+        "entryOnly 08:00-10:00",
         "greyedOut 10:00-14:00",
       ]);
+      expect(days[0].planBoxes[0].sbSick).toBe(true);
+      expect(days[1].planBoxes).toEqual([]);
     });
 
     it("is warm grey for a sick Schulbegleiter with nothing planned, or in the holidays", () => {

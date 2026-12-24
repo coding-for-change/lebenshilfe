@@ -179,6 +179,13 @@ The Kostenträger export ("Einsatznachweis") bills a child's hours to its cost b
 - **Why:** Work is recorded after it happened. Sick reports are announcements, and admins plan Vertretungen from them.
 - **Status:** Built in [#362] ([#391]).
 
+### Indirect hours by a child's id only for a child the Schulbegleiter sees
+
+- **Date:** 2026-12-24
+- **Decision:** The Schulbegleiter's own indirect hours that name the child by its id (`createEventAction`) are saved only for a child they see that day: one they support with a Zuweisung, on any weekday, or one with a Vertretung planned for them that day that they see (not one whose typed name was matched and still waits for an admin's check). These are the children whose typed name is saved at once too (see "A typed name looks the same to the Schulbegleiter whether it matches or not"). Any other child, and an id that is no child's, gets the message for a child that isn't theirs ("Ein Kind ist diesem Konto nicht zugewiesen."), before the signature is uploaded, and nothing is saved. Indirect hours for any other child are recorded by the child's name, as the entry form always does, and an admin checks them. Unlike direct work, which needs a Zuweisung on that weekday, a Zuweisung on any weekday counts, as it always did for indirect hours by name. Changed 2026-12-24: the id was only checked to be a child's ("Kind nicht gefunden.").
+- **Why:** Both ways in follow one rule: a child the entry form would send to the admins by name isn't saved without their check by its id.
+- **Status:** Built.
+
 ### Dates from 1900 on
 
 - **Date:** 2026-12-19 (changed the same day: was 2020)
@@ -650,7 +657,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-18
 - **Decision:** A Schulbegleiter may record indirect hours for any child (E5). Hours for a child they neither support nor cover by a Vertretung show in Handlungsbedarf.
 - **Why:** Vertretungen often run through the Schulbegleiter themselves, and restricting it would add friction.
-- **Status:** Kept as is. Since 2026-12-23 such hours, typed by name, wait in the lists of Handlungsbedarf for the admin (see "A typed name looks the same to the Schulbegleiter whether it matches or not"); the Handlungsbedarf item for the rest is planned in [#423].
+- **Status:** Kept as is. Since 2026-12-23 such hours, typed by name, wait in the lists of Handlungsbedarf for the admin (see "A typed name looks the same to the Schulbegleiter whether it matches or not"); the Handlungsbedarf item for the rest is planned in [#423]. Since 2026-12-24 they are recorded by name only: by the child's id, indirect hours are saved only for a child the Schulbegleiter sees that day (see "Indirect hours by a child's id only for a child the Schulbegleiter sees").
 
 ### Email notifications go only to the admin involved
 

@@ -213,9 +213,29 @@ Open exceptions, allowed for now:
 - Creating or moving a Vertretung checks it against the plan and the other Vertretungen under
   the child's lock (`assertVertretungFits`), so two admins can't cover the same time twice.
 - A Zuweisung needs a Stundenplan at its time (`assertWindowsFit`, under the child's lock).
+  Time beyond it (`timeBeyond` in `src/lib/assignments.ts`, breaks between lessons included)
+  is refused, unless the change carries `extendSchedule: true`: then `assertWindowsFit` first
+  writes the longer Stundenplan in the same scope (`scheduleCovering`; "day" through the
+  date's `ScheduleDay`, refused on a child's sick day, "from" through a new `SchedulePlan`
+  version that replaces later versions of that weekday) and then the Zuweisung. **Both are
+  one save:** they run inside the same `changePlan` transaction, so the handed-over-month
+  check (`keepingHandedOverMonths`) and the emptied-Vertretung question cover the Stundenplan
+  part too, and a refusal of either leaves both as they were. `changeAssignment` answers
+  `scheduleExtended` so the form can say so. The client asks first (`ScheduleExtensionQuestion`
+  in `schedule-extension.tsx`); "Nein" sends only the time inside the Stundenplan.
 - The Schulbegleiter's calendar edits the same Zuweisungen. Its weekly schedule
-  (`saveSchoolAssistantWeeklyPlan`) changes several children in one transaction, under all their
-  locks, and only the children and weekdays it names.
+  (`saveSchoolAssistantWeeklyPlan`, "Wöchentliche Zuweisungen") changes several children in one
+  transaction, under all their locks, and only the children and weekdays it names; each change
+  can carry `extendSchedule` for its child and weekday. Its week payload
+  (`getChildrenPlanForSchoolAssistant`) sends per child and day the planned blocks, the
+  child's lessons (drawn faint behind them) and `regular`: the weekly Zuweisung time a change
+  for that day took away, which the calendar shows as a ghost to add back.
+- The child calendar's day model (`buildChildDay` in `src/features/children/child-day.ts`)
+  splits each Stundenplan block into sections, one per Zuweisung, Vertretung or open time
+  (`BlockSection`), lists what has no place in a block (`unplaced`, shown as day-head chips)
+  and the weekly blocks a day's own Stundenplan leaves out (`scheduleGhosts`). Entries of a day
+  open in a section's "Zuweisung bearbeiten" and are deleted with the admin's existing
+  `deleteWorkEventAsAdminAction`.
 - The table `child_vertretung` holds the Vertretungen from before, unused like `schedule`.
 - Resolution is business logic: it runs in **facades** (or pure models) via
   `src/lib/schedule.ts`. Services only load raw `SchedulePlan` / `ScheduleDay` rows.

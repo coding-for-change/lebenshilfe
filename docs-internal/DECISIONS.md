@@ -434,12 +434,12 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Date:** 2026-12-23 (plan approved by the developer; the details marked "proposed" follow from it)
 - **Decision:** A Vertretung names the child, the date, whom it replaces and who covers. Without times it covers all of the replaced person's time that day, whatever the plan says then; with times only that part, and the replaced person keeps the rest. So Clara can cover Anna 08–10 and Dan 10–12. Who is there when is worked out in one place (`coverDay` in `src/lib/assignments.ts`) for every screen.
   - Creating one is refused when the replaced person isn't assigned that day, has nothing to cover according to the Stundenplan, or already has a Vertretung at that time, and when the times go beyond their time.
-  - Proposed: changing only the substitute is always possible, also when the plan has changed since. A Vertretung that a plan change leaves with nothing to cover stays, greyed out, and the substitute keeps the day. The same substitute can be planned twice at the same time (open: warn or refuse).
+  - Proposed: changing only the substitute is always possible, also when the plan has changed since. A Vertretung that a plan change leaves with nothing to cover stays in the child's calendar, struck through in the day head, so an admin can change or delete it. Changed 2026-12-24: it no longer counts anywhere else; the substitute's app and the map leave it out (was: the substitute kept the day). The same substitute can be planned twice at the same time (open: warn or refuse).
   - A change of the Stundenplan or a Zuweisung that would leave a Vertretung with nothing to cover is saved only after the admin confirms it; the question names the Vertretungen. Deleting a Schulbegleiter counts both the Vertretungen they cover and those in which they are replaced, since both go.
   - "Krank, keine Vertretung" stays until all of the sick person's time is covered. "Vertretung eintragen" there covers only the time still open.
   - Vertretungen from before did not say whom they replace. The migration makes them replace whoever is assigned that weekday, one row per person; with nobody assigned, the substitute gets a Zuweisung for that one day. Times equal to the Stundenplan, or 00:00–23:59, become "no times".
-- **Why:** Copied times had to follow every plan change, and one Vertretung for everybody could not say who is still there.
-- **Status:** Built on the calendar rework branch.
+- **Why:** Copied times had to follow every plan change, and one Vertretung for everybody could not say who is still there. A Vertretung with nothing to cover sent the substitute to a child who needed nobody.
+- **Status:** Built on the calendar rework branch; the emptied Vertretung left out of the app and the map in #TBD (calendar feedback).
 
 ### "Ganzer Tag" means no times
 
@@ -471,24 +471,73 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 
 ### A Zuweisung needs a Stundenplan at its time
 
-- **Date:** 2026-12-23
-- **Decision:** An admin can assign a Schulbegleiter to a child only where the child has a Stundenplan: a child without one, a day without school ("Ganzer Tag" included) and a time completely outside it are refused. A time that reaches beyond it is saved, and only the part inside counts. A Stundenplan shortened later leaves the Zuweisung as it is. Older Zuweisungen without a Stundenplan stay („Zeit nicht bekannt“) and can still be removed. Work without a child, such as a meeting, is not planned: the Schulbegleiter submits it as an indirect entry.
-- **Why:** The Zuweisung says who is with the child during its lessons; without them the app does not know when that is.
-- **Status:** Built on the calendar rework branch.
+- **Date:** 2026-12-23, changed 2026-12-24
+- **Decision:** An admin can assign a Schulbegleiter to a child only where the child has a Stundenplan: a child without one, a day without school ("Ganzer Tag" included) and a time completely outside it are refused. A time that reaches beyond it is saved only together with a longer Stundenplan, after asking (next entry); otherwise it is refused, also by the server (was: saved, and only the part inside counted). A Stundenplan shortened later leaves the Zuweisung as it is. Older Zuweisungen without a Stundenplan stay („Zeit nicht bekannt“) and can still be removed. Work without a child, such as a meeting, is not planned: the Schulbegleiter submits it as an indirect entry.
+- **Why:** The Zuweisung says who is with the child during its lessons; without them the app does not know when that is. Cutting the time silently left the admin believing it was saved as typed.
+- **Status:** Built on the calendar rework branch; the refusal of time beyond the Stundenplan in #TBD (calendar feedback).
+
+### A Zuweisung beyond the Stundenplan changes the Stundenplan too, after asking
+
+- **Date:** 2026-12-24 (decided by the developer, from partner feedback)
+- **Decision:** The Stundenplan stays the frame of a day, but it can be changed from a Zuweisung. When an admin gives a Zuweisung a time beyond the child's Stundenplan, the form asks before saving: "Ja, Stundenplan für diesen Tag / ab diesem Datum auch auf 07:00–12:30 ändern" or "Nein, nur innerhalb des Stundenplans zuweisen: 08:00–10:00". The question uses the Zuweisung's own scope ("Nur dieser Tag" or "Ab diesem Datum"), and breaks between two lessons count as beyond. "Ja" saves both in one step, so neither is saved without the other; "Nein" saves only the part inside, which the form names before saving. The same question per child and weekday in the Schulbegleiter's "Wöchentliche Zuweisungen"; its "Stundenplan: …" hints go. "Ab diesem Datum" replaces a Stundenplan change already planned for a later date of that weekday, and the form says so. Every rule of a Stundenplan change applies to the extension: a handed-over month is refused, a Vertretung that would be left with nothing to cover is asked about, and on a child's sick day the day's Stundenplan can't change.
+- **Why:** Admins plan from the Schulbegleiter's side too, and the Stundenplan they have is often out of date. Cutting the time silently, or making them switch to the Stundenplan first, made planning slow and wrong.
+- **Status:** Built in #TBD (calendar feedback): `ChildrenFacade.changeAssignment` and `saveSchoolAssistantWeeklyPlan` with `extendSchedule`, inside one `changePlan` transaction.
 
 ### Admins plan a Schulbegleiter in the Schulbegleiter's own calendar too
 
 - **Date:** 2026-12-23
-- **Decision:** The Schulbegleiter's calendar has a weekly schedule ("Wochenplan", with several children, from a date on) and changes of single days. It edits the same Zuweisungen as the child's calendar, by the same rules. The weekly schedule is saved completely or not at all, and only the children and weekdays changed in it, so what another admin changed meanwhile stays. Two children at the same time are allowed with a warning. The child's Stundenplan and Vertretungen are changed in the child's calendar.
-- **Why:** Admins plan a person's week, not only a child's. One record behind both calendars means they can't contradict each other. An overlap can be on purpose, for example a hand-over.
-- **Status:** Built on the calendar rework branch.
+- **Decision:** The Schulbegleiter's calendar has a weekly schedule ("Wöchentliche Zuweisungen", with several children, from a date on; called "Wochenplan" until 2026-12-24) and changes of single days. It edits the same Zuweisungen as the child's calendar, by the same rules. The weekly schedule is saved completely or not at all, and only the children and weekdays changed in it, so what another admin changed meanwhile stays. Two children at the same time are allowed with a warning. The child's Stundenplan and Vertretungen are changed in the child's calendar.
+- **Why:** Admins plan a person's week, not only a child's. One record behind both calendars means they can't contradict each other. An overlap can be on purpose, for example a hand-over. "Wochenplan" was easily mistaken for the child's Wochenstundenplan.
+- **Status:** Built on the calendar rework branch; renamed in #TBD (calendar feedback).
 
-### A red day means the person whose calendar it is, is sick
+### A tinted day means the person whose calendar it is, is sick
 
-- **Date:** 2026-12-23
-- **Decision:** In the admin's calendar of a Schulbegleiter, a day is red only when the Schulbegleiter is sick; their planned time is then grey, and time they recorded all the same keeps its colour. A sick child is only named in the day head. In a child's calendar, a sick Schulbegleiter is named once: their chip is red and struck through, and still opens the Zuweisung.
-- **Why:** A Schulbegleiter can be with several children on one day, so one sick child says nothing about the rest of it. The child's calendar showed a sick Schulbegleiter twice, as a red label and as an ordinary chip.
-- **Status:** Built on the calendar rework branch.
+- **Date:** 2026-12-23, changed 2026-12-24
+- **Decision:** In the admin's calendar of a Schulbegleiter, the day column is tinted only when the Schulbegleiter is sick: warm grey (stone), with the chip "Schulbegleiter krank"; their planned time is then grey too, and time they recorded all the same keeps its colour. A sick child is only named in the day head: a pink chip "Kind krank" with the child's name. In a child's calendar the day of a sick child is pink, and a sick Schulbegleiter is named once: their section of the Stundenplan block is warm grey with a bed icon, and still opens the Zuweisung. Changed 2026-12-24: was red for both, and a red, struck-through chip in the child's calendar.
+- **Why:** A Schulbegleiter can be with several children on one day, so one sick child says nothing about the rest of it. The child's calendar showed a sick Schulbegleiter twice, as a red label and as an ordinary chip. Red for both sick child and sick Schulbegleiter could not tell the two apart (see "Colours and marks").
+- **Status:** Built on the calendar rework branch; colours changed in #TBD (calendar feedback).
+
+### "Zuweisung bearbeiten" opens from the block, in both calendars
+
+- **Date:** 2026-12-24 (decided by the developer, from partner feedback)
+- **Decision:** A click on a Schulbegleiter's part of a block opens "Zuweisung bearbeiten", in the child's calendar and in the Schulbegleiter's, on a desktop and on a phone: the time or "Ganzer Tag", "Nur dieser Tag" or "Ab diesem Datum", "Entfernen", "Wieder den Wochenplan verwenden" on a day changed by itself, and that day's entries of the person with the child, each with "Löschen". "Löschen" is the admin's existing delete: soft, restorable in the child's Historie, recorded in the audit log, and without the Schulbegleiter's approval. Admins may delete entries; they don't create entries for a Schulbegleiter there. "Zuweisung ändern" is now "Zuweisung bearbeiten" everywhere.
+- **Why:** A Schulbegleiter can be with two children on one day, so chips at the top could not say which block is whose. The block itself names its person and opens what belongs to it.
+- **Status:** Built in #TBD (calendar feedback).
+
+### The Stundenplan block is the frame, and shows who is there when
+
+- **Date:** 2026-12-24 (decided by the developer, from partner feedback)
+- **Decision:** In the child's calendar there are no name chips in the day head any more. The Stundenplan block is the frame; inside it one section per Zuweisung, with the person's name, divided by a line. A Vertretung's section has an orange edge and the swap icon, a sick Schulbegleiter's is warm grey with a bed icon, and time nobody is assigned to is a section "ohne Zuweisung" with a "!", which opens a new Zuweisung for exactly that time. The block's time on top opens the Stundenplan and moves it. A section under 30 minutes shows initials; a name that doesn't fit is cut short ("Lea Hoff…"); the full name is in the tooltip and the accessible label. In the Schulbegleiter's calendar every Zuweisung is its own block with the child's name, and the child's Stundenplan shows faint behind it. The day head keeps chips only for what has no place in a block: a Zuweisung outside the Stundenplan or of a child without one, a Vertretung with nothing to cover (struck through), and every Zuweisung and Vertretung on a child's sick day, so an admin can still change them.
+- **Why:** One place per question: the block says who is with the child when, the day head says what is special about the day.
+- **Status:** Built in #TBD (calendar feedback).
+
+### Where a day leaves out part of the weekly plan, the weekly plan shows as a ghost
+
+- **Date:** 2026-12-24 (decided by the developer, from partner feedback)
+- **Decision:** When a day's own Stundenplan or Zuweisung leaves out part of the weekly one, the weekly block shows there faint and dashed with "Wieder hinzufügen"; a click brings back the weekly plan for that day. In the child's calendar this is the Wochenstundenplan, in the Schulbegleiter's the weekly Zuweisung (also on a day with nothing else planned). "Zurücksetzen" and the chip "Kein Unterricht · nur dieser Tag" go; the same action is "Wieder den Wochenstundenplan verwenden" in the Stundenplan's details and "Wieder den Wochenplan verwenden" in "Zuweisung bearbeiten".
+- **Why:** What is missing on a day is shown where it would be, and brought back where it is seen.
+- **Status:** Built in #TBD (calendar feedback).
+
+### Colours and marks, the same in both calendars
+
+- **Date:** 2026-12-24 (decided by the developer, from partner feedback)
+- **Decision:** Always on, with no setting: blue is the plan (filled: recorded; striped: open; faint with "!": ohne Zuweisung). Überstunden violet with "+", Minusstunden violet hatched with "−". Kind krank pink, Schulbegleiter krank warm grey (stone), Ferien green, Vertretung orange, each with an icon (palm tree, thermometer, bed, swap). A red "!" on a block means "something is off, see its details". Holiday chips read "Ferien" in both calendars, with the holiday's name and end in the tooltip. One legend for both calendars. Checked: every text and mark meets WCAG AA (4.5:1; the lowest, "−" on the violet stripes, 4.7:1); the Minusstunden stripes and the sick frame were raised to 3:1 against the grid. Under simulated deuteranopia and protanopia (Machado 2009) violet stays clearly apart from pink and from stone; pink and stone come close under deuteranopia (CIEDE2000 about 7), so the two sick days are told apart by their icon and their words, never by colour alone.
+- **Why:** Red meant three things (a sick child, a sick Schulbegleiter, a deviation), and colour alone fails colour-blind admins.
+- **Status:** Built in #TBD (calendar feedback). A "colour-blind mode" setting was not needed: the marks are always there.
+
+### "Geplant" is the time the Schulbegleiter was expected to work
+
+- **Date:** 2026-12-24
+- **Decision:** The week's "Geplant" in the Schulbegleiter's calendar counts only time they were expected to work: their Zuweisungen and Vertretungen within the child's Stundenplan, without the child's sick days, holidays and their own sick days. A Zuweisung that meets no lesson that day plans nothing, and the calendar sends no day for it.
+- **Why:** "Geplant 8:00 h" on a week in which the Schulbegleiter was sick for two days made Minusstunden out of a sick day.
+- **Status:** Built in #TBD (calendar feedback).
+
+### A partly covered sick day names the time still open
+
+- **Date:** 2026-12-24
+- **Decision:** In Handlungsbedarf, a sick Schulbegleiter whose time a Vertretung covers only in part is listed as "nur teilweise vertreten", with the time still open ("offen: 10:00–12:00").
+- **Why:** The card said "keine Vertretung eingetragen" although a Vertretung was there, so admins looked for a substitute they already had.
+- **Status:** Built in #TBD (calendar feedback).
 
 ### A Zuweisung or a Stundenplan block ends after it starts
 

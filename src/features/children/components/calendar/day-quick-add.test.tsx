@@ -866,6 +866,10 @@ describe("DayQuickAddSection", () => {
           slot("a1", "profile-1", "Testperson Eins", "08:00", "10:00"),
           slot("b1", "profile-2", "Testperson Zwei", "10:00", "12:00", "day"),
         ],
+        weeklyAssignments: [
+          slot("a1", "profile-1", "Testperson Eins", "08:00", "10:00"),
+          slot("b0", "profile-2", "Testperson Zwei", "08:00", "12:00"),
+        ],
       });
 
       await user.click(assignmentChip("Testperson Eins", "08:00–10:00"));
@@ -880,9 +884,14 @@ describe("DayQuickAddSection", () => {
       const form = await assignmentForm(
         "Zuweisung bearbeiten · Testperson Zwei",
       );
-      await user.click(
-        form.getByRole("button", { name: "Wieder den Wochenplan verwenden" }),
+      // A full reset, unlike a ghost's "Wieder hinzufügen": it says so.
+      const reset = form.getByRole("button", {
+        name: "Wieder den Wochenplan verwenden",
+      });
+      expect(reset).toHaveAccessibleDescription(
+        "Setzt den ganzen Tag zurück: Alle Änderungen dieses Tages gehen verloren, es gilt wieder die wöchentliche Zuweisung (08:00–12:00).",
       );
+      await user.click(reset);
 
       expect(actions.resetAssignmentDayAction).toHaveBeenCalledWith(
         CHILD_ID,
@@ -895,6 +904,25 @@ describe("DayQuickAddSection", () => {
       expect(toast.success).toHaveBeenCalledWith(
         "Wöchentliche Zuweisung gilt wieder.",
         { description: "Für 22.10.2026." },
+      );
+    });
+
+    it("says when the full reset leaves no Zuweisung that weekday", async () => {
+      const { user } = renderDay({
+        assignments: [
+          slot("b1", "profile-2", "Testperson Zwei", "10:00", "12:00", "day"),
+        ],
+        weeklyAssignments: [],
+      });
+
+      await user.click(assignmentChip("Testperson Zwei", "10:00–12:00"));
+      const form = await assignmentForm(
+        "Zuweisung bearbeiten · Testperson Zwei",
+      );
+      expect(
+        form.getByRole("button", { name: "Wieder den Wochenplan verwenden" }),
+      ).toHaveAccessibleDescription(
+        "Setzt den ganzen Tag zurück: Alle Änderungen dieses Tages gehen verloren, es gilt wieder der Wochenplan – an diesem Wochentag ohne Zuweisung.",
       );
     });
   });

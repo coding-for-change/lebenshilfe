@@ -66,6 +66,7 @@ import {
   weekIsoDates,
 } from "@/components/calendar/week-utils";
 import { resetDayScheduleAction, setDayScheduleAction } from "../../actions";
+import { addBackScheduleTime } from "./add-back-schedule";
 import type {
   SerializedAbsence,
   SerializedAssignment,
@@ -434,7 +435,17 @@ export function CalendarMobileView({
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={resetDay}
+                  onClick={() =>
+                    addBackScheduleTime({
+                      childId,
+                      date: dayPlan.date,
+                      blocks: dayPlan.blocks,
+                      weeklyBlocks:
+                        weeklyBlocksOn(schedulePlans, dayPlan.date) ?? [],
+                      missing: g.missing,
+                      onChanged,
+                    })
+                  }
                 >
                   <Undo2 />
                   Wieder hinzufügen
@@ -448,6 +459,7 @@ export function CalendarMobileView({
             <button
               type="button"
               className="font-medium underline-offset-2 hover:underline"
+              title="Setzt den ganzen Tag zurück: Alle Änderungen am Stundenplan dieses Tages gehen verloren."
               onClick={resetDay}
             >
               Wieder den Wochenstundenplan verwenden

@@ -1666,6 +1666,92 @@ describeInEachTimeZone("KinderWeekCalendar, resetting a changed day", () => {
     expect(actions.resetDayScheduleAction).toHaveBeenCalledTimes(2);
   });
 
+  // Review of the calendar feedback: "Wieder hinzufügen" reset the whole
+  // date, so a block extended for that day (07:30) was lost with it. Only
+  // the ghost's missing time comes back now.
+  it("adds back only the ghost's missing time, keeping the date's other changes, on the desktop and the phone", async () => {
+    const { user, desktop, mobile, onChanged } = renderCalendar(
+      WEEK_OF_19_OCT,
+      {
+        schedules: [
+          schedule(0, "08:00", "12:00"),
+          schedule(0, "13:00", "15:00"),
+        ],
+        scheduleDays: [
+          {
+            date: "2026-10-19",
+            blocks: [{ id: "day-1", startTime: "07:30", endTime: "12:00" }],
+          },
+        ],
+      },
+    );
+
+    await user.click(
+      within(desktopColumn(desktop, 0)).getByRole("button", {
+        name: "Wochenstundenplan 13:00–15:00: an diesem Tag 13:00–15:00 nicht im Stundenplan – wieder hinzufügen",
+      }),
+    );
+    expect(actions.setDayScheduleAction).toHaveBeenCalledWith({
+      confirmed: undefined,
+      childId: CHILD_ID,
+      date: "2026-10-19",
+      blocks: [
+        { startTime: "07:30", endTime: "12:00" },
+        { startTime: "13:00", endTime: "15:00" },
+      ],
+    });
+    expect(actions.resetDayScheduleAction).not.toHaveBeenCalled();
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith(
+      "Stundenplan-Zeit wieder hinzugefügt.",
+      {
+        description:
+          "Nur am 19.10.2026: 13:00–15:00 – die anderen Änderungen dieses Tages bleiben.",
+      },
+    );
+
+    await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+    await user.click(mobile.getByRole("button", { name: "Wieder hinzufügen" }));
+    expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(2);
+    expect(actions.setDayScheduleAction).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        blocks: [
+          { startTime: "07:30", endTime: "12:00" },
+          { startTime: "13:00", endTime: "15:00" },
+        ],
+      }),
+    );
+    expect(actions.resetDayScheduleAction).not.toHaveBeenCalled();
+  });
+
+  it("says why when the time can't be added back, and reports no change", async () => {
+    actions.setDayScheduleAction.mockResolvedValueOnce({
+      ok: false,
+      error: "Oktober 2026 ist schon übergeben.",
+    });
+    const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00"), schedule(0, "13:00", "15:00")],
+      scheduleDays: [
+        {
+          date: "2026-10-19",
+          blocks: [{ id: "day-1", startTime: "07:30", endTime: "12:00" }],
+        },
+      ],
+    });
+
+    await user.click(
+      within(desktopColumn(desktop, 0)).getByRole("button", {
+        name: /^Wochenstundenplan 13:00–15:00/,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "Oktober 2026 ist schon übergeben.",
+      ),
+    );
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
   it("shows a day changed to no school with the weekly block as a ghost, not a chip", async () => {
     const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
       schedules: [schedule(0, "08:00", "12:00")],
@@ -1701,11 +1787,14 @@ describeInEachTimeZone("KinderWeekCalendar, resetting a changed day", () => {
     expect(
       await screen.findByText("Nur für diesen Tag geändert."),
     ).toBeVisible();
-    await user.click(
-      screen.getByRole("button", {
-        name: "Wieder den Wochenstundenplan verwenden",
-      }),
+    // A full reset, unlike a ghost's "Wieder hinzufügen": it says so.
+    const reset = screen.getByRole("button", {
+      name: "Wieder den Wochenstundenplan verwenden",
+    });
+    expect(reset).toHaveAccessibleDescription(
+      "Setzt den ganzen Tag zurück: Alle Änderungen am Stundenplan dieses Tages gehen verloren.",
     );
+    await user.click(reset);
     expect(actions.resetDayScheduleAction).toHaveBeenCalledWith(
       CHILD_ID,
       "2026-10-19",

@@ -510,7 +510,34 @@ describe("SchoolAssistantCalendar", () => {
       );
     });
 
-    it("shows it faint with „Wieder hinzufügen“, which brings the weekly Zuweisung back", async () => {
+    // Review of the calendar feedback: a single click on the ghost reset
+    // the whole day. It opens the child calendar's panel now, which says
+    // what is saved, and adds back only the ghost's time.
+    it("shows it faint; a click opens „Wieder hinzufügen“, which adds back only its time", async () => {
+      // Monday as loaded for planning: 08–10 and 12–13 that day (the day's
+      // Stundenplan 08–13), 08–12 weekly.
+      planning.getPlanningChildrenAction.mockResolvedValue({
+        ok: true,
+        data: {
+          children: [
+            {
+              ...toPlan("lena", "Lena Fischer", [
+                { start: "08:00", end: "12:00" },
+              ]),
+              day: {
+                lessons: [{ start: "08:00", end: "13:00" }],
+                windows: [
+                  { start: "08:00", end: "10:00" },
+                  { start: "12:00", end: "13:00" },
+                ],
+                changed: true,
+                holiday: false,
+              },
+            },
+          ],
+          later: [],
+        },
+      });
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
 
@@ -526,18 +553,64 @@ describe("SchoolAssistantCalendar", () => {
       ).toBeInTheDocument();
 
       await user.click(ghost);
-      expect(planning.resetAssignmentDayAction).toHaveBeenCalledWith(
-        "lena",
+      const panel = within(await screen.findByRole("dialog"));
+      expect(
+        await panel.findByText(
+          "Mit „Wieder hinzufügen“ kommt nur 10:00–12:00 dazu; an diesem Tag dann: 08:00–13:00.",
+        ),
+      ).toBeInTheDocument();
+      expect(planning.getPlanningChildrenAction).toHaveBeenCalledWith(
         "sb-1",
         MONDAY,
-        undefined,
       );
+      expect(planning.changeAssignmentAction).not.toHaveBeenCalled();
+      expect(planning.resetAssignmentDayAction).not.toHaveBeenCalled();
+
+      await user.click(
+        panel.getByRole("button", {
+          name: "Zuweisung Anna Schmidt wieder hinzufügen",
+        }),
+      );
+      expect(planning.changeAssignmentAction).toHaveBeenCalledWith({
+        confirmed: undefined,
+        childId: "lena",
+        profileId: "sb-1",
+        date: MONDAY,
+        scope: "day",
+        blocks: [{ startTime: "08:00", endTime: "13:00" }],
+      });
+      expect(planning.resetAssignmentDayAction).not.toHaveBeenCalled();
       await waitFor(() =>
         expect(actions.getSchoolAssistantWeekAction).toHaveBeenCalledTimes(2),
       );
     });
 
-    it("lists it on the phone too, also on a day with nothing else planned", async () => {
+    it("lists it on the phone too, also on a day with nothing else planned, and brings the weekly Zuweisung back once the day has its time again", async () => {
+      planning.getPlanningChildrenAction.mockResolvedValue({
+        ok: true,
+        data: {
+          children: [
+            {
+              ...toPlan("lena", "Lena Fischer", []),
+              week: Array.from({ length: 7 }, (_, wd) =>
+                wd === 3
+                  ? {
+                      lessons: LESSONS,
+                      windows: [{ start: "08:00", end: "12:00" }],
+                    }
+                  : { lessons: [], windows: [] },
+              ),
+              day: {
+                lessons: LESSONS,
+                windows: [],
+                changed: true,
+                holiday: false,
+              },
+            },
+          ],
+          later: [],
+        },
+      });
       const { user, container } = renderCalendar();
       const { mobile } = await views(container);
 
@@ -550,12 +623,57 @@ describe("SchoolAssistantCalendar", () => {
           name: "Wöchentliche Zuweisung Lena Fischer 08:00–12:00: wieder hinzufügen",
         }),
       );
+      const panel = within(await screen.findByRole("dialog"));
+      expect(
+        await panel.findByText(
+          "Mit „Wieder hinzufügen“ gilt an diesem Tag wieder die wöchentliche Zuweisung (08:00–12:00).",
+        ),
+      ).toBeInTheDocument();
+      expect(planning.resetAssignmentDayAction).not.toHaveBeenCalled();
+      await user.click(
+        panel.getByRole("button", {
+          name: "Zuweisung Anna Schmidt wieder hinzufügen",
+        }),
+      );
       expect(planning.resetAssignmentDayAction).toHaveBeenCalledWith(
         "lena",
         "sb-1",
         "2026-11-19",
         undefined,
       );
+    });
+
+    it("says when the child's plan can't be loaded, or is gone meanwhile, and saves nothing", async () => {
+      planning.getPlanningChildrenAction.mockResolvedValueOnce({
+        ok: false,
+        error: "Keine Berechtigung.",
+      });
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+      const ghost = desktop.getByRole("button", {
+        name: "Wöchentliche Zuweisung Lena Fischer 10:00–12:00: wieder hinzufügen",
+      });
+
+      await user.click(ghost);
+      expect(
+        await within(await screen.findByRole("dialog")).findByText(
+          "Keine Berechtigung.",
+        ),
+      ).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+
+      planning.getPlanningChildrenAction.mockResolvedValueOnce({
+        ok: true,
+        data: { children: [], later: [] },
+      });
+      await user.click(ghost);
+      expect(
+        await within(await screen.findByRole("dialog")).findByText(
+          "Das wurde inzwischen geändert. Bitte die Ansicht neu laden.",
+        ),
+      ).toBeInTheDocument();
+      expect(planning.changeAssignmentAction).not.toHaveBeenCalled();
+      expect(planning.resetAssignmentDayAction).not.toHaveBeenCalled();
     });
   });
 

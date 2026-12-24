@@ -404,7 +404,7 @@ describe("a Vertretung's section", () => {
 });
 
 describe("a ghost of the weekly Zuweisung", () => {
-  it("adds the weekly Zuweisung back for the day", async () => {
+  it("brings the weekly Zuweisung back when the day then has its time again", async () => {
     actions.resetAssignmentDayAction.mockResolvedValue(ok);
     const { user, ctx } = renderButton(section({ kind: "ghost" }));
 
@@ -416,6 +416,9 @@ describe("a ghost of the weekly Zuweisung", () => {
     const panel = await screen.findByRole("dialog");
     expect(panel).toHaveTextContent(
       "Laut Wochenplan ist Lea Hoffmann von 08:00 bis 10:00 Uhr da.",
+    );
+    expect(panel).toHaveTextContent(
+      "Mit „Wieder hinzufügen“ gilt an diesem Tag wieder die wöchentliche Zuweisung (08:00–10:00).",
     );
     await user.click(
       within(panel).getByRole("button", {
@@ -432,6 +435,66 @@ describe("a ghost of the weekly Zuweisung", () => {
       ),
     );
     await waitFor(() => expect(ctx.onChanged).toHaveBeenCalled());
+  });
+
+  // Review of the calendar feedback: "Wieder hinzufügen" used to reset the
+  // whole day, so other changes of the day were lost. Only the ghost's time
+  // comes back; the panel says what is saved first.
+  it("adds back only the ghost's time, keeping the day's other changes", async () => {
+    const weekly = { ...LEA, startTime: "08:00", endTime: "12:00" };
+    const ownWindow = (id: string, startTime: string, endTime: string) => ({
+      ...LEA,
+      id,
+      startTime,
+      endTime,
+      source: "day" as const,
+    });
+    actions.changeAssignmentAction.mockResolvedValue(ok);
+    const { user, ctx } = renderButton(
+      section({ kind: "ghost", start: "09:00", end: "11:00" }),
+      context({
+        lessons: {
+          day: [{ start: "08:00", end: "12:30" }],
+          weekly: [{ start: "08:00", end: "12:00" }],
+        },
+        assignments: [
+          ownWindow("day-1", "08:00", "09:00"),
+          ownWindow("day-2", "11:00", "12:30"),
+        ],
+        weeklyAssignments: [weekly],
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Wochenplan Lea Hoffmann 09:00–11:00: wieder hinzufügen",
+      }),
+    );
+    const panel = await screen.findByRole("dialog");
+    expect(panel).toHaveTextContent(
+      "Mit „Wieder hinzufügen“ kommt nur 09:00–11:00 dazu; an diesem Tag dann: 08:00–12:30.",
+    );
+    await user.click(
+      within(panel).getByRole("button", {
+        name: "Zuweisung Lea Hoffmann wieder hinzufügen",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(actions.changeAssignmentAction).toHaveBeenCalledWith({
+        confirmed: undefined,
+        childId: "child-1",
+        profileId: "profile-lea",
+        date: DATE,
+        scope: "day",
+        blocks: [{ startTime: "08:00", endTime: "12:30" }],
+      }),
+    );
+    expect(actions.resetAssignmentDayAction).not.toHaveBeenCalled();
+    await waitFor(() => expect(ctx.onChanged).toHaveBeenCalled());
+    expect(toast.success).toHaveBeenCalledWith("Zeit wieder hinzugefügt.", {
+      description: "Nur am 22.10.2026: 08:00–12:30.",
+    });
   });
 
   it("says why when the weekly Zuweisung can't come back, and changes nothing", async () => {

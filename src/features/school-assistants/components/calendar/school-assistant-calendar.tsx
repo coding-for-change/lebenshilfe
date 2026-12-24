@@ -63,8 +63,8 @@ import {
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import {
-  RestoreAssignmentButton,
   SchoolAssistantAssignmentForm,
+  SchoolAssistantGhostPanel,
   SchoolAssistantWeeklyPlanDialog,
   useDeleteEntry,
 } from "@/features/children";
@@ -96,7 +96,7 @@ const NOTE_CHIPS = {
 } as const;
 
 /** Whose calendar it is, and what to do once a Zuweisung was saved. */
-type Planning = { profileId: string; onSaved: () => void };
+type Planning = { profileId: string; name: string; onSaved: () => void };
 
 /**
  * Calendar of one Schulbegleiter for admins: their Einsätze per week, derived
@@ -153,6 +153,7 @@ export function SchoolAssistantCalendar({
   const loading = result?.weekIso !== weekIso;
   const planning: Planning = {
     profileId,
+    name,
     onSaved: () => setVersion((v) => v + 1),
   };
 
@@ -564,8 +565,53 @@ const ghostLabel = (g: SbGhost) =>
   `Wöchentliche Zuweisung ${g.childName} ${g.start}–${g.end}: wieder hinzufügen`;
 
 /**
+ * What a ghost opens: the same panel as in the child's calendar, which says
+ * what "Wieder hinzufügen" saves (only the ghost's time) before it does.
+ */
+function GhostPopover({
+  ghost,
+  date,
+  planning,
+  trigger,
+}: {
+  ghost: SbGhost;
+  date: string;
+  planning: Planning;
+  trigger: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent
+        className="w-80 p-3"
+        align="start"
+        collisionPadding={12}
+      >
+        {open ? (
+          <SchoolAssistantGhostPanel
+            profileId={planning.profileId}
+            name={planning.name}
+            childId={ghost.childId}
+            isoDate={date}
+            time={{ start: ghost.start, end: ghost.end }}
+            onDone={() => {
+              setOpen(false);
+              planning.onSaved();
+            }}
+          />
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
  * A Zuweisung of the weekly plan that a change for this day took away:
- * faint and dashed, "Wieder hinzufügen" restores the weekly Zuweisung.
+ * faint and dashed; a click opens "Wieder hinzufügen" (GhostPopover).
  */
 function SbGhostBlock({
   ghost,
@@ -579,30 +625,35 @@ function SbGhostBlock({
   ev: CalendarEvent & { col: number; cols: number };
 }) {
   return (
-    <RestoreAssignmentButton
-      childId={ghost.childId}
-      profileId={planning.profileId}
-      isoDate={date}
-      label={ghostLabel(ghost)}
-      className={cn(
-        "absolute z-[5] flex flex-col items-start gap-0.5 overflow-hidden rounded px-1.5 py-1 text-left text-[10px] leading-tight text-sky-900 hover:bg-sky-500/10 dark:text-sky-200",
-        GHOST_FRAME,
-      )}
-      style={slotStyle(ev)}
-      onRestored={planning.onSaved}
-    >
-      <span className="max-w-full truncate text-muted-foreground">
-        {ghost.childName}
-      </span>
-      {/* Two lines in a narrow column rather than cut. */}
-      <span className="flex max-w-full items-start gap-0.5 font-medium">
-        <Undo2
-          aria-hidden
-          className="mt-px size-3 shrink-0"
-        />
-        <span className="min-w-0 break-words">Wieder hinzufügen</span>
-      </span>
-    </RestoreAssignmentButton>
+    <GhostPopover
+      ghost={ghost}
+      date={date}
+      planning={planning}
+      trigger={
+        <button
+          type="button"
+          aria-label={ghostLabel(ghost)}
+          title={ghostLabel(ghost)}
+          className={cn(
+            "absolute z-[5] flex flex-col items-start gap-0.5 overflow-hidden rounded px-1.5 py-1 text-left text-[10px] leading-tight text-sky-900 hover:bg-sky-500/10 dark:text-sky-200",
+            GHOST_FRAME,
+          )}
+          style={slotStyle(ev)}
+        >
+          <span className="max-w-full truncate text-muted-foreground">
+            {ghost.childName}
+          </span>
+          {/* Two lines in a narrow column rather than cut. */}
+          <span className="flex max-w-full items-start gap-0.5 font-medium">
+            <Undo2
+              aria-hidden
+              className="mt-px size-3 shrink-0"
+            />
+            <span className="min-w-0 break-words">Wieder hinzufügen</span>
+          </span>
+        </button>
+      }
+    />
   );
 }
 
@@ -844,20 +895,24 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
                   {g.start}–{g.end}
                 </span>
               </span>
-              <RestoreAssignmentButton
-                childId={g.childId}
-                profileId={planning.profileId}
-                isoDate={day.date}
-                label={ghostLabel(g)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-background px-2 py-1 font-medium"
-                onRestored={planning.onSaved}
-              >
-                <Undo2
-                  aria-hidden
-                  className="size-3"
-                />
-                Wieder hinzufügen
-              </RestoreAssignmentButton>
+              <GhostPopover
+                ghost={g}
+                date={day.date}
+                planning={planning}
+                trigger={
+                  <button
+                    type="button"
+                    aria-label={ghostLabel(g)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-background px-2 py-1 font-medium"
+                  >
+                    <Undo2
+                      aria-hidden
+                      className="size-3"
+                    />
+                    Wieder hinzufügen
+                  </button>
+                }
+              />
             </li>
           ))}
           {day.planBoxes.map((box) => (

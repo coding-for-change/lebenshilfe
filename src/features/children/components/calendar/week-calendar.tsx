@@ -46,6 +46,7 @@ import {
   TINT_HEADER,
 } from "@/components/calendar/plan-boxes";
 import { PlanBlockBox, ScheduleGhostBox } from "./plan-block-box";
+import { addBackScheduleTime } from "./add-back-schedule";
 import type { DayContext } from "./block-sections";
 import { useDeleteEntry } from "./use-delete-entry";
 import { formLessons, weeklyBlocksOn } from "../../day-lessons";
@@ -652,7 +653,20 @@ export function KinderWeekCalendar({
                     <ScheduleGhostBox
                       key={`ghost-${ghost.key}`}
                       ghost={ghost}
-                      onRestore={() => resetDay(weekday)}
+                      onRestore={() =>
+                        addBackScheduleTime({
+                          childId,
+                          date: dayPlans[weekday].date,
+                          blocks: dayPlans[weekday].blocks,
+                          weeklyBlocks:
+                            weeklyBlocksOn(
+                              schedulePlans,
+                              dayPlans[weekday].date,
+                            ) ?? [],
+                          missing: ghost.missing,
+                          onChanged,
+                        })
+                      }
                     />
                   ))}
                   {dayView.items.map(({ ev, plan, extra }) =>

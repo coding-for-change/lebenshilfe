@@ -200,6 +200,10 @@ export function scheduleCovering(
   return result.sort((a, b) => a.start.localeCompare(b.start));
 }
 
+/** Whether two lists of spans cover the same time. */
+const sameTime = (a: Span[], b: Span[]) =>
+  subtractSpans(a, b).length === 0 && subtractSpans(b, a).length === 0;
+
 /**
  * The time a Schulbegleiter's weekly Zuweisung gives with a child on a date
  * that the date's own change of it leaves out (`day`; null = not changed
@@ -218,6 +222,45 @@ export function weeklyTimeLeftOut(
     effectiveTime(weekly, schedule).spans,
     effectiveTime(day, schedule).spans,
   );
+}
+
+/**
+ * "Wieder hinzufügen" of a Zuweisung ghost (decided 2026-12-24): the date's
+ * own windows with `time` added back, and the rest of the day as it is.
+ * Null when the date then has the time of the weekly Zuweisung again (within
+ * `schedule`, see `effectiveTime`): its own change can go.
+ */
+export function addBackToDay(
+  day: TimeWindow[],
+  weekly: TimeWindow[],
+  time: Span,
+  schedule: { blocks: Span[] } | null,
+): TimeWindow[] | null {
+  const windows: TimeWindow[] = [
+    ...day.filter((w) => !hasTimes(w)),
+    ...unionSpans([...day.filter(hasTimes), time]),
+  ];
+  const added = effectiveTime(windows, schedule);
+  const regular = effectiveTime(weekly, schedule);
+  return added.unknown === regular.unknown &&
+    sameTime(added.spans, regular.spans)
+    ? null
+    : windows;
+}
+
+/**
+ * "Wieder hinzufügen" of a Stundenplan ghost (decided 2026-12-24): the
+ * date's own Stundenplan with `missing` added back, joined to a block it
+ * touches (`scheduleCovering`). Null when the date then has the weekly
+ * Stundenplan's time again: its own Stundenplan can go.
+ */
+export function addBackToSchedule(
+  day: Span[],
+  weekly: Span[],
+  missing: Span[],
+): Span[] | null {
+  const blocks = scheduleCovering(day, missing);
+  return sameTime(blocks, weekly) ? null : blocks;
 }
 
 /**

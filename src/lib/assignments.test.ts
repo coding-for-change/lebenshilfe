@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  addBackToDay,
+  addBackToSchedule,
   coverDay,
   coverageOn,
   effectiveTime,
@@ -346,6 +348,77 @@ describe("weeklyTimeLeftOut", () => {
         null,
       ),
     ).toEqual([span("09:00", "12:00")]);
+  });
+});
+
+describe("addBackToDay", () => {
+  const schedule = { blocks: [span("08:00", "14:00")] };
+
+  it("adds back only the ghost's time, and keeps the rest of the day", () => {
+    // Weekly 08–12; that day 08–10 and 13–14: the ghost 10–12 comes back,
+    // 13–14 stays.
+    expect(
+      addBackToDay(
+        [span("08:00", "10:00"), span("13:00", "14:00")],
+        [span("08:00", "12:00")],
+        span("10:00", "12:00"),
+        schedule,
+      ),
+    ).toEqual([span("08:00", "12:00"), span("13:00", "14:00")]);
+  });
+
+  it("is null once the day has the weekly time again: its own change can go", () => {
+    expect(
+      addBackToDay(
+        [span("08:00", "10:00")],
+        [span("08:00", "12:00")],
+        span("10:00", "12:00"),
+        schedule,
+      ),
+    ).toBeNull();
+    // "Ganzer Tag" weekly: the same time as the whole Stundenplan.
+    expect(
+      addBackToDay(
+        [span("08:00", "11:00")],
+        [WHOLE],
+        span("11:00", "14:00"),
+        schedule,
+      ),
+    ).toBeNull();
+    expect(
+      addBackToDay([], [span("09:00", "11:00")], span("09:00", "11:00"), null),
+    ).toBeNull();
+  });
+});
+
+describe("addBackToSchedule", () => {
+  it("adds back only the missing time, joined to a block it touches, and keeps the rest of the day", () => {
+    // Weekly 08–12 and 13–15; that day 07:30–12:00 (extended for a
+    // Zuweisung) without the afternoon.
+    expect(
+      addBackToSchedule(
+        [span("07:30", "12:00")],
+        [span("08:00", "12:00"), span("13:00", "15:00")],
+        [span("13:00", "15:00")],
+      ),
+    ).toEqual([span("07:30", "12:00"), span("13:00", "15:00")]);
+    expect(
+      addBackToSchedule(
+        [span("08:00", "10:00"), span("13:00", "15:00")],
+        [span("08:00", "12:00"), span("13:00", "15:00")],
+        [span("10:00", "11:00")],
+      ),
+    ).toEqual([span("08:00", "11:00"), span("13:00", "15:00")]);
+  });
+
+  it("is null once the day has the weekly time again: its own Stundenplan can go", () => {
+    expect(
+      addBackToSchedule(
+        [span("08:00", "11:00")],
+        [span("08:00", "12:00")],
+        [span("11:00", "12:00")],
+      ),
+    ).toBeNull();
   });
 });
 

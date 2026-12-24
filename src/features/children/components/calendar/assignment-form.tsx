@@ -443,16 +443,31 @@ export function AssignmentEditor({
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
 
       {changedDay ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="self-start"
-          onClick={reset}
-          disabled={busy}
-        >
-          Wieder den Wochenplan verwenden
-        </Button>
+        <div className="flex flex-col items-start gap-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={reset}
+            disabled={busy}
+            aria-describedby={`${ids}-reset`}
+          >
+            Wieder den Wochenplan verwenden
+          </Button>
+          {/* A full reset, unlike a ghost's "Wieder hinzufügen", which adds
+              back only its own time (decided 2026-12-24). */}
+          <p
+            id={`${ids}-reset`}
+            className="text-[11px] text-muted-foreground"
+          >
+            Setzt den ganzen Tag zurück: Alle Änderungen dieses Tages gehen
+            verloren, es gilt wieder{" "}
+            {weekly.length > 0
+              ? `die wöchentliche Zuweisung (${timesLabel(weekly)})`
+              : "der Wochenplan – an diesem Wochentag ohne Zuweisung"}
+            .
+          </p>
+        </div>
       ) : null}
 
       <div className="flex flex-wrap justify-end gap-2 pt-1">

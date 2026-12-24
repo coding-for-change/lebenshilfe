@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import { ArrowLeftRight, Bed, Undo2 } from "lucide-react";
-import { buttonVariants } from "@/components/ui/button";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { toWindow } from "@/lib/assignments";
 import { toMin, type Span } from "@/lib/calendar-fill";
 import {
   EntryList,
@@ -17,7 +17,7 @@ import {
   VERTRETUNG_MARK,
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
-import { RestoreAssignmentButton } from "./restore-assignment-button";
+import { AddBackAssignmentPanel } from "./add-back-assignment";
 import type { BlockSection, EntryView } from "../../child-day";
 import type {
   SerializedAssignment,
@@ -32,7 +32,8 @@ import { useDeleteEntry } from "./use-delete-entry";
 // 2026-12-24): who is there when, each clickable. A Zuweisung opens
 // "Zuweisung bearbeiten" (time, scope, "Entfernen") with the person's
 // entries of the day and "Löschen"; a Vertretung its form; time without
-// Zuweisung a new Zuweisung for that time; a ghost "Wieder hinzufügen".
+// Zuweisung a new Zuweisung for that time; a ghost "Wieder hinzufügen",
+// which adds back only the ghost's time.
 
 /** What the forms of a day need. */
 export type DayContext = {
@@ -383,7 +384,7 @@ function Gone() {
   );
 }
 
-/** "Wieder hinzufügen": the weekly Zuweisung applies to the day again. */
+/** "Wieder hinzufügen": the ghost's time comes back for the day. */
 function GhostPanel({
   section,
   context,
@@ -393,23 +394,19 @@ function GhostPanel({
   context: DayContext;
   onDone: () => void;
 }) {
+  const windowsOf = (list: SerializedAssignment[]) =>
+    list.filter((a) => a.profileId === section.profileId).map(toWindow);
   return (
-    <div className="flex flex-col gap-2 text-sm">
-      <p className="text-xs">
-        Laut Wochenplan ist <strong>{section.name}</strong> von {section.start}{" "}
-        bis {section.end} Uhr da. Die Zuweisung wurde für diesen Tag geändert.
-      </p>
-      <RestoreAssignmentButton
-        childId={context.childId}
-        profileId={section.profileId!}
-        isoDate={context.isoDate}
-        label={`Zuweisung ${section.name} wieder hinzufügen`}
-        className={buttonVariants({ size: "sm" })}
-        onRestored={onDone}
-      >
-        <Undo2 />
-        Wieder hinzufügen
-      </RestoreAssignmentButton>
-    </div>
+    <AddBackAssignmentPanel
+      childId={context.childId}
+      profileId={section.profileId!}
+      isoDate={context.isoDate}
+      name={section.name}
+      time={{ start: section.start, end: section.end }}
+      day={windowsOf(context.assignments)}
+      weekly={windowsOf(context.weeklyAssignments)}
+      lessons={context.lessons.day}
+      onDone={onDone}
+    />
   );
 }

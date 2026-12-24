@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -94,6 +94,7 @@ export function PlanBlockBox({
   onDelete: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const resetHintId = useId();
   const justDragged = useRef(false);
   // The box, which may be longer than the block (joined Überstunden), stays
   // inside the grid; what moves is the Stundenplan block.
@@ -222,17 +223,27 @@ export function PlanBlockBox({
               </div>
             ) : null}
             {dayChanged ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setOpen(false);
-                  onResetDay();
-                }}
-              >
-                <Undo2 />
-                Wieder den Wochenstundenplan verwenden
-              </Button>
+              <div className="flex flex-col gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-describedby={resetHintId}
+                  onClick={() => {
+                    setOpen(false);
+                    onResetDay();
+                  }}
+                >
+                  <Undo2 />
+                  Wieder den Wochenstundenplan verwenden
+                </Button>
+                <p
+                  id={resetHintId}
+                  className="text-[11px] text-muted-foreground"
+                >
+                  Setzt den ganzen Tag zurück: Alle Änderungen am Stundenplan
+                  dieses Tages gehen verloren.
+                </p>
+              </div>
             ) : null}
             <Button
               variant="destructive"
@@ -256,8 +267,9 @@ export function PlanBlockBox({
 /**
  * A block of the weekly Stundenplan that the date's own Stundenplan leaves
  * out, entirely or in part: drawn faint and dashed behind the day's blocks,
- * with "Wieder hinzufügen" (the weekly Stundenplan applies to the date
- * again) where it is missing. Replaces "Zurücksetzen" (decided 2026-12-24).
+ * with "Wieder hinzufügen" where it is missing, which adds back only that
+ * time (`addBackScheduleTime`). Replaces "Zurücksetzen" (decided
+ * 2026-12-24).
  */
 export function ScheduleGhostBox({
   ghost,

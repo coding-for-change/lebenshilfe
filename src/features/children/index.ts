@@ -22,7 +22,7 @@ export { childAssistantsOn } from "./planned-assistant";
 export { ChildrenTable } from "./components/children-table";
 export { SchoolAssistantAssignmentForm } from "./components/calendar/school-assistant-assignment-form";
 export { SchoolAssistantWeeklyPlanDialog } from "./components/calendar/school-assistant-weekly-plan-dialog";
-export { RestoreAssignmentButton } from "./components/calendar/restore-assignment-button";
+export { SchoolAssistantGhostPanel } from "./components/calendar/add-back-assignment";
 export { useDeleteEntry } from "./components/calendar/use-delete-entry";
 export {
   SchoolAssistantCombobox,

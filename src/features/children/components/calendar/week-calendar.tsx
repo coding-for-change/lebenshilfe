@@ -63,6 +63,7 @@ import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
 import { pastUntilFor } from "@/lib/calendar-fill";
 import { DayQuickAddSection } from "./day-quick-add";
 import { ChildPlacementBanner } from "./child-placement";
+import { PlacingAnnouncer } from "./placing";
 import type { PlaceStart, Placing } from "./placing";
 import { CalendarMobileView } from "./calendar-mobile-view";
 import { WeeklyPlanDialog } from "./weekly-plan-dialog";
@@ -961,6 +962,8 @@ export function KinderWeekCalendar({
           onSaved={onChanged}
         />
       ) : null}
+      {/* Last, so the views keep their place. */}
+      <PlacingAnnouncer />
     </>
   );
 }

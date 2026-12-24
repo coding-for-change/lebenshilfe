@@ -2612,7 +2612,10 @@ describe("choose, then tap", () => {
       }),
     );
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toBeEmptyDOMElement(),
+    );
+    expect(screen.queryByRole("button", { name: "Abbrechen" })).toBeNull();
   });
 
   it("saves a Vertretung for the sick person's section tapped on the phone", async () => {
@@ -2672,12 +2675,12 @@ describe("choose, then tap", () => {
 
     await start();
     await user.click(screen.getByRole("button", { name: "Abbrechen" }));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
     expect(desktopColumn(desktop, 1)).not.toHaveAttribute("inert");
 
     await start();
     await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
     expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
   });
 });

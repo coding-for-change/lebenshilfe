@@ -31,7 +31,12 @@ import {
   type DayContext,
 } from "./block-sections";
 import { nothingToTap } from "./child-placement";
-import { bannerText, PlacementBanner, type Placing } from "./placing";
+import {
+  bannerText,
+  PLACING_INSTRUCTION_ID,
+  PlacementBanner,
+  type Placing,
+} from "./placing";
 import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
@@ -416,6 +421,7 @@ export function SchoolAssistantPlacementBanner({
               type="button"
               size="sm"
               data-banner-action
+              aria-describedby={PLACING_INSTRUCTION_ID}
               onClick={() => setTyping(true)}
             >
               Zeit eingeben

@@ -63,6 +63,7 @@ import {
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import {
+  PlacingAnnouncer,
   PlacingColumnLayer,
   PlacingList,
   SchoolAssistantAddMenu,
@@ -294,6 +295,7 @@ export function SchoolAssistantCalendar({
       ) : null}
       <CalendarLegend />
       {days ? <WeekTotals days={days} /> : null}
+      <PlacingAnnouncer />
       {placing ? (
         <SchoolAssistantPlacementBanner
           placing={placing}

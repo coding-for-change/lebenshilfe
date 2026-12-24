@@ -8,6 +8,7 @@ import { AssignmentForm, type FormLessons } from "./assignment-form";
 import {
   bannerText,
   isPlacingTarget,
+  PLACING_INSTRUCTION_ID,
   PlacementBanner,
   type Placing,
 } from "./placing";
@@ -75,6 +76,7 @@ export function ChildPlacementBanner({
               type="button"
               size="sm"
               data-banner-action
+              aria-describedby={PLACING_INSTRUCTION_ID}
               onClick={() => setTyping(true)}
             >
               Zeit eingeben

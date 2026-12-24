@@ -46,8 +46,12 @@ import {
   bannerText,
   isPlacingTarget,
   PlacementBanner,
+  PlacingAnnouncer,
+  PLACING_INSTRUCTION_ID,
   type Placing,
 } from "./placing";
+import { DetailSheet } from "@/components/detail-sheet";
+import { useState } from "react";
 import { busyHint, orderStandIns } from "./stand-in-picker";
 import { nothingToTap } from "./child-placement";
 
@@ -876,22 +880,117 @@ describe("the banner", () => {
     const onCancel = vi.fn();
     const user = userEvent.setup();
     const { text, hint } = bannerText("assignment", "Jonas Vogel", false);
-    render(
-      <PlacementBanner
-        text={text}
-        hint={hint}
-        onCancel={onCancel}
-      />,
+    const instruction =
+      "Zuweisung für Jonas Vogel: Tippen Sie auf den Abschnitt im Stundenplan, für den sie gilt.";
+    // The live region is there, empty, before the text arrives: screen
+    // readers announce a change of a region that exists.
+    const { rerender } = render(<PlacingAnnouncer />);
+    const live = screen.getByRole("status");
+    expect(live).toHaveAttribute("aria-live", "polite");
+    expect(live).toBeEmptyDOMElement();
+
+    rerender(
+      <>
+        <PlacingAnnouncer />
+        <PlacementBanner
+          text={text}
+          hint={hint}
+          onCancel={onCancel}
+        />
+        <button data-placing-target="">Ziel</button>
+      </>,
     );
-    const banner = screen.getByRole("status");
-    expect(banner).toHaveAttribute("aria-live", "polite");
-    expect(banner).toHaveTextContent(
-      "Zuweisung für Jonas Vogel: Tippen Sie auf den Abschnitt im Stundenplan, für den sie gilt.",
+    expect(screen.getByRole("status")).toBe(live);
+    expect(live).toHaveTextContent(instruction);
+    // The section the focus lands on is described by the instruction.
+    expect(document.getElementById(PLACING_INSTRUCTION_ID)).toHaveTextContent(
+      instruction,
     );
+
     await user.keyboard("{Escape}");
     expect(onCancel).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Abbrechen" }));
     expect(onCancel).toHaveBeenCalledTimes(2);
+
+    rerender(<PlacingAnnouncer />);
+    expect(live).toBeEmptyDOMElement();
+  });
+
+  describe("Esc inside the detail sheet", () => {
+    /** The calendar's sheet with the banner while placing, as in the app. */
+    function SheetWithBanner({
+      onSheet,
+    }: {
+      onSheet: (open: boolean) => void;
+    }) {
+      const [placing, setPlacing] = useState(true);
+      const [sheet, setSheet] = useState(true);
+      const [card, setCard] = useState(false);
+      return (
+        <DetailSheet
+          open={sheet}
+          onOpenChange={(open) => {
+            setSheet(open);
+            onSheet(open);
+          }}
+          title="Finn Sommer"
+        >
+          {placing ? (
+            <PlacementBanner
+              text="Zuweisung für Jonas Vogel: Tippen Sie auf den Abschnitt im Stundenplan, für den sie gilt."
+              onCancel={() => setPlacing(false)}
+            />
+          ) : (
+            <p>Kein Platzieren</p>
+          )}
+          <button
+            type="button"
+            onClick={() => setCard(true)}
+          >
+            Karte öffnen
+          </button>
+          {card ? (
+            <div
+              role="dialog"
+              aria-label="Karte"
+            >
+              <button
+                type="button"
+                onClick={() => setCard(false)}
+              >
+                Karte schließen
+              </button>
+            </div>
+          ) : null}
+        </DetailSheet>
+      );
+    }
+
+    it("ends the placing on the first Esc, and only the second closes the sheet", async () => {
+      const user = userEvent.setup();
+      const onSheet = vi.fn();
+      render(<SheetWithBanner onSheet={onSheet} />);
+      expect(screen.getByRole("dialog", { name: "Finn Sommer" })).toBeVisible();
+
+      await user.keyboard("{Escape}");
+      expect(screen.getByText("Kein Platzieren")).toBeInTheDocument();
+      expect(onSheet).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: "Finn Sommer" })).toBeVisible();
+
+      await user.keyboard("{Escape}");
+      expect(onSheet).toHaveBeenCalledWith(false);
+    });
+
+    it("leaves an Esc in a dialog open on top to that dialog", async () => {
+      const user = userEvent.setup();
+      render(<SheetWithBanner onSheet={vi.fn()} />);
+      await user.click(screen.getByRole("button", { name: "Karte öffnen" }));
+      expect(screen.getByRole("dialog", { name: "Karte" })).toBeInTheDocument();
+
+      await user.keyboard("{Escape}");
+      // Still placing: the Esc was the card's.
+      expect(screen.queryByText("Kein Platzieren")).toBeNull();
+    });
   });
 
   it("moves the focus to the first tappable section and back when it ends", () => {

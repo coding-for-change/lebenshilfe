@@ -39,7 +39,7 @@ import { DAY_LABELS_DE, dayMonthLabel } from "@/components/calendar/week-utils";
 import { SickDayChip } from "./sick-day-chip";
 import { TimeWindowFields, useTimeWindow } from "./time-window-fields";
 import { AddMenu, type AddKind } from "./add-menu";
-import { TARGET_ATTRIBUTE, type PlaceStart, type Placing } from "./placing";
+import { targetProps, type PlaceStart, type Placing } from "./placing";
 import { StandInPicker } from "./stand-in-picker";
 import { ChildSickForm, SbSickForm } from "./sick-quick-forms";
 import {
@@ -457,7 +457,7 @@ function AssignmentChip({
           title={title}
           aria-label={target ? `${title}: hier eintragen` : title}
           disabled={placing !== null && !target}
-          {...(target ? { [TARGET_ATTRIBUTE]: "" } : {})}
+          {...targetProps(Boolean(target))}
           className={cn(
             "flex w-full min-w-0 items-center gap-1 rounded-md border border-dashed px-1.5 py-0.5 text-left text-[10px] leading-tight",
             sick

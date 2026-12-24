@@ -11,6 +11,7 @@ import type { Page } from "@playwright/test";
 import { expect, signInAsHauptadmin, test } from "../fixtures";
 import { addSchulbegleiter, type Seeded } from "../seed";
 import {
+  CHILD_NAME,
   SCHOOL_DAY,
   SCHULBEGLEITER,
   SECOND_SCHULBEGLEITER,
@@ -22,6 +23,10 @@ import {
 // week's Monday, so they pass on any day of the week.
 
 const ADD = "Zuweisung, Vertretung oder Krankheit hinzufügen";
+
+/** The calendar's live region, which says what to tap while placing. */
+const instruction = (page: Page) =>
+  page.getByRole("status").filter({ hasText: "Tippen Sie auf den Abschnitt" });
 const TIME = `${SCHOOL_DAY.startTime}–${SCHOOL_DAY.endTime}`;
 
 /** Next week's Monday, as "YYYY-MM-DD". */
@@ -53,7 +58,7 @@ test("+ → Zuweisung → a tap on someone's section → Anlegen gives the day t
   const robin = await addSchulbegleiter(SECOND_SCHULBEGLEITER);
   await addOnNextMonday(page, seeded, "Zuweisung");
 
-  await expect(page.getByRole("status")).toContainText(
+  await expect(instruction(page)).toContainText(
     `Zuweisung für ${SECOND_SCHULBEGLEITER.name}: Tippen Sie auf den Abschnitt im Stundenplan, für den sie gilt.`,
   );
   await page
@@ -72,7 +77,7 @@ test("+ → Zuweisung → a tap on someone's section → Anlegen gives the day t
   ).toBeChecked();
   await card.getByRole("button", { name: "Anlegen" }).click();
 
-  await expect(page.getByRole("status")).toBeHidden();
+  await expect(instruction(page)).toHaveCount(0);
   await expect(
     page.getByRole("button", {
       name: `Zuweisung ${SECOND_SCHULBEGLEITER.name} ${TIME}`,
@@ -108,7 +113,7 @@ test("+ → Vertretung → a tap on the sick person's section → Anlegen books 
   });
   await addOnNextMonday(page, seeded, "Vertretung");
 
-  await expect(page.getByRole("status")).toContainText(
+  await expect(instruction(page)).toContainText(
     `Vertretung durch ${SECOND_SCHULBEGLEITER.name}: Tippen Sie auf den Abschnitt der Person, die ausfällt.`,
   );
   await page
@@ -146,4 +151,26 @@ test("+ → Vertretung → a tap on the sick person's section → Anlegen books 
       endTime: SCHOOL_DAY.endTime,
     },
   ]);
+});
+
+test("Esc ends choose-then-tap inside the child's sheet, and only a second Esc closes the sheet", async ({
+  page,
+  seeded,
+}) => {
+  await addSchulbegleiter(SECOND_SCHULBEGLEITER);
+  await addOnNextMonday(page, seeded, "Zuweisung");
+  await expect(instruction(page)).toContainText(
+    `Zuweisung für ${SECOND_SCHULBEGLEITER.name}`,
+  );
+  const sheet = page.getByRole("dialog", { name: CHILD_NAME });
+  await expect(sheet).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(instruction(page)).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  // The calendar can be used again: the other days take taps.
+  await expect(page.getByRole("button", { name: ADD }).nth(1)).toBeEnabled();
+
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
 });

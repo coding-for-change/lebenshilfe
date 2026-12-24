@@ -35,7 +35,7 @@ import { VertretungForm } from "./day-quick-add";
 import type { SchoolAssistantOption } from "./school-assistant-combobox";
 import { useDeleteEntry } from "./use-delete-entry";
 import {
-  TARGET_ATTRIBUTE,
+  targetProps,
   isPlacingTarget,
   placingClasses,
   type Placing,
@@ -257,7 +257,7 @@ export function BlockSectionButton({
       aria-label={placing?.target ? `${label}: hier eintragen` : label}
       title={label}
       disabled={placing !== null && !placing.target}
-      {...(placing?.target ? { [TARGET_ATTRIBUTE]: "" } : {})}
+      {...targetProps(Boolean(placing?.target))}
       className={cn(
         "absolute px-1",
         // A clear line where one person's time ends and the next's
@@ -347,7 +347,7 @@ export function BlockSectionRow({
       type="button"
       aria-label={placing?.target ? `${label}: hier eintragen` : label}
       disabled={placing !== null && !placing.target}
-      {...(placing?.target ? { [TARGET_ATTRIBUTE]: "" } : {})}
+      {...targetProps(Boolean(placing?.target))}
       className={cn(
         "flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs",
         sectionClasses(section),

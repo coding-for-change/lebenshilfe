@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -79,11 +79,82 @@ export function placingClasses(
 /** The data attribute every tappable section carries (focus, tests). */
 export const TARGET_ATTRIBUTE = "data-placing-target";
 
+/** The id of the banner's instruction, which every target refers to. */
+export const PLACING_INSTRUCTION_ID = "placing-instruction";
+
 /**
- * The banner above the calendar while placing: what to tap, announced to
- * screen readers (aria-live), with "Abbrechen"; Esc cancels too. On start
- * the focus moves to the first tappable section (or the banner's own
- * action when there is none); afterwards it goes back where it was.
+ * The attributes of a tappable section: the marker, and the banner's
+ * instruction as its description, so a screen reader reads what to do with
+ * the section the focus lands on.
+ */
+export function targetProps(target: boolean) {
+  return target
+    ? {
+        [TARGET_ATTRIBUTE]: "",
+        "aria-describedby": PLACING_INSTRUCTION_ID,
+      }
+    : {};
+}
+
+// The instruction of the placing in progress, for the live region below. A
+// live region is announced only when its content changes after it exists, so
+// the region is always there and the banner only hands it the text.
+let instruction = "";
+const listeners = new Set<() => void>();
+function announce(text: string) {
+  instruction = text;
+  for (const listener of listeners) listener();
+}
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/**
+ * The calendars' live region for the banner's instruction (role="status"),
+ * mounted with the calendar, empty while nothing is being placed. Seen by
+ * screen readers only; the banner shows the same text.
+ */
+export function PlacingAnnouncer() {
+  const text = useSyncExternalStore(
+    subscribe,
+    () => instruction,
+    () => "",
+  );
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="sr-only"
+    >
+      {text}
+    </div>
+  );
+}
+
+/**
+ * Whether a dialog is open on top of `banner`: one that doesn't contain it,
+ * such as the card of a tapped section or a question. The calendars' own
+ * detail sheet contains the banner, so it doesn't count.
+ */
+function dialogOnTop(banner: HTMLElement | null): boolean {
+  return [
+    ...document.querySelectorAll("[role=dialog], [role=alertdialog]"),
+  ].some((dialog) => !banner || !dialog.contains(banner));
+}
+
+/**
+ * The banner above the calendar while placing: what to tap, with
+ * "Abbrechen"; Esc cancels too. Its text goes to the calendar's live region
+ * (PlacingAnnouncer) and describes every target. On start the focus moves to
+ * the first tappable section (or the banner's own action when there is
+ * none); afterwards it goes back where it was.
+ *
+ * Esc ends the placing before anything else: inside the detail sheet the
+ * first Esc ends it and only a second one closes the sheet. An Esc in a
+ * dialog open on top (the card, a question) still belongs to that dialog.
  */
 export function PlacementBanner({
   text,
@@ -105,6 +176,11 @@ export function PlacementBanner({
   });
 
   useEffect(() => {
+    announce(text);
+    return () => announce("");
+  }, [text]);
+
+  useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     const banner = ref.current;
     // Only what is shown: the calendar has a desktop and a phone layout.
@@ -118,15 +194,19 @@ export function PlacementBanner({
     const first = targets.find(visible) ?? targets[0];
     const own = banner?.querySelector<HTMLElement>("[data-banner-action]");
     (first ?? own ?? banner)?.focus();
+    // On the window, in the capture phase: before the detail sheet's own
+    // Esc handler (Radix listens on the document in the capture phase),
+    // which then sees the Esc handled and stays open.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
       // A card or dialog open on top closes first.
-      if (document.querySelector("[role=dialog]")) return;
+      if (dialogOnTop(banner)) return;
+      e.preventDefault();
       cancel.current();
     };
-    document.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       if (before && document.contains(before)) before.focus();
     };
   }, []);
@@ -135,12 +215,15 @@ export function PlacementBanner({
     <div
       ref={ref}
       tabIndex={-1}
-      role="status"
-      aria-live="polite"
       className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-600/50 bg-sky-500/10 px-3 py-2 text-sm text-sky-950 outline-none dark:text-sky-100"
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="font-medium">{text}</span>
+        <span
+          id={PLACING_INSTRUCTION_ID}
+          className="font-medium"
+        >
+          {text}
+        </span>
         {hint ? <span className="text-xs">{hint}</span> : null}
       </div>
       <div className="flex shrink-0 items-center gap-2">

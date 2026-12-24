@@ -241,6 +241,30 @@ The event that started the run sets what fails. A pull request fails on the buil
   (`getChildrenPlanForSchoolAssistant`) sends per child and day the planned blocks, the
   child's lessons (drawn faint behind them) and `regular`: the weekly Zuweisung time a change
   for that day took away, which the calendar shows as a ghost to add back.
+- **"Ersetzen" is one save.** A Zuweisung change can carry `replace` (`AssignmentChangeSchema`):
+  another Schulbegleiter's complete windows with the child in the same scope, shortened by the
+  time the new person takes over ("Lea ersetzen"). `changeAssignment` writes both in the same
+  `changePlan` transaction: `changePlan` takes `profileIds` (one, or both when one replaces
+  the other), locks both profiles (`assertPeopleStillExist`), and the handed-over-month check
+  and the emptied-Vertretung question cover both. The replaced person's windows go through the
+  same `assertWindowsFit` (after the first person's, so within a Stundenplan they may have
+  extended, but never extending it themselves) and are written the same way ("day":
+  `setAssignmentDay`; "from": a new version from the date, and the date's own Zuweisung
+  dropped). A refusal of either leaves both as they were. Each person gets a
+  `CHILD_ASSIGNED` log line. Nobody can replace themselves.
+- **Tap-to-place reads only what it shows.** The Schulbegleiter calendar's tap-to-place loads
+  one date of one child with `getChildDayAction` (use case `get-child-day`:
+  `ChildrenFacade.getChildDayPlan` for the plan, then the sick reports of only those who cover
+  the child that date, as `get-child-week-entries` does for a week). It returns the inputs of
+  `buildChildDay` and the Zuweisung form (`SerializedChildDay`): the date's Stundenplan and
+  weekly blocks, Zuweisung windows, Vertretungen, which of the child's Schulbegleiter reported
+  sick, and whether the child is sick or on holiday, with no notes. "Wer springt ein?" asks
+  `listBusyTimesAction` when each Schulbegleiter is planned with another child that date
+  (`ChildrenFacade.listBusyTimes`): by the calendars' rules (`coverageOn`, `timeOfPerson`), it
+  leaves out the child itself, children sick or on a school holiday that date, time taken
+  over by a Vertretung and Vertretungen with nothing to cover, and returns only the person, the
+  other child's name and the times (`BusyTime`; no times where that child has no Stundenplan).
+  It says nothing about who is sick or why. Both are admin-only.
 - The child calendar's day model (`buildChildDay` in `src/features/children/child-day.ts`)
   splits each Stundenplan block into sections, one per Zuweisung, Vertretung or open time
   (`BlockSection`), lists what has no place in a block (`unplaced`, shown as day-head chips)

@@ -84,6 +84,8 @@ import {
   listLaterAssignmentVersions,
   listChildrenForPlanning,
   listChildNames,
+  listChildrenOffOnDate,
+  listVertretungenOnDate,
   setAssignmentDay,
   deleteAssignmentDay,
   setScheduleDay,
@@ -127,7 +129,14 @@ import {
   type CorrectionWithdrawal,
   type Db,
 } from "./services";
-import type { PlanningChildren } from "./serialize";
+import {
+  serializeVertretung,
+  type BusyTime,
+  type PlanningChildren,
+  type SerializedChildDay,
+} from "./serialize";
+import { assignmentsOn, weeklyAssignmentsOn } from "./assignments-on";
+import { formLessons, weeklyBlocksOn } from "./day-lessons";
 import type {
   EmptiedVertretung,
   PlanChangeUnconfirmed,
@@ -537,11 +546,12 @@ class EmptiesVertretungen extends Error {
  * none). If it leaves Vertretungen in `scope` with nothing to cover that had
  * something before, nothing is saved unless the admin confirmed it, and the
  * answer names them. Refused when it changes a handed-over month
- * (keepingHandedOverMonths). A child deleted meanwhile is refused, and so is the
- * Schulbegleiter whose Zuweisung changes (`profileId`).
+ * (keepingHandedOverMonths). A child deleted meanwhile is refused, and so is
+ * each Schulbegleiter whose Zuweisung changes (`profileIds`: one, or two when
+ * one replaces the other).
  */
 async function changePlan(
-  { childIds, profileId }: { childIds: string[]; profileId?: string },
+  { childIds, profileIds = [] }: { childIds: string[]; profileIds?: string[] },
   scope: { date: string } | { from: string },
   confirmed: true | undefined,
   write: (tx: Db) => Promise<void>,
@@ -549,14 +559,10 @@ async function changePlan(
   try {
     await runInPlanTransaction(childIds, async (tx) => {
       for (const id of childIds) await assertChildStillExists(tx, id);
-      if (profileId) await assertPeopleStillExist(tx, [profileId]);
+      if (profileIds.length > 0) await assertPeopleStillExist(tx, profileIds);
       const save = () =>
-        keepingHandedOverMonths(
-          tx,
-          childIds,
-          scope,
-          profileId ? [profileId] : [],
-          () => write(tx),
+        keepingHandedOverMonths(tx, childIds, scope, profileIds, () =>
+          write(tx),
         );
       if (confirmed) return save();
       const empty = async () => {
@@ -1177,6 +1183,12 @@ export const ChildrenFacade = {
    * Only possible within the child's Stundenplan (assertWindowsFit); with
    * `extendSchedule` the Stundenplan is extended in the same scope and saved
    * together with the Zuweisung (`scheduleExtended` says whether it was).
+   *
+   * With `replace` ("Lea ersetzen"), another Schulbegleiter's windows in the
+   * same scope are saved in the same transaction, after the same checks
+   * (without extending the Stundenplan): both or neither, under both
+   * profiles' locks, and the handed-over months and the emptied-Vertretung
+   * question cover both.
    */
   async changeAssignment(
     input: AssignmentChangeInput,
@@ -1184,18 +1196,28 @@ export const ChildrenFacade = {
     { success: true; scheduleExtended: boolean } | PlanChangeUnconfirmed
   > {
     const parsed = AssignmentChangeSchema.parse(input);
-    const { childId, profileId, date } = parsed;
-    logBusinessEvent("CHILD_ASSIGNED", {
-      childId,
-      profileId,
-      date,
-      scope: parsed.scope,
-      windows: parsed.blocks.length,
-    });
-    const blocks = parsed.blocks.map(({ startTime, endTime }) => ({
-      startTime,
-      endTime,
+    const { childId, profileId, date, replace } = parsed;
+    // The Schulbegleiter whose windows change: the one assigned, and the one
+    // they replace ("Ersetzen"), whose windows come shortened.
+    const changes = [
+      { profileId, blocks: parsed.blocks },
+      ...(replace ? [replace] : []),
+    ].map((c) => ({
+      profileId: c.profileId,
+      blocks: c.blocks.map(({ startTime, endTime }) => ({
+        startTime,
+        endTime,
+      })),
     }));
+    for (const c of changes) {
+      logBusinessEvent("CHILD_ASSIGNED", {
+        childId,
+        profileId: c.profileId,
+        date,
+        scope: parsed.scope,
+        windows: c.blocks.length,
+      });
+    }
     // Nothing is planned in the school holidays: no Zuweisung either.
     if ((await findChildDayStatus(childId, date)).holidays.length > 0) {
       throw new UserError(
@@ -1206,30 +1228,41 @@ export const ChildrenFacade = {
     let scheduleExtended = false;
     const scope = parsed.scope === "day" ? { date } : { from: date };
     const change = await changePlan(
-      { childIds: [childId], profileId },
+      { childIds: [childId], profileIds: changes.map((c) => c.profileId) },
       scope,
       parsed.confirmed,
       async (tx) => {
-        ({ scheduleExtended } = await assertWindowsFit(tx, {
-          ...parsed,
-          withDate: true,
-        }));
-        if (parsed.scope === "day") {
-          await setAssignmentDay({ childId, profileId, date, blocks }, tx);
-          return;
-        }
-        await saveAssignmentPlanVersion(
-          {
+        for (const [i, { profileId, blocks }] of changes.entries()) {
+          // Only the one assigned may extend the Stundenplan; the replaced
+          // person's windows must fit the (possibly extended) Stundenplan.
+          const primary = i === 0;
+          const fit = await assertWindowsFit(tx, {
             childId,
             profileId,
-            weekday: weekdayOfIso(date),
-            validFrom: date,
+            date,
+            scope: parsed.scope,
             blocks,
-          },
-          tx,
-        );
-        // The change is made from this date: its own change goes with it.
-        await deleteAssignmentDay(childId, profileId, date, tx);
+            extendSchedule: primary ? parsed.extendSchedule : undefined,
+            withDate: primary ? true : undefined,
+          });
+          if (primary) scheduleExtended = fit.scheduleExtended;
+          if (parsed.scope === "day") {
+            await setAssignmentDay({ childId, profileId, date, blocks }, tx);
+            continue;
+          }
+          await saveAssignmentPlanVersion(
+            {
+              childId,
+              profileId,
+              weekday: weekdayOfIso(date),
+              validFrom: date,
+              blocks,
+            },
+            tx,
+          );
+          // The change is made from this date: its own change goes with it.
+          await deleteAssignmentDay(childId, profileId, date, tx);
+        }
       },
     );
     if (!change.success) return change;
@@ -1246,7 +1279,7 @@ export const ChildrenFacade = {
     const parsed = AssignmentDateSchema.parse({ childId, profileId, date });
     const scope = { date: parsed.date };
     return changePlan(
-      { childIds: [parsed.childId], profileId: parsed.profileId },
+      { childIds: [parsed.childId], profileIds: [parsed.profileId] },
       scope,
       confirmed,
       async (tx) => {
@@ -1368,7 +1401,7 @@ export const ChildrenFacade = {
       });
     }
     return changePlan(
-      { childIds, profileId },
+      { childIds, profileIds: [profileId] },
       { from: validFrom },
       confirmed,
       async (tx) => {
@@ -2412,6 +2445,124 @@ export const ChildrenFacade = {
         : [];
     });
     return { children, reported };
+  },
+
+  /**
+   * When each Schulbegleiter is planned with another child than `childId`
+   * on `date` ("Wer springt ein?" offers the free ones first): by the same
+   * rules as the calendars (`coverageOn`, `timeOfPerson`), one item per
+   * span, without times where that child has no Stundenplan. Left out: the
+   * child itself, children sick or on a school holiday that date (nothing
+   * is planned with them), time taken over by a Vertretung and Vertretungen
+   * with nothing to cover. Only the person, the other child's name and the
+   * times: no notes, and nothing about who is sick.
+   */
+  async listBusyTimes(
+    date: string,
+    exceptChildId: string,
+  ): Promise<BusyTime[]> {
+    const day = isoToDate(date);
+    const range = { from: day, to: day };
+    const [assignments, vertretungen] = await Promise.all([
+      loadAssignmentSources({}, range),
+      listVertretungenOnDate({ date }),
+    ]);
+    const childIds = [
+      ...new Set([
+        ...assignments.map((a) => a.childId),
+        ...vertretungen.map((v) => v.childId),
+      ]),
+    ]
+      .filter((id) => id !== exceptChildId)
+      .sort();
+    const [schedules, children] = await Promise.all([
+      loadScheduleSources(childIds, range),
+      listChildrenOffOnDate(childIds, date),
+    ]);
+    const out: BusyTime[] = [];
+    for (const child of children) {
+      if (child.off) continue;
+      const { coverers, schedule } = coverageOn(
+        {
+          schedule: schedules.find((s) => s.childId === child.id)!,
+          assignments: assignments.filter((a) => a.childId === child.id),
+          vertretungen: vertretungen
+            .filter((v) => v.childId === child.id)
+            .map((v) => ({ ...toCoverVertretung(v), date })),
+        },
+        date,
+      );
+      for (const profileId of new Set(coverers.map((c) => c.profileId))) {
+        const own = coverers.filter((c) => c.profileId === profileId);
+        const spans = timeOfPerson(own, schedule);
+        for (const s of spans) {
+          out.push({
+            profileId,
+            childName: child.name,
+            start: s.start,
+            end: s.end,
+          });
+        }
+        if (
+          spans.length === 0 &&
+          own.some((c) => c.timeUnknown && !c.replaced)
+        ) {
+          out.push({
+            profileId,
+            childName: child.name,
+            start: null,
+            end: null,
+          });
+        }
+      }
+    }
+    return out.sort(
+      (a, b) =>
+        a.profileId.localeCompare(b.profileId) ||
+        (a.start ?? "").localeCompare(b.start ?? "") ||
+        a.childName.localeCompare(b.childName, "de"),
+    );
+  },
+
+  /**
+   * One date of the child's plan (see SerializedChildDay), for the
+   * Schulbegleiter calendar's tap-to-place; who is reported sick comes from
+   * the use case get-child-day. Only the plan: names, times, whether the
+   * child is sick or on holiday, no notes.
+   */
+  async getChildDayPlan(
+    childId: string,
+    date: string,
+  ): Promise<Omit<SerializedChildDay, "sickUserIds">> {
+    const day = isoToDate(date);
+    const range = { from: day, to: day };
+    const [names, [schedule], sources, vertretungen, status] =
+      await Promise.all([
+        listChildNames([childId]),
+        loadScheduleSources([childId], range),
+        loadAssignmentSources({ childIds: [childId] }, range),
+        listVertretungenOnDate({ date, childId }),
+        findChildDayStatus(childId, date),
+      ]);
+    const childName = names.get(childId);
+    if (!childName) throw new UserError(CHILD_NOT_FOUND);
+    const resolved = resolveDay(schedule.versions, schedule.days, date);
+    return {
+      childId,
+      childName,
+      blocks: resolved.blocks,
+      weeklyBlocks:
+        resolved.source === "day"
+          ? weeklyBlocksOn(schedule.versions, date)
+          : null,
+      hasPlan: hasStundenplan(resolved),
+      lessons: formLessons(schedule.versions, { date, ...resolved }),
+      assignments: assignmentsOn(sources, date),
+      weeklyAssignments: weeklyAssignmentsOn(sources, date),
+      vertretungen: vertretungen.map(serializeVertretung),
+      absent: status.absent,
+      holiday: status.holidays.length > 0,
+    };
   },
 
   /**

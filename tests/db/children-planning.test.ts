@@ -247,6 +247,30 @@ describeDb("children: plan", () => {
       },
     },
     {
+      // "Ersetzen": the other takes the first two hours over.
+      name: "changeAssignmentAction, replacing another Schulbegleiter",
+      call: (f) =>
+        changeAssignmentAction({
+          childId: f.child.id,
+          profileId: f.other.profile.id,
+          date: FUTURE_MONDAY,
+          scope: "from",
+          blocks: [{ startTime: "08:00", endTime: "10:00" }],
+          replace: {
+            profileId: f.profile.id,
+            blocks: [{ startTime: "10:00", endTime: "12:00" }],
+          },
+        }),
+      outcome: async (f) => {
+        expect(
+          await zuweisungOn(f.child.id, f.other.profile.id, FUTURE_MONDAY),
+        ).toEqual([["08:00", "10:00"]]);
+        expect(
+          await zuweisungOn(f.child.id, f.profile.id, FUTURE_MONDAY),
+        ).toEqual([["10:00", "12:00"]]);
+      },
+    },
+    {
       name: "resetAssignmentDayAction",
       call: (f) => resetAssignmentDayAction(f.child.id, f.profile.id, MONDAY),
       outcome: async (f) => {

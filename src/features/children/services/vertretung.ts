@@ -112,6 +112,34 @@ export async function listVertretungenOfChild(
   });
 }
 
+/**
+ * The Vertretungen of one date, of one child or of every child: only the
+ * fields the calendars' plan reads (whom, by whom, when), no notes.
+ */
+export async function listVertretungenOnDate(
+  where: { date: string; childId?: string },
+  db: Db = prisma,
+) {
+  return db.vertretung.findMany({
+    where: {
+      date: isoToDate(where.date),
+      ...(where.childId ? { childId: where.childId } : {}),
+    },
+    select: {
+      id: true,
+      childId: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      replacedProfileId: true,
+      substituteProfileId: true,
+      replacedProfile: { select: { name: true } },
+      substituteProfile: { select: { userId: true, name: true } },
+    },
+    orderBy: [{ startTime: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+  });
+}
+
 export async function findVertretung(id: string, db: Db = prisma) {
   return db.vertretung.findUnique({ where: { id } });
 }

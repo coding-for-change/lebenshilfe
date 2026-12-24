@@ -14,6 +14,7 @@ import {
   timeBeyond,
   weeklyTimeLeftOut,
   windowsOverlap,
+  windowsWithout,
   type AssignmentSource,
   type CoverVertretung,
 } from "./assignments";
@@ -420,6 +421,63 @@ describe("addBackToDay", () => {
     expect(
       addBackToDay([], [span("09:00", "11:00")], span("09:00", "11:00"), null),
     ).toBeNull();
+  });
+});
+
+describe("windowsWithout", () => {
+  const schedule = { blocks: [span("08:00", "12:00"), span("13:00", "15:00")] };
+
+  it("shortens a window by the time taken over, at either end or in the middle", () => {
+    expect(
+      windowsWithout(
+        [span("08:00", "12:00")],
+        span("08:00", "10:00"),
+        schedule,
+      ),
+    ).toEqual([span("10:00", "12:00")]);
+    expect(
+      windowsWithout(
+        [span("08:00", "12:00")],
+        span("10:00", "12:00"),
+        schedule,
+      ),
+    ).toEqual([span("08:00", "10:00")]);
+    expect(
+      windowsWithout(
+        [span("08:00", "12:00")],
+        span("09:00", "10:00"),
+        schedule,
+      ),
+    ).toEqual([span("08:00", "09:00"), span("10:00", "12:00")]);
+  });
+
+  it("removes a window the time covers, and keeps the others", () => {
+    expect(
+      windowsWithout(
+        [span("13:00", "15:00"), span("08:00", "10:00")],
+        span("08:00", "10:00"),
+        schedule,
+      ),
+    ).toEqual([span("13:00", "15:00")]);
+  });
+
+  it("cuts a window without times out of the whole Stundenplan", () => {
+    expect(windowsWithout([WHOLE], span("08:00", "10:00"), schedule)).toEqual([
+      span("10:00", "12:00"),
+      span("13:00", "15:00"),
+    ]);
+  });
+
+  it("keeps a window without times when no Stundenplan says when", () => {
+    expect(windowsWithout([WHOLE], span("08:00", "10:00"), null)).toEqual([
+      WHOLE,
+    ]);
+  });
+
+  it("takes everything for a time without times (the whole day)", () => {
+    expect(windowsWithout([span("08:00", "12:00")], WHOLE, schedule)).toEqual(
+      [],
+    );
   });
 });
 

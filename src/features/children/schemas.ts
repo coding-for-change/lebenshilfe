@@ -266,8 +266,24 @@ export const AssignmentChangeSchema = z
      * reach beyond it; without, such windows are refused.
      */
     extendSchedule: z.literal(true).optional(),
+    /**
+     * "Ersetzen": another Schulbegleiter's complete windows with the child in
+     * the same scope, saved in the same transaction (the time the new
+     * windows take over removed or shortened by the caller).
+     */
+    replace: z
+      .object({
+        profileId: z.string().min(1),
+        blocks: z.array(windowRange).max(10),
+      })
+      .superRefine((r, ctx) => validWindows(r.blocks, ctx))
+      .optional(),
   })
-  .superRefine((change, ctx) => validWindows(change.blocks, ctx));
+  .superRefine((change, ctx) => validWindows(change.blocks, ctx))
+  .refine((change) => change.replace?.profileId !== change.profileId, {
+    message: "Eine Schulbegleitung kann sich nicht selbst ersetzen.",
+    path: ["replace"],
+  });
 export type AssignmentChangeInput = z.infer<typeof AssignmentChangeSchema>;
 
 /**

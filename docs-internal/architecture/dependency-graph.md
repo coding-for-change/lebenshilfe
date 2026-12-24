@@ -25,6 +25,7 @@ flowchart LR
     uc_delete_school_assistant["delete-school-assistant"]
     uc_export_child_data["export-child-data"]
     uc_export_person_data["export-person-data"]
+    uc_get_child_day["get-child-day"]
     uc_get_child_week_entries["get-child-week-entries"]
     uc_get_onboarding_state["get-onboarding-state"]
     uc_get_school_assistant_week["get-school-assistant-week"]
@@ -65,6 +66,8 @@ flowchart LR
   uc_export_person_data --> f_users
   uc_export_person_data --> f_vertretung_requests
   uc_export_person_data -->|"schemas"| f_data_subject_export
+  uc_get_child_day --> f_children
+  uc_get_child_day --> f_timesheet
   uc_get_child_week_entries --> f_children
   uc_get_child_week_entries --> f_timesheet
   uc_get_onboarding_state --> f_invitations
@@ -93,6 +96,7 @@ flowchart LR
 | `delete-school-assistant`            | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
 | `export-child-data`                  | `children`, `data-subject-export`, `vertretung-requests`                                                          | `data-subject-export/schemas` | —                  | —                        |
 | `export-person-data`                 | `consent`, `data-subject-export`, `invitations`, `school-assistants`, `timesheet`, `users`, `vertretung-requests` | `data-subject-export/schemas` | —                  | —                        |
+| `get-child-day`                      | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
 | `get-child-week-entries`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
 | `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
 | `get-school-assistant-week`          | `children`, `school-assistants`, `timesheet`                                                                      | —                             | —                  | —                        |

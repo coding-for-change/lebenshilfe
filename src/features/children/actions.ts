@@ -31,8 +31,13 @@ import { resolveHistoryPeriod, historyRange, monthOf } from "./history-period";
 import { UserError } from "@/lib/action-result";
 import { isoDateInBerlin, todayIsoBerlin } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
-import type { SerializedChildWeekEntries } from "./serialize";
+import type {
+  BusyTime,
+  SerializedChildDay,
+  SerializedChildWeekEntries,
+} from "./serialize";
 import { getChildWeekEntries } from "@/use-cases/get-child-week-entries";
+import { getChildDay } from "@/use-cases/get-child-day";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { entryVersion } from "@/lib/entry-version";
 
@@ -128,6 +133,31 @@ export const getPlanningChildrenAction = serverAction(
   async (profileId: string, date: string) => {
     await requireAdmin();
     return ChildrenFacade.getPlanningChildren(profileId, date);
+  },
+);
+
+/**
+ * When each Schulbegleiter is planned with another child on a date, for
+ * "Wer springt ein?" (free people first, busy ones marked): times and the
+ * other child's name only.
+ */
+export const listBusyTimesAction = serverAction(
+  async (childId: string, date: string): Promise<BusyTime[]> => {
+    await requireAdmin();
+    const day = formatIsoDateUtc(parseValidIsoDate(date));
+    return ChildrenFacade.listBusyTimes(day, childId);
+  },
+);
+
+/**
+ * One date of a child's plan, for tap-to-place in the Schulbegleiter's
+ * calendar. Crosses children and timesheet (who is reported sick).
+ */
+export const getChildDayAction = serverAction(
+  async (childId: string, date: string): Promise<SerializedChildDay> => {
+    await requireAdmin();
+    const day = formatIsoDateUtc(parseValidIsoDate(date));
+    return getChildDay(childId, day);
   },
 );
 

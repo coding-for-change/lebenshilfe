@@ -270,6 +270,28 @@ export function addBackToDay(
 }
 
 /**
+ * "Ersetzen" (decided 2026-12-24): someone's windows less the time `cut`
+ * another Schulbegleiter takes over, as their windows that stay. A window
+ * without times stands for the whole Stundenplan (`schedule`) and is cut
+ * there; without a Stundenplan it has no known time and stays. A `cut`
+ * without times takes all of it.
+ */
+export function windowsWithout(
+  windows: TimeWindow[],
+  cut: TimeWindow,
+  schedule: { blocks: Span[] } | null,
+): TimeWindow[] {
+  if (!hasTimes(cut)) return [];
+  return windows
+    .flatMap((w): TimeWindow[] => {
+      if (hasTimes(w)) return subtractSpans([w], [cut]);
+      if (!schedule) return [w];
+      return subtractSpans(schedule.blocks, [cut]);
+    })
+    .sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
+}
+
+/**
  * "Wieder hinzufügen" of a Stundenplan ghost (decided 2026-12-24): the
  * date's own Stundenplan with `missing` added back, joined to a block it
  * touches (`scheduleCovering`). Null when the date then has the weekly

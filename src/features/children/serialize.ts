@@ -1,6 +1,7 @@
 import type { IsoDate } from "@/lib/dates";
 import { formatIsoDateUtc } from "@/lib/utils";
-import type { DayOverride, PlanVersion } from "@/lib/schedule";
+import type { DayBlock, DayOverride, PlanVersion } from "@/lib/schedule";
+import type { Span } from "@/lib/calendar-fill";
 import type { AssignmentSource } from "@/lib/assignments";
 import { entryVersion } from "@/lib/entry-version";
 import type { ChildWithRelations } from "./services";
@@ -92,6 +93,47 @@ export type SerializedWorkEvent = {
 export type SerializedChildWeekEntries = {
   entries: SerializedWorkEvent[];
   sick: { userId: string; date: string }[];
+};
+
+/**
+ * When a Schulbegleiter is planned with another child that date ("Wer
+ * springt ein?"): times only; null times = that child has no Stundenplan to
+ * say when.
+ */
+export type BusyTime = {
+  profileId: string;
+  childName: string;
+  start: string | null;
+  end: string | null;
+};
+
+/**
+ * One date of a child's plan, for the Schulbegleiter calendar's
+ * tap-to-place: the inputs of `buildChildDay` and the Zuweisung form.
+ */
+export type SerializedChildDay = {
+  childId: string;
+  /** "First Last". */
+  childName: string;
+  /** The date's Stundenplan (the weekly version in effect or its own). */
+  blocks: DayBlock[];
+  /** The weekly blocks when the date has its own Stundenplan, else null. */
+  weeklyBlocks: DayBlock[] | null;
+  /** Whether the child has a Stundenplan at all then (`hasStundenplan`). */
+  hasPlan: boolean;
+  /** The Stundenplan as the Zuweisung form checks it (`formLessons`). */
+  lessons: { day: Span[] | null; weekly: Span[] | null };
+  /** The Zuweisung windows of the date (`assignmentsOn`). */
+  assignments: SerializedAssignment[];
+  /** The same without the date's own changes (`weeklyAssignmentsOn`). */
+  weeklyAssignments: SerializedAssignment[];
+  vertretungen: SerializedVertretung[];
+  /** Accounts of the child's Schulbegleiter reported sick that date. */
+  sickUserIds: string[];
+  /** The child is sick that date. */
+  absent: boolean;
+  /** The child's school has a holiday that date. */
+  holiday: boolean;
 };
 
 export type SerializedCostBearer = {
@@ -213,17 +255,31 @@ export function serializeChild(c: ChildWithRelations): SerializedChild {
       date: formatIsoDateUtc(a.date),
       note: a.note,
     })),
-    vertretungen: c.vertretungen.map((v) => ({
-      id: v.id,
-      substituteProfileId: v.substituteProfileId,
-      substituteUserId: v.substituteProfile.userId,
-      substituteUserName: v.substituteProfile.name,
-      replacedProfileId: v.replacedProfileId,
-      replacedUserName: v.replacedProfile.name,
-      date: formatIsoDateUtc(v.date),
-      startTime: v.startTime,
-      endTime: v.endTime,
-    })),
+    vertretungen: c.vertretungen.map(serializeVertretung),
+  };
+}
+
+/** A stored Vertretung with its two people's names, as the calendars take it. */
+export function serializeVertretung(v: {
+  id: string;
+  substituteProfileId: string;
+  substituteProfile: { userId: string | null; name: string };
+  replacedProfileId: string;
+  replacedProfile: { name: string };
+  date: Date;
+  startTime: string | null;
+  endTime: string | null;
+}): SerializedVertretung {
+  return {
+    id: v.id,
+    substituteProfileId: v.substituteProfileId,
+    substituteUserId: v.substituteProfile.userId,
+    substituteUserName: v.substituteProfile.name,
+    replacedProfileId: v.replacedProfileId,
+    replacedUserName: v.replacedProfile.name,
+    date: formatIsoDateUtc(v.date),
+    startTime: v.startTime,
+    endTime: v.endTime,
   };
 }
 

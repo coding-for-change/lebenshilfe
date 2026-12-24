@@ -507,9 +507,11 @@ function SbPlanBlock({
             fills={box.fills}
           />
           <span className="relative flex flex-col items-start gap-0.5 px-1.5 py-1">
+            {/* The child's name is cut short in a narrow block rather
+                than hidden; the time and school go first. */}
             <span
               {...FIT_PART}
-              className="flex max-w-full items-center gap-0.5 rounded bg-background/85 px-1 font-medium whitespace-nowrap"
+              className="flex max-w-full min-w-0 items-center gap-0.5 rounded bg-background/85 px-1 font-medium"
             >
               {box.vertretung ? (
                 <ArrowLeftRight
@@ -517,7 +519,7 @@ function SbPlanBlock({
                   className="size-3 shrink-0"
                 />
               ) : null}
-              {box.childName}
+              <span className="min-w-0 truncate">{box.childName}</span>
             </span>
             <span
               {...FIT_PART}
@@ -591,12 +593,13 @@ function SbGhostBlock({
       <span className="max-w-full truncate text-muted-foreground">
         {ghost.childName}
       </span>
-      <span className="flex max-w-full items-center gap-0.5 truncate font-medium">
+      {/* Two lines in a narrow column rather than cut. */}
+      <span className="flex max-w-full items-start gap-0.5 font-medium">
         <Undo2
           aria-hidden
-          className="size-3"
+          className="mt-px size-3 shrink-0"
         />
-        Wieder hinzufügen
+        <span className="min-w-0 break-words">Wieder hinzufügen</span>
       </span>
     </RestoreAssignmentButton>
   );

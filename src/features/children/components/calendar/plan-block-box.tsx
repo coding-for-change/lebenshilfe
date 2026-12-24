@@ -299,7 +299,8 @@ export function ScheduleGhostBox({
         />
         <span
           {...FIT_PART}
-          className="whitespace-nowrap"
+          // Two lines in a narrow column rather than none.
+          className="min-w-0 break-words"
         >
           Wieder hinzufügen
         </span>

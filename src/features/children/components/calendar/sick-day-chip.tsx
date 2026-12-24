@@ -50,7 +50,7 @@ export function SickDayChip({ absence, dayLabel, onChanged }: Props) {
       <div
         title={absence.note ? `Kind krank: ${absence.note}` : "Kind krank"}
         className={cn(
-          "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-tight",
+          "group/chip relative flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-tight",
           DAY_CHIPS.childSick.className,
         )}
       >
@@ -71,7 +71,9 @@ export function SickDayChip({ absence, dayLabel, onChanged }: Props) {
           type="button"
           aria-label={`Krankheitstag löschen (${dayLabel})`}
           onClick={() => setConfirmingDelete(true)}
-          className="-my-1 -mr-1 ml-1 flex size-6 shrink-0 items-center justify-center rounded opacity-100 transition-opacity hover:bg-pink-500/20 focus-visible:opacity-100 md:opacity-0 md:group-hover/chip:opacity-100"
+          // On a desktop it shows on hover, over the end of the text, so
+          // "Kind krank" keeps the narrow column's room.
+          className="-my-1 -mr-1 ml-1 flex size-6 shrink-0 items-center justify-center rounded opacity-100 transition-opacity hover:bg-pink-300 focus-visible:opacity-100 md:absolute md:inset-y-0 md:right-0 md:my-auto md:mr-0 md:bg-pink-200 md:opacity-0 md:group-hover/chip:opacity-100 dark:md:bg-pink-950"
         >
           <X className="size-3" />
         </button>

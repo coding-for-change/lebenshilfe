@@ -13,6 +13,7 @@ import { toMin, type Span } from "@/lib/calendar-fill";
 import {
   EntryList,
   GHOST_FRAME,
+  PLAN_FRAME,
   VERTRETUNG_MARK,
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
@@ -82,17 +83,21 @@ function SectionText({ section: s }: { section: BlockSection }) {
   const short = toMin(s.end) - toMin(s.start) < SHORT_MINUTES;
   if (s.kind === "open") {
     return (
-      <span className="flex min-w-0 items-center gap-1">
+      <span
+        {...FIT_PART}
+        className="flex min-w-0 items-center gap-1"
+      >
+        {/* The legend's mark: the red "!" is the block's Abweichung. */}
         <span
           aria-hidden
-          className="grid size-3.5 shrink-0 place-items-center rounded-full bg-red-600 text-[9px] leading-none font-bold text-white"
+          className={cn(
+            "grid size-3.5 shrink-0 place-items-center rounded-sm border bg-background text-[9px] leading-none font-bold text-foreground",
+            PLAN_FRAME,
+          )}
         >
           !
         </span>
-        <span
-          {...FIT_PART}
-          className="whitespace-nowrap text-red-800 dark:text-red-300"
-        >
+        <span className="min-w-0 truncate rounded bg-background/85 px-0.5 font-medium">
           ohne Zuweisung
         </span>
       </span>
@@ -106,8 +111,14 @@ function SectionText({ section: s }: { section: BlockSection }) {
         : s.kind === "ghost"
           ? Undo2
           : null;
+  // The pair hides only when the section is too low for a line; in a
+  // narrow one the name is cut short ("Lea Hoff…"), its full form in the
+  // tooltip and the label.
   return (
-    <span className="flex min-w-0 items-center gap-0.5">
+    <span
+      {...FIT_PART}
+      className="flex min-w-0 items-center gap-0.5"
+    >
       {Icon ? (
         <Icon
           aria-hidden
@@ -115,9 +126,8 @@ function SectionText({ section: s }: { section: BlockSection }) {
         />
       ) : null}
       <span
-        {...FIT_PART}
         className={cn(
-          "rounded bg-background/85 px-0.5 font-medium whitespace-nowrap",
+          "min-w-0 truncate rounded bg-background/85 px-0.5 font-medium",
           s.kind === "ghost" && "text-muted-foreground",
         )}
       >
@@ -174,7 +184,11 @@ export function BlockSectionButton({
           aria-label={label}
           title={label}
           className={cn(
-            "absolute border-t border-sky-700/25 px-1",
+            "absolute px-1",
+            // A clear line where one person's time ends and the next's
+            // begins; none on top of the block's own edge.
+            section.start !== boxStart &&
+              "border-t-2 border-background dark:border-background",
             sectionClasses(section),
           )}
           style={{

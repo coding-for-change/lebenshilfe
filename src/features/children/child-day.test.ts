@@ -687,10 +687,19 @@ describe("buildChildDay: the sections of a block", () => {
       weeklyAssignments: [lea],
     });
 
+    // No column of its own (decided by the developer 2026-12-24): the gap
+    // at its time carries it.
     expect(sections(d)).toEqual([
       "assigned Lea 08:00-09:00 0/1",
-      "open  09:00-12:00 0/2",
-      "ghost Lea 09:00-10:00 1/2",
+      "open  09:00-12:00 0/1",
+    ]);
+    const ghost = { profileId: "p-lea", name: "Lea", userId: "u-lea" };
+    expect(d.planBoxes[0].sections.map((s) => s.ghosts)).toEqual([
+      [],
+      [{ ...ghost, start: "09:00", end: "10:00" }],
+    ]);
+    expect(d.planBoxes[0].ghosts).toEqual([
+      { ...ghost, start: "09:00", end: "10:00" },
     ]);
   });
 
@@ -737,9 +746,30 @@ describe("buildChildDay: the sections of a block", () => {
       weeklyAssignments: [lea, jonas],
     });
 
-    expect(sections(d).filter((s) => s.startsWith("ghost"))).toEqual([
-      "ghost Lea 08:00-10:00 0/2",
+    expect(sections(d)).toEqual([
+      "open  08:00-10:00 0/1",
+      "assigned Jonas 10:00-11:00 0/1",
+      "open  11:00-12:00 0/1",
     ]);
+    expect(
+      d.planBoxes[0].sections.map((s) => s.ghosts.map((g) => g.name)),
+    ).toEqual([["Lea"], [], []]);
+  });
+
+  it("puts a ghost behind someone now covering its time, without a column of its own", () => {
+    const d = day({
+      assignments: [{ ...jonas, startTime: "08:00", endTime: "10:00" }],
+      weeklyAssignments: [lea],
+    });
+
+    expect(sections(d)).toEqual([
+      "assigned Jonas 08:00-10:00 0/1",
+      "open  10:00-12:00 0/1",
+    ]);
+    expect(d.planBoxes[0].sections[0].ghosts).toMatchObject([
+      { name: "Lea", start: "08:00", end: "10:00" },
+    ]);
+    expect(d.planBoxes[0].sections[1].ghosts).toEqual([]);
   });
 });
 

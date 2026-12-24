@@ -39,8 +39,9 @@ import type {
  * The Stundenplan block is the frame; its sections say who is there when
  * (decided 2026-12-24): one per Zuweisung window, Vertretung or the time
  * nobody is assigned to, so the day head needs no name chips. Where the day
- * differs from the weekly plan, the weekly one shows as a ghost that can be
- * added back.
+ * differs from the weekly plan, the weekly Zuweisung shows as a ghost on
+ * the sections at its time (decided by the developer 2026-12-24: no column
+ * of its own) and can be added back.
  */
 
 export type EntryView = Span & {
@@ -79,6 +80,8 @@ export type PlanBox = Span & {
   block: DayBlock;
   /** Who is there when, as the block's parts (see BlockSection). */
   sections: BlockSection[];
+  /** The weekly Zuweisung time this day leaves out, within the block. */
+  ghosts: GhostPart[];
   /** Time of a sick Schulbegleiter nobody stands in for. */
   sickOpen: Span[];
   /** Who covers the block; empty = no Zuweisung (also: SB sick, no Vertretung). */
@@ -92,10 +95,11 @@ export type PlanBox = Span & {
   entries: EntryView[];
   /**
    * Someone there without an entry of their own while another entry fills
-   * that time: the red "!". Everything else off has its own mark (decided
-   * by the developer 2026-12-24): Minusstunden and Überstunden (`fills`),
-   * time without Zuweisung (`unassigned`), a sick Schulbegleiter nobody
-   * stands in for (`sickOpen`).
+   * that time: for now the red "!" (interim, still open with the
+   * developer). Everything else off has its own mark (one mark per meaning,
+   * decided by the developer 2026-12-24): Minusstunden and Überstunden
+   * (`fills`), time without Zuweisung (`unassigned`), a sick Schulbegleiter
+   * nobody stands in for (`sickOpen`).
    */
   alert: boolean;
 };
@@ -105,18 +109,28 @@ export type ExtraBox = Span & { key: string; entries: EntryView[] };
 export type DayTint = CalendarTint | null;
 
 /**
+ * Time the weekly Zuweisung gives someone that this day's own Zuweisung
+ * does not (`profileId`), within one block: "Wieder hinzufügen".
+ */
+export type GhostPart = Span & {
+  profileId: string;
+  name: string;
+  userId: string | null;
+};
+
+/**
  * A part of a Stundenplan block:
  * - "assigned": a Schulbegleiter's Zuweisung window (`assignmentId`);
  * - "sick": the same while they are reported sick and nobody stands in;
  * - "substitute": a Vertretung (`vertretungId`), sick or not (`sick`);
- * - "open": time nobody is assigned to ("ohne Zuweisung");
- * - "ghost": time the weekly Zuweisung gives someone that this day's own
- *   Zuweisung does not (`profileId`): "Wieder hinzufügen".
- * Sections at the same time sit side by side: `lane` of `lanes`.
+ * - "open": time nobody is assigned to ("ohne Zuweisung").
+ * Sections at the same time sit side by side: `lane` of `lanes`. A ghost of
+ * the weekly Zuweisung at a section's time is carried by that section
+ * (`ghosts`), never a section of its own.
  */
 export type BlockSection = Span & {
   key: string;
-  kind: "assigned" | "sick" | "substitute" | "open" | "ghost";
+  kind: "assigned" | "sick" | "substitute" | "open";
   /** The person's name; "" for open time. */
   name: string;
   profileId: string | null;
@@ -131,6 +145,9 @@ export type BlockSection = Span & {
    * Stundenplans" (see `partlyOutside`). Empty for other sections.
    */
   partlyOutside: PartlyOutside[];
+  /** The ghosts at the section's time (see GhostPart), whole within the
+   *  block. */
+  ghosts: GhostPart[];
   lane: number;
   lanes: number;
 };
@@ -317,14 +334,23 @@ export function buildChildDay(input: Input): ChildDay {
       accounts.set(key, userId);
     }
 
+    const blockGhosts = ghosts.flatMap((g) =>
+      intersectSpans([g], [span]).map((s) => ({
+        ...s,
+        profileId: g.profileId,
+        name: g.name,
+        userId: g.userId,
+      })),
+    );
     return {
       ...span,
       block,
-      sections: blockSections(span, dayCoverers, ghosts, {
+      sections: blockSections(span, dayCoverers, blockGhosts, {
         person,
         assignments: input.assignments,
         schedule: scheduleSpans,
       }),
+      ghosts: blockGhosts,
       sickOpen: subtractSpans(
         sickOpen,
         blockEntries.filter((e) => !e.indirect),
@@ -495,12 +521,13 @@ type Person = { id: string; userId: string | null; name: string };
 
 /**
  * The sections of one block (see BlockSection): each person's time by
- * window or Vertretung, the time nobody is assigned to, and the ghosts.
+ * window or Vertretung, and the time nobody is assigned to; each carries
+ * the ghosts at its time.
  */
 function blockSections(
   block: Span,
   coverers: ReturnType<typeof coverDay>["coverers"],
-  ghosts: Ghost[],
+  ghosts: GhostPart[],
   {
     person,
     assignments,
@@ -512,7 +539,7 @@ function blockSections(
     schedule: Span[];
   },
 ): BlockSection[] {
-  const placed: Omit<BlockSection, "lane" | "lanes">[] = [];
+  const placed: Omit<BlockSection, "lane" | "lanes" | "ghosts">[] = [];
   for (const c of coverers) {
     const who = person.get(c.profileId)!;
     const base = {
@@ -558,26 +585,7 @@ function blockSections(
       }
     }
   }
-  for (const g of ghosts) {
-    for (const s of intersectSpans([g], [block])) {
-      placed.push({
-        ...s,
-        key: `g:${g.profileId}:${s.start}`,
-        kind: "ghost",
-        name: g.name,
-        profileId: g.profileId,
-        userId: g.userId,
-        sick: false,
-        assignmentId: null,
-        vertretungId: null,
-        partlyOutside: [],
-      });
-    }
-  }
-  const open = subtractSpans(
-    [block],
-    placed.filter((p) => p.kind !== "ghost"),
-  ).map((s) => ({
+  const open = subtractSpans([block], placed).map((s) => ({
     ...s,
     key: `o:${s.start}`,
     kind: "open" as const,
@@ -589,11 +597,14 @@ function blockSections(
     vertretungId: null,
     partlyOutside: [],
   }));
-  return withLanes([...placed, ...open]);
+  return withLanes([...placed, ...open]).map((s) => ({
+    ...s,
+    ghosts: ghosts.filter((g) => overlaps(g, s)),
+  }));
 }
 
 /** Side by side what overlaps: the first free lane, by start. */
-function withLanes(list: Omit<BlockSection, "lane" | "lanes">[]) {
+function withLanes(list: Omit<BlockSection, "lane" | "lanes" | "ghosts">[]) {
   const sorted = [...list].sort(
     (a, b) =>
       a.start.localeCompare(b.start) ||

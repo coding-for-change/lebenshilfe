@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { UserCheck } from "lucide-react";
+import { Plus, Undo2, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -12,9 +12,9 @@ import { cn } from "@/lib/utils";
 import { toWindow } from "@/lib/assignments";
 import { overlaps, toMin, type Fill, type Span } from "@/lib/calendar-fill";
 import {
+  Badge,
   Badges,
   EntryList,
-  GHOST_FRAME,
   PARTLY_OUTSIDE,
   PartlyOutsideLines,
   VERTRETUNG_MARK,
@@ -23,7 +23,7 @@ import {
 } from "@/components/calendar/plan-boxes";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import { AddBackAssignmentPanel } from "./add-back-assignment";
-import type { BlockSection, EntryView } from "../../child-day";
+import type { BlockSection, EntryView, GhostPart } from "../../child-day";
 import type {
   SerializedAssignment,
   SerializedVertretung,
@@ -48,7 +48,9 @@ import { assignedOnDay, VertretungCreateCard } from "./vertretung-card";
 // 2026-12-24): who is there when, each clickable. A Zuweisung opens
 // "Zuweisung bearbeiten" (time, scope, "Entfernen") with the person's
 // entries of the day and "Löschen"; a Vertretung its form; time without
-// Zuweisung a new Zuweisung for that time; a ghost "Wieder hinzufügen",
+// Zuweisung a new Zuweisung for that time. A ghost of the weekly Zuweisung
+// is no section of its own (decided by the developer 2026-12-24): the
+// section at its time carries it, dashed, and offers "Wieder hinzufügen",
 // which adds back only the ghost's time.
 
 /** What the forms of a day need. */
@@ -119,16 +121,24 @@ export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
     kinds.push("minus");
   }
   if (s.kind === "open") kinds.push("unassigned");
-  if (s.kind === "ghost") kinds.push("ghost");
+  // Where nobody covers it; behind someone's time only the dashed outline.
+  if (s.kind === "open" && s.ghosts.length > 0) kinds.push("ghost");
   if (s.kind === "substitute") kinds.push("vertretung");
   if (s.kind === "sick" || s.sick) kinds.push("sbSick");
   if (s.partlyOutside.length > 0) kinds.push("partlyOutside");
   return kinds;
 }
 
+/** "Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)". */
+export const ghostText = (g: GhostPart) =>
+  `${g.name} ist hier normalerweise eingeteilt (${g.start}–${g.end})`;
+
+/** "ohne Zuweisung, 13:30–15:00": the gap's words, label and tooltip. */
+const gapText = (s: BlockSection) => `ohne Zuweisung, ${s.start}–${s.end}`;
+
 /**
  * What a screen reader and the tooltip say about a section, with the marks
- * its words don't name yet (", Minusstunden").
+ * its words don't name yet (", Minusstunden") and its ghosts.
  */
 export function sectionLabel(s: BlockSection, fills: Fill[] = []): string {
   const time = `${s.start}–${s.end}`;
@@ -136,46 +146,35 @@ export function sectionLabel(s: BlockSection, fills: Fill[] = []): string {
   const minus = badgeWords(
     sectionBadges(s, fills).filter((k) => k === "minus"),
   );
+  const ghosts = s.ghosts.map((g) => `, ${ghostText(g)}`).join("");
   switch (s.kind) {
     case "assigned":
-      return `Zuweisung ${s.name} ${time}${minus}${outside}`;
+      return `Zuweisung ${s.name} ${time}${minus}${outside}${ghosts}`;
     case "sick":
-      return `Schulbegleiter krank: ${s.name} ${time}${outside}`;
+      return `Schulbegleiter krank: ${s.name} ${time}${outside}${ghosts}`;
     case "substitute":
       return s.sick
-        ? `Vertretung ${s.name} ${time}, krank${minus}`
-        : `Vertretung ${s.name} ${time}${minus}`;
+        ? `Vertretung ${s.name} ${time}, krank${minus}${ghosts}`
+        : `Vertretung ${s.name} ${time}${minus}${ghosts}`;
     case "open":
-      return `Ohne Zuweisung ${time}`;
-    case "ghost":
-      return `Wochenplan ${s.name} ${time}: wieder hinzufügen`;
+      return `${gapText(s)}${ghosts}`;
   }
 }
 
 /**
  * The name inside a section (initials when it is short); its marks sit in
  * the corner (see SectionMarks). In a narrow section the name is cut short
- * ("Lea Hoff…"), its full form in the tooltip and the label.
+ * ("Lea Hoff…"), its full form in the tooltip and the label. Time without
+ * Zuweisung has no name, only its marks (decided by the developer
+ * 2026-12-24: the words were cut off everywhere).
  */
 function SectionText({ section: s }: { section: BlockSection }) {
+  if (s.kind === "open") return null;
   const short = toMin(s.end) - toMin(s.start) < SHORT_MINUTES;
-  if (s.kind === "open") {
-    return (
-      <span
-        {...FIT_PART}
-        className="min-w-0 truncate rounded bg-background/85 px-0.5 font-medium"
-      >
-        ohne Zuweisung
-      </span>
-    );
-  }
   return (
     <span
       {...FIT_PART}
-      className={cn(
-        "min-w-0 truncate rounded bg-background/85 px-0.5 font-medium",
-        s.kind === "ghost" && "text-muted-foreground",
-      )}
+      className="min-w-0 truncate rounded bg-background/85 px-0.5 font-medium"
     >
       {short ? initials(s.name) : s.name}
     </span>
@@ -195,17 +194,25 @@ function SectionMarks({
   return (
     <Badges
       kinds={sectionBadges(section, fills)}
+      titles={{
+        unassigned: gapText(section),
+        ghost: section.ghosts.map(ghostText).join("; "),
+      }}
       className={className}
     />
   );
 }
+
+/** The weekly Zuweisung at a section's time: a dashed outline inside it. */
+const GHOST_OUTLINE =
+  "outline-1 outline-dashed -outline-offset-2 outline-sky-700/70";
 
 /** A section's look, by kind. */
 function sectionClasses(s: BlockSection) {
   return cn(
     "flex items-start overflow-hidden text-left text-[10px] leading-tight hover:bg-sky-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
     s.kind === "substitute" && VERTRETUNG_MARK,
-    s.kind === "ghost" && GHOST_FRAME,
+    s.ghosts.length > 0 && GHOST_OUTLINE,
     (s.kind === "sick" || s.sick) && "text-stone-900 dark:text-stone-100",
   );
 }
@@ -388,6 +395,8 @@ function SectionPanel({
   const entriesOf = (userId: string | null) =>
     userId === null ? [] : context.entries.filter((e) => e.userId === userId);
   const [standIn, setStandIn] = useState(false);
+  const [restoring, setRestoring] = useState<GhostPart | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const placing = context.placing;
   if (placing && placing.date === context.isoDate) {
@@ -416,15 +425,36 @@ function SectionPanel({
     );
   }
 
-  if (section.kind === "ghost") {
+  if (restoring) {
     return (
       <GhostPanel
-        section={section}
+        ghost={restoring}
         context={context}
         onDone={done}
       />
     );
   }
+  // The weekly Zuweisung at this time, to add back where it shows (decided
+  // by the developer 2026-12-24).
+  const ghostButtons =
+    section.ghosts.length > 0 ? (
+      <div className="flex flex-col gap-1">
+        {section.ghosts.map((g) => (
+          <Button
+            key={`${g.profileId}:${g.start}`}
+            type="button"
+            size="sm"
+            variant="outline"
+            className="justify-start"
+            title={ghostText(g)}
+            onClick={() => setRestoring(g)}
+          >
+            <Undo2 />
+            Wieder hinzufügen: {g.name} {g.start}–{g.end}
+          </Button>
+        ))}
+      </div>
+    ) : null;
   if (section.kind === "substitute") {
     const vertretung = context.vertretungen.find(
       (v) => v.id === section.vertretungId,
@@ -465,10 +495,28 @@ function SectionPanel({
   if (section.kind === "open") {
     return (
       <div className="flex flex-col gap-2">
-        <p className="text-xs font-medium text-red-700 dark:text-red-300">
+        <p className="flex items-center gap-1 text-xs font-medium text-sky-800 dark:text-sky-200">
+          <Badge kind="unassigned" />
           Ohne Zuweisung: {section.start}–{section.end} Uhr
         </p>
-        {form(undefined, { start: section.start, end: section.end })}
+        {/* With a ghost: both ways ready, adding back or a new Zuweisung. */}
+        {ghostButtons && !creating ? (
+          <>
+            {ghostButtons}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="justify-start"
+              onClick={() => setCreating(true)}
+            >
+              <Plus />
+              Zuweisung anlegen
+            </Button>
+          </>
+        ) : (
+          form(undefined, { start: section.start, end: section.end })
+        )}
       </div>
     );
   }
@@ -499,6 +547,7 @@ function SectionPanel({
         Vertretung eintragen
       </Button>
       <PartlyOutsideLines list={section.partlyOutside} />
+      {ghostButtons}
       {form(assignment)}
       {entries.length > 0 ? (
         <div className="border-t pt-2">
@@ -525,23 +574,23 @@ function Gone() {
 
 /** "Wieder hinzufügen": the ghost's time comes back for the day. */
 function GhostPanel({
-  section,
+  ghost,
   context,
   onDone,
 }: {
-  section: BlockSection;
+  ghost: GhostPart;
   context: DayContext;
   onDone: () => void;
 }) {
   const windowsOf = (list: SerializedAssignment[]) =>
-    list.filter((a) => a.profileId === section.profileId).map(toWindow);
+    list.filter((a) => a.profileId === ghost.profileId).map(toWindow);
   return (
     <AddBackAssignmentPanel
       childId={context.childId}
-      profileId={section.profileId!}
+      profileId={ghost.profileId}
       isoDate={context.isoDate}
-      name={section.name}
-      time={{ start: section.start, end: section.end }}
+      name={ghost.name}
+      time={{ start: ghost.start, end: ghost.end }}
       day={windowsOf(context.assignments)}
       weekly={windowsOf(context.weeklyAssignments)}
       lessons={context.lessons.day}

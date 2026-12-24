@@ -1030,7 +1030,7 @@ describe("SchoolAssistantCalendar", () => {
       expect(planning.getChildDayAction).toHaveBeenCalledWith("tom", MONDAY);
       await user.click(
         await desktop.findByRole("button", {
-          name: "Ohne Zuweisung 08:00–12:00: hier eintragen",
+          name: "ohne Zuweisung, 08:00–12:00: hier eintragen",
         }),
       );
       const card = within(await screen.findByRole("dialog"));

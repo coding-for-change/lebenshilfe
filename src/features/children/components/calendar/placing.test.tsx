@@ -91,6 +91,7 @@ const LEA_SECTION: BlockSection = {
   vertretungId: null,
   sick: false,
   partlyOutside: [],
+  ghosts: [],
   lane: 0,
   lanes: 1,
   start: "08:00",
@@ -179,7 +180,7 @@ afterEach(() => {
 });
 
 describe("what can be tapped", () => {
-  it("is every section with or without a Zuweisung for a Zuweisung, never a Vertretung's or a ghost", () => {
+  it("is every section with or without a Zuweisung for a Zuweisung, never a Vertretung's", () => {
     const placing = { kind: "assignment" as const, person: JONAS };
     expect(isPlacingTarget(LEA_SECTION, placing)).toBe(true);
     expect(isPlacingTarget({ ...LEA_SECTION, kind: "sick" }, placing)).toBe(
@@ -189,9 +190,6 @@ describe("what can be tapped", () => {
     expect(
       isPlacingTarget({ ...LEA_SECTION, kind: "substitute" }, placing),
     ).toBe(false);
-    expect(isPlacingTarget({ ...LEA_SECTION, kind: "ghost" }, placing)).toBe(
-      false,
-    );
   });
 
   it("is only someone else's assigned time for a Vertretung, never time without a Zuweisung", () => {
@@ -250,7 +248,7 @@ describe("what can be tapped", () => {
       </div>,
     );
     expect(
-      screen.getByRole("button", { name: "Ohne Zuweisung 10:00–12:30" }),
+      screen.getByRole("button", { name: "ohne Zuweisung, 10:00–12:30" }),
     ).toBeDisabled();
     // Another day's placing: the section works as always.
     expect(
@@ -268,7 +266,7 @@ describe("tapping while placing a Zuweisung", () => {
     const { user } = renderSection(OPEN_SECTION, ctx);
 
     const target = screen.getByRole("button", {
-      name: "Ohne Zuweisung 10:00–12:30: hier eintragen",
+      name: "ohne Zuweisung, 10:00–12:30: hier eintragen",
     });
     expect(target).toHaveAttribute("data-placing-target");
     await user.click(target);

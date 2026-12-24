@@ -100,6 +100,7 @@ function section(over: Partial<BlockSection>): BlockSection {
     vertretungId: null,
     sick: false,
     partlyOutside: [],
+    ghosts: [],
     lane: 0,
     lanes: 1,
     start: "08:00",
@@ -107,6 +108,27 @@ function section(over: Partial<BlockSection>): BlockSection {
     ...over,
   };
 }
+
+/** Lea's weekly Zuweisung a change for the day took away. */
+const LEA_GHOST = {
+  profileId: "profile-lea",
+  name: "Lea Hoffmann",
+  userId: "user-lea",
+  start: "08:00",
+  end: "10:00",
+};
+
+/** Time without Zuweisung where Lea is normally assigned. */
+const gapWithGhost = (over: Partial<BlockSection> = {}) =>
+  section({
+    kind: "open",
+    name: "",
+    profileId: null,
+    userId: null,
+    assignmentId: null,
+    ghosts: [LEA_GHOST],
+    ...over,
+  });
 
 function context(over: Partial<DayContext> = {}): DayContext {
   return {
@@ -179,10 +201,10 @@ describe("a section's label", () => {
       ),
     ).toBe("Vertretung Mira Albers 08:00–10:00, krank");
     expect(sectionLabel(section({ kind: "open", name: "" }))).toBe(
-      "Ohne Zuweisung 08:00–10:00",
+      "ohne Zuweisung, 08:00–10:00",
     );
-    expect(sectionLabel(section({ kind: "ghost" }))).toBe(
-      "Wochenplan Lea Hoffmann 08:00–10:00: wieder hinzufügen",
+    expect(sectionLabel(gapWithGhost())).toBe(
+      "ohne Zuweisung, 08:00–10:00, Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)",
     );
   });
 
@@ -475,7 +497,7 @@ describe("time without Zuweisung", () => {
     );
 
     await user.click(
-      screen.getByRole("button", { name: "Ohne Zuweisung 10:00–12:30" }),
+      screen.getByRole("button", { name: "ohne Zuweisung, 10:00–12:30" }),
     );
 
     const panel = await screen.findByRole("dialog");
@@ -587,14 +609,86 @@ describe("a Vertretung's section", () => {
   });
 });
 
+// A ghost of the weekly Zuweisung (decided by the developer 2026-12-24): no
+// column of its own; the gap at its time carries it, dashed, with the ↺
+// mark next to the "!", and offers "Wieder hinzufügen" and "Zuweisung
+// anlegen". Behind someone else's time only the dashed outline stays.
 describe("a ghost of the weekly Zuweisung", () => {
+  it("is carried by the gap at its time, dashed, with its own mark and words", async () => {
+    const { user } = renderButton(gapWithGhost());
+
+    const gap = screen.getByRole("button", {
+      name: "ohne Zuweisung, 08:00–10:00, Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)",
+    });
+    expect(gap).toHaveClass("outline-dashed");
+    expect(
+      [...gap.querySelectorAll("[data-badge]")].map((b) => [
+        b.getAttribute("data-badge"),
+        b.getAttribute("title"),
+      ]),
+    ).toEqual([
+      ["unassigned", "ohne Zuweisung, 08:00–10:00"],
+      ["ghost", "Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)"],
+    ]);
+    expect(gap).toHaveTextContent(/^!$/);
+
+    await user.click(gap);
+    const panel = within(await screen.findByRole("dialog"));
+    expect(
+      panel.getByRole("button", {
+        name: "Wieder hinzufügen: Lea Hoffmann 08:00–10:00",
+      }),
+    ).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Zuweisung anlegen" }));
+    expect(panel.getByLabelText("Von")).toHaveValue("08:00");
+    expect(panel.getByLabelText("Bis")).toHaveValue("10:00");
+  });
+
+  it("stays only as a dashed outline behind someone else's time, and can be added back from there", async () => {
+    const { user } = renderButton(
+      section({
+        name: "Mira Albers",
+        profileId: "profile-mira",
+        assignmentId: "a-mira",
+        ghosts: [LEA_GHOST],
+      }),
+      context({
+        assignments: [
+          {
+            ...LEA,
+            id: "a-mira",
+            profileId: "profile-mira",
+            userName: "Mira Albers",
+          },
+        ],
+      }),
+    );
+
+    const mira = screen.getByRole("button", {
+      name: "Zuweisung Mira Albers 08:00–10:00, Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)",
+    });
+    expect(mira).toHaveClass("outline-dashed");
+    expect(mira.querySelector("[data-badge]")).toBeNull();
+    await user.click(mira);
+    expect(
+      await screen.findByRole("button", {
+        name: "Wieder hinzufügen: Lea Hoffmann 08:00–10:00",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("brings the weekly Zuweisung back when the day then has its time again", async () => {
     actions.resetAssignmentDayAction.mockResolvedValue(ok);
-    const { user, ctx } = renderButton(section({ kind: "ghost" }));
+    const { user, ctx } = renderButton(gapWithGhost());
 
     await user.click(
       screen.getByRole("button", {
-        name: "Wochenplan Lea Hoffmann 08:00–10:00: wieder hinzufügen",
+        name: "ohne Zuweisung, 08:00–10:00, Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Wieder hinzufügen: Lea Hoffmann 08:00–10:00",
       }),
     );
     const panel = await screen.findByRole("dialog");
@@ -635,7 +729,11 @@ describe("a ghost of the weekly Zuweisung", () => {
     });
     actions.changeAssignmentAction.mockResolvedValue(ok);
     const { user, ctx } = renderButton(
-      section({ kind: "ghost", start: "09:00", end: "11:00" }),
+      gapWithGhost({
+        start: "09:00",
+        end: "11:00",
+        ghosts: [{ ...LEA_GHOST, start: "09:00", end: "11:00" }],
+      }),
       context({
         lessons: {
           day: [{ start: "08:00", end: "12:30" }],
@@ -651,7 +749,12 @@ describe("a ghost of the weekly Zuweisung", () => {
 
     await user.click(
       screen.getByRole("button", {
-        name: "Wochenplan Lea Hoffmann 09:00–11:00: wieder hinzufügen",
+        name: "ohne Zuweisung, 09:00–11:00, Lea Hoffmann ist hier normalerweise eingeteilt (09:00–11:00)",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Wieder hinzufügen: Lea Hoffmann 09:00–11:00",
       }),
     );
     const panel = await screen.findByRole("dialog");
@@ -686,11 +789,16 @@ describe("a ghost of the weekly Zuweisung", () => {
       ok: false,
       error: "Oktober 2026 ist schon an die Lehrkraft übergeben.",
     });
-    const { user, ctx } = renderButton(section({ kind: "ghost" }));
+    const { user, ctx } = renderButton(gapWithGhost());
 
     await user.click(
       screen.getByRole("button", {
-        name: "Wochenplan Lea Hoffmann 08:00–10:00: wieder hinzufügen",
+        name: "ohne Zuweisung, 08:00–10:00, Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Wieder hinzufügen: Lea Hoffmann 08:00–10:00",
       }),
     );
     await user.click(
@@ -721,11 +829,16 @@ describe("a ghost of the weekly Zuweisung", () => {
         ],
       },
     } as unknown as Ok);
-    const { user, ctx } = renderButton(section({ kind: "ghost" }));
+    const { user, ctx } = renderButton(gapWithGhost());
 
     await user.click(
       screen.getByRole("button", {
-        name: "Wochenplan Lea Hoffmann 08:00–10:00: wieder hinzufügen",
+        name: "ohne Zuweisung, 08:00–10:00, Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Wieder hinzufügen: Lea Hoffmann 08:00–10:00",
       }),
     );
     await user.click(

@@ -1450,7 +1450,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     expect(eins.querySelector('[data-badge="minus"]')).toHaveTextContent("−");
     expect(
       column
-        .getByRole("button", { name: "Ohne Zuweisung 10:00–12:00" })
+        .getByRole("button", { name: "ohne Zuweisung, 10:00–12:00" })
         .querySelector('[data-badge="unassigned"]'),
     ).toHaveTextContent("!");
     // Thursday is still to come: nothing is off yet.
@@ -1553,9 +1553,11 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     ).not.toBeNull();
     // The time nobody is assigned to is a section of its own.
     const gap = within(desktopColumn(desktop, 4)).getByRole("button", {
-      name: "Ohne Zuweisung 08:00–12:00",
+      name: "ohne Zuweisung, 08:00–12:00",
     });
-    expect(gap).toHaveTextContent("ohne Zuweisung");
+    // No words in it (they were cut off), only its mark.
+    expect(gap).toHaveTextContent(/^!$/);
+    expect(gap).toHaveAttribute("title", "ohne Zuweisung, 08:00–12:00");
     expect(gap.querySelector('[data-badge="unassigned"]')).toHaveClass(
       "bg-sky-700",
     );
@@ -1661,7 +1663,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       }),
     ).toBeInTheDocument();
     expect(
-      block.getByRole("button", { name: "Ohne Zuweisung 10:00–12:00" }),
+      block.getByRole("button", { name: "ohne Zuweisung, 10:00–12:00" }),
     ).toBeInTheDocument();
     expect(header.closest("li")).toHaveTextContent(
       "Ohne Eintrag von Testperson Eins: 08:00–10:00 Uhr",
@@ -2296,7 +2298,7 @@ describe("choose, then tap", () => {
 
     await user.click(
       within(desktopColumn(desktop, 0)).getByRole("button", {
-        name: "Ohne Zuweisung 10:00–12:00: hier eintragen",
+        name: "ohne Zuweisung, 10:00–12:00: hier eintragen",
       }),
     );
     const card = within(await screen.findByRole("dialog"));

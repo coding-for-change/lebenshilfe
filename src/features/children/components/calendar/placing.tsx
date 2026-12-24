@@ -32,7 +32,7 @@ export type PlaceStart = Pick<Placing, "kind" | "person">;
 /**
  * Whether a section can be tapped while placing:
  * - Zuweisung: every section with a Zuweisung or without one; not a
- *   Vertretung's (its time belongs to the person it replaces) nor a ghost.
+ *   Vertretung's (its time belongs to the person it replaces).
  * - Vertretung: the sections of the people assigned that day (sick or not),
  *   not the person stepping in, nor time without a Zuweisung (that is
  *   handled with a Zuweisung).

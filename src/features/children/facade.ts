@@ -280,7 +280,11 @@ async function assertVertretungFits(
  * the date a Stundenplan of its own (refused on a day the child is sick, as
  * `setDaySchedule`), "from" saves a new version of the weekday from the date
  * on, which replaces the later versions of that weekday like
- * `saveWeeklyPlan`. A child without any Stundenplan is refused all the same.
+ * `saveWeeklyPlan`. With `withDate` ("Ab diesem Datum" from the calendar,
+ * whose Zuweisung change replaces the date's own) a Stundenplan of the
+ * date's own with lessons is extended too, so the date gets the time as
+ * well; not on the child's sick day, when nothing is planned. A child
+ * without any Stundenplan is refused all the same.
  * Runs after the child's lock, in the transaction of the Zuweisung, so both
  * are saved or neither; the caller's `changePlan` checks both against the
  * handed-over months and the Vertretungen.
@@ -295,6 +299,8 @@ async function assertWindowsFit(
     scope: "day" | "from";
     blocks: { startTime: string | null; endTime: string | null }[];
     extendSchedule?: true;
+    /** "from": the date's own Stundenplan is extended too (see above). */
+    withDate?: true;
   },
 ): Promise<{ scheduleExtended: boolean }> {
   const { childId, profileId, date, scope } = change;
@@ -351,6 +357,29 @@ async function assertWindowsFit(
     await extendStundenplan(tx, { childId, date, weekday, scope }, blocks);
     reference = { blocks };
     scheduleExtended = true;
+  }
+  if (change.extendSchedule && scope === "from" && change.withDate) {
+    const own = schedule.days.find((d) => d.date === date);
+    const lessons = (own?.blocks ?? []).map((b) => ({
+      start: b.startTime,
+      end: b.endTime,
+    }));
+    if (
+      lessons.length > 0 &&
+      timeBeyond(windows, lessons).length > 0 &&
+      !(await findChildDayStatus(childId, date, tx)).absent
+    ) {
+      const extended = scheduleCovering(lessons, windows);
+      await setScheduleDay(
+        {
+          childId,
+          date,
+          blocks: extended.map((b) => ({ startTime: b.start, endTime: b.end })),
+        },
+        tx,
+      );
+      scheduleExtended = true;
+    }
   }
   const beyond = timeBeyond(windows, reference.blocks);
   if (beyond.length > 0) {
@@ -1180,7 +1209,10 @@ export const ChildrenFacade = {
       scope,
       parsed.confirmed,
       async (tx) => {
-        ({ scheduleExtended } = await assertWindowsFit(tx, parsed));
+        ({ scheduleExtended } = await assertWindowsFit(tx, {
+          ...parsed,
+          withDate: true,
+        }));
         if (parsed.scope === "day") {
           await setAssignmentDay({ childId, profileId, date, blocks }, tx);
           return;

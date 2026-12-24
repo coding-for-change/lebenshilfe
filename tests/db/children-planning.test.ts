@@ -779,6 +779,56 @@ describeDb("children: plan", () => {
         expect(await f.on(MONDAY_30)).toEqual([["07:30", "12:00"]]);
       });
 
+      it("extends the date's own Stundenplan too (“Ab diesem Datum” on a changed date), so the date gets the time", async () => {
+        const f = await fixture();
+        // MONDAY_23 has a Stundenplan of its own: 09:00–11:00, and so does
+        // MONDAY_30 (a later date, which keeps it).
+        for (const date of [MONDAY_23, MONDAY_30]) {
+          await prisma.scheduleDay.create({
+            data: {
+              childId: f.child.id,
+              date: dateOnly(date),
+              blocks: { create: { startTime: "09:00", endTime: "11:00" } },
+            },
+          });
+        }
+
+        expect(
+          ok(await extend(f, MONDAY_23, "from", [["07:30", "12:00"]])),
+        ).toEqual({ success: true, scheduleExtended: true });
+
+        expect(await stundenplanOn(f.child.id, MONDAY_23)).toEqual([
+          "07:30-12:00",
+        ]);
+        expect(await f.on(MONDAY_23)).toEqual([["07:30", "12:00"]]);
+        expect(await stundenplanOn(f.child.id, MONDAY_30)).toEqual([
+          "09:00-11:00",
+        ]);
+      });
+
+      it("leaves the date's own Stundenplan alone on the child's sick day, and one without lessons", async () => {
+        const f = await fixture();
+        await createAbsence(f.child.id, { date: MONDAY_23 });
+        await prisma.scheduleDay.create({
+          data: {
+            childId: f.child.id,
+            date: dateOnly(MONDAY_23),
+            blocks: { create: { startTime: "09:00", endTime: "11:00" } },
+          },
+        });
+        await prisma.scheduleDay.create({
+          data: { childId: f.child.id, date: dateOnly(MONDAY_30) },
+        });
+
+        ok(await extend(f, MONDAY_23, "from", [["07:30", "12:00"]]));
+        ok(await extend(f, MONDAY_30, "from", [["07:00", "12:00"]]));
+
+        expect(await stundenplanOn(f.child.id, MONDAY_23)).toEqual([
+          "09:00-11:00",
+        ]);
+        expect(await stundenplanOn(f.child.id, MONDAY_30)).toEqual([]);
+      });
+
       it("adds a block for a time apart from the lessons, and leaves a Stundenplan that already fits alone", async () => {
         const f = await fixture();
 

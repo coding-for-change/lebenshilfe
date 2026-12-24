@@ -109,8 +109,15 @@ export function SchoolAssistantAssignmentForm({
     <AssignmentEditor
       // Another child: its own time and hints.
       key={childId}
-      title={edited ? `Zuweisung bei ${child!.name}` : "Neue Zuweisung"}
+      title={
+        edited ? `Zuweisung bearbeiten · ${child!.name}` : "Neue Zuweisung"
+      }
       childId={childId}
+      childName={child?.name ?? ""}
+      lessons={{
+        day: child?.hasSchedule ? child.day.lessons : null,
+        weekly: child?.hasSchedule ? child.week[weekday].lessons : null,
+      }}
       profileId={profileId}
       missing="Bitte ein Kind wählen."
       picker={
@@ -126,13 +133,6 @@ export function SchoolAssistantAssignmentForm({
               emptyText="Kein Kind mit Stundenplan an diesem Tag."
             />
           )}
-          {child ? (
-            <p className="text-[11px] text-muted-foreground tabular-nums">
-              Stundenplan:{" "}
-              {child.day.lessons.map((l) => `${l.start}–${l.end}`).join(", ") ||
-                "kein Unterricht"}
-            </p>
-          ) : null}
           {!edited && child?.day.changed ? (
             <p className="text-[11px] text-muted-foreground">
               Für diesen Tag wurde die wöchentliche Zuweisung geändert.

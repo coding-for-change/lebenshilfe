@@ -6,7 +6,9 @@ import {
   fitToSchedule,
   resolveAssignmentRange,
   resolveAssignmentsOn,
+  scheduleCovering,
   splitByBlocks,
+  timeBeyond,
   windowsOverlap,
   type AssignmentSource,
   type CoverVertretung,
@@ -234,6 +236,76 @@ describe("fitToSchedule", () => {
       trimmed: [],
       effective: [span("14:00", "15:00")],
     });
+  });
+});
+
+describe("timeBeyond", () => {
+  const blocks = [span("08:00", "10:00"), span("10:30", "13:00")];
+
+  it("names the time outside the blocks: before, after and in a break", () => {
+    expect(
+      timeBeyond(
+        [
+          span("07:30", "09:00"),
+          span("09:30", "11:00"),
+          span("12:00", "14:00"),
+        ],
+        blocks,
+      ),
+    ).toEqual([
+      span("07:30", "08:00"),
+      span("10:00", "10:30"),
+      span("13:00", "14:00"),
+    ]);
+  });
+
+  it("names none for windows inside, and none for the whole day", () => {
+    expect(timeBeyond([span("08:00", "10:00"), WHOLE], blocks)).toEqual([]);
+  });
+
+  it("names all of a window on a day without school", () => {
+    expect(timeBeyond([span("08:00", "12:00")], [])).toEqual([
+      span("08:00", "12:00"),
+    ]);
+  });
+});
+
+describe("scheduleCovering", () => {
+  it("extends the block that ends where the window goes on", () => {
+    expect(
+      scheduleCovering([span("08:00", "13:00")], [span("09:00", "14:00")]),
+    ).toEqual([span("08:00", "14:00")]);
+  });
+
+  it("extends the block that starts where the window ends", () => {
+    expect(
+      scheduleCovering([span("08:00", "13:00")], [span("07:00", "09:00")]),
+    ).toEqual([span("07:00", "13:00")]);
+  });
+
+  it("fills a break, keeping two blocks that touch", () => {
+    expect(
+      scheduleCovering(
+        [span("08:00", "10:00"), span("10:30", "13:00")],
+        [span("09:00", "11:00")],
+      ),
+    ).toEqual([span("08:00", "10:30"), span("10:30", "13:00")]);
+  });
+
+  it("adds a block for time apart from every block, and on a day without school", () => {
+    expect(
+      scheduleCovering([span("08:00", "12:00")], [span("14:00", "15:00")]),
+    ).toEqual([span("08:00", "12:00"), span("14:00", "15:00")]);
+    expect(scheduleCovering([], [span("08:00", "12:00")])).toEqual([
+      span("08:00", "12:00"),
+    ]);
+  });
+
+  it("keeps the blocks as they are for windows inside, and for the whole day", () => {
+    const blocks = [span("08:00", "10:00"), span("10:00", "12:00")];
+    expect(scheduleCovering(blocks, [span("09:00", "11:00"), WHOLE])).toEqual(
+      blocks,
+    );
   });
 });
 

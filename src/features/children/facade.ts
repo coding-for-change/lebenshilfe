@@ -161,6 +161,7 @@ import {
 import { billedMinutes, type BilledEntry } from "@/lib/billed-minutes";
 import { isBilledEntryType } from "./billed-entries";
 import {
+  hasStundenplan,
   hasVersionOn,
   versionInEffect,
   resolveDay,
@@ -172,7 +173,8 @@ import {
 import {
   coverageOn,
   effectiveTime,
-  fitToSchedule,
+  scheduleCovering,
+  timeBeyond,
   resolveAssignmentRange,
   resolveAssignmentsOn,
   scheduleOf,
@@ -181,6 +183,7 @@ import {
   toCoverVertretung,
   toWindow,
   windowsOverlap,
+  type AssignmentSource,
 } from "@/lib/assignments";
 import { subtractSpans, type Span } from "@/lib/calendar-fill";
 
@@ -265,11 +268,21 @@ async function assertVertretungFits(
 /**
  * Refuses Zuweisung windows where the child has no Stundenplan (decided
  * 2026-12-23): no Stundenplan at all, no school then ("Ganzer Tag"
- * included), or a time completely outside it. "day" checks the Stundenplan
- * of the date, "from" that of `weekday` (the date's by default) in the
- * weekly plan in effect then. A change that only removes windows passes, so
- * an older one that no longer fits doesn't block it. Runs after
- * the child's lock, so a Stundenplan changed at that moment is seen.
+ * included), or time outside it, a break between two blocks included
+ * (decided 2026-12-24: nothing is cut silently any more). "day" checks the
+ * Stundenplan of the date, "from" that of `weekday` (the date's by default)
+ * in the weekly plan in effect then. A change that only removes windows
+ * passes, so an older one that no longer fits doesn't block it.
+ *
+ * With `extendSchedule` the Stundenplan is extended instead, in the same
+ * scope, so that the windows lie inside (`scheduleCovering`): "day" gives
+ * the date a Stundenplan of its own (refused on a day the child is sick, as
+ * `setDaySchedule`), "from" saves a new version of the weekday from the date
+ * on, which replaces the later versions of that weekday like
+ * `saveWeeklyPlan`. A child without any Stundenplan is refused all the same.
+ * Runs after the child's lock, in the transaction of the Zuweisung, so both
+ * are saved or neither; the caller's `changePlan` checks both against the
+ * handed-over months and the Vertretungen.
  */
 async function assertWindowsFit(
   tx: Db,
@@ -280,8 +293,9 @@ async function assertWindowsFit(
     weekday?: number;
     scope: "day" | "from";
     blocks: { startTime: string | null; endTime: string | null }[];
+    extendSchedule?: true;
   },
-) {
+): Promise<{ scheduleExtended: boolean }> {
   const { childId, profileId, date, scope } = change;
   const weekday = change.weekday ?? weekdayOfIso(date);
   const day = { from: isoToDate(date), to: isoToDate(date) };
@@ -317,29 +331,65 @@ async function assertWindowsFit(
         (c) => c.startTime === b.startTime && c.endTime === b.endTime,
       ),
     );
-  if (!removesOnly && change.blocks.length > 0) {
-    const where = scope === "day" ? "an diesem Tag" : "an diesem Wochentag";
-    if (!reference) {
-      throw new UserError(
-        "Für dieses Kind gibt es zu diesem Datum noch keinen Stundenplan. Bitte zuerst den Wochenstundenplan des Kindes eintragen.",
-      );
-    }
-    const { outside } = fitToSchedule(change.blocks.map(toWindow), reference);
-    if (outside.length > 0) {
-      const plan = reference.blocks.length
-        ? `(Stundenplan ${spanText(reference.blocks)})`
-        : "– laut Stundenplan ist dann kein Unterricht";
-      throw new UserError(
-        `Die Zeit ${spanText(outside)} liegt außerhalb des Stundenplans ${where} ${plan}.`,
-      );
-    }
-    if (reference.blocks.length === 0) {
-      throw new UserError(
-        `Laut Stundenplan hat das Kind ${where} keinen Unterricht.`,
-      );
-    }
+  if (removesOnly || change.blocks.length === 0) {
+    return { scheduleExtended: false };
   }
-  return fitToSchedule(change.blocks.map(toWindow), reference);
+  const where = scope === "day" ? "an diesem Tag" : "an diesem Wochentag";
+  if (!reference) {
+    throw new UserError(
+      "Für dieses Kind gibt es zu diesem Datum noch keinen Stundenplan. Bitte zuerst den Wochenstundenplan des Kindes eintragen.",
+    );
+  }
+  const windows = change.blocks.map(toWindow);
+  let scheduleExtended = false;
+  if (
+    change.extendSchedule &&
+    timeBeyond(windows, reference.blocks).length > 0
+  ) {
+    const blocks = scheduleCovering(reference.blocks, windows);
+    await extendStundenplan(tx, { childId, date, weekday, scope }, blocks);
+    reference = { blocks };
+    scheduleExtended = true;
+  }
+  const beyond = timeBeyond(windows, reference.blocks);
+  if (beyond.length > 0) {
+    const plan = reference.blocks.length
+      ? `(Stundenplan ${spanText(reference.blocks)})`
+      : "– laut Stundenplan ist dann kein Unterricht";
+    throw new UserError(
+      `Die Zeit ${spanText(beyond)} liegt außerhalb des Stundenplans ${where} ${plan}. Bitte die Zeit kürzen oder den Stundenplan mit ändern.`,
+    );
+  }
+  if (reference.blocks.length === 0) {
+    throw new UserError(
+      `Laut Stundenplan hat das Kind ${where} keinen Unterricht.`,
+    );
+  }
+  return { scheduleExtended };
+}
+
+/**
+ * Writes the extended Stundenplan of `assertWindowsFit`: the date's own for
+ * "day", a version of the weekday from the date on for "from".
+ */
+async function extendStundenplan(
+  tx: Db,
+  at: { childId: string; date: string; weekday: number; scope: "day" | "from" },
+  spans: Span[],
+) {
+  const { childId, date, weekday, scope } = at;
+  const blocks = spans.map((s) => ({ startTime: s.start, endTime: s.end }));
+  if (scope === "from") {
+    await savePlanVersion({ childId, weekday, validFrom: date, blocks }, tx);
+    return;
+  }
+  // Nothing is planned on a day the child is sick (setDaySchedule).
+  if ((await findChildDayStatus(childId, date)).absent) {
+    throw new UserError(
+      "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
+    );
+  }
+  await setScheduleDay({ childId, date, blocks }, tx);
 }
 
 /** The child's plan in `range`, with `stored`, its Vertretungen there. */
@@ -973,6 +1023,33 @@ async function assertPeopleStillExist(tx: Db, profileIds: string[]) {
   }
 }
 
+/**
+ * The time a Schulbegleiter's weekly Zuweisung gives with a child on a date
+ * that the date's own change of their Zuweisung leaves out (within the
+ * date's Stundenplan). None when their Zuweisung is not changed that day.
+ */
+function regularTimeMissing(
+  plan: { assignments: AssignmentSource[] },
+  profileId: string,
+  date: string,
+  schedule: { blocks: Span[] } | null,
+): Span[] {
+  const sources = plan.assignments.filter((a) => a.profileId === profileId);
+  if (!sources.some((a) => a.days.some((d) => d.date === date))) return [];
+  const time = (list: AssignmentSource[]) =>
+    effectiveTime(
+      resolveAssignmentsOn(list, date).map((slot) => ({
+        start: slot.start,
+        end: slot.end,
+      })),
+      schedule,
+    ).spans;
+  return subtractSpans(
+    time(sources.map((a) => ({ ...a, days: [] }))),
+    time(sources),
+  );
+}
+
 export const ChildrenFacade = {
   async list() {
     return listChildren();
@@ -1069,15 +1146,14 @@ export const ChildrenFacade = {
    * Dates changed for one day keep their own Zuweisung, except the date
    * itself.
    *
-   * Only possible where the child has a Stundenplan (assertWindowsFit). A
-   * window reaching beyond it is saved, and only its part inside counts
-   * (`trimmed` says so).
+   * Only possible within the child's Stundenplan (assertWindowsFit); with
+   * `extendSchedule` the Stundenplan is extended in the same scope and saved
+   * together with the Zuweisung (`scheduleExtended` says whether it was).
    */
   async changeAssignment(
     input: AssignmentChangeInput,
   ): Promise<
-    | { success: true; trimmed: boolean; effective: Span[] }
-    | PlanChangeUnconfirmed
+    { success: true; scheduleExtended: boolean } | PlanChangeUnconfirmed
   > {
     const parsed = AssignmentChangeSchema.parse(input);
     const { childId, profileId, date } = parsed;
@@ -1099,14 +1175,14 @@ export const ChildrenFacade = {
       );
     }
 
-    let fit: ReturnType<typeof fitToSchedule> | undefined;
+    let scheduleExtended = false;
     const scope = parsed.scope === "day" ? { date } : { from: date };
     const change = await changePlan(
       { childIds: [childId], profileId },
       scope,
       parsed.confirmed,
       async (tx) => {
-        fit = await assertWindowsFit(tx, parsed);
+        ({ scheduleExtended } = await assertWindowsFit(tx, parsed));
         if (parsed.scope === "day") {
           await setAssignmentDay({ childId, profileId, date, blocks }, tx);
           return;
@@ -1126,11 +1202,7 @@ export const ChildrenFacade = {
       },
     );
     if (!change.success) return change;
-    return {
-      success: true,
-      trimmed: fit!.trimmed.length > 0,
-      effective: fit!.effective,
-    };
+    return { success: true, scheduleExtended };
   },
 
   /** Drops a date's own Zuweisung: the weekly version applies again. */
@@ -1204,10 +1276,13 @@ export const ChildrenFacade = {
         own?.days ?? [],
         parsed.date,
       );
+      const scheduleDay = resolveDay(
+        schedule.versions,
+        schedule.days,
+        parsed.date,
+      );
       const onDate = {
-        lessons: lessons(
-          resolveDay(schedule.versions, schedule.days, parsed.date).blocks,
-        ),
+        lessons: lessons(scheduleDay.blocks),
         windows: windows(ownDay.blocks),
         changed: ownDay.source === "day",
         holiday: (child.school?.holidayPlan?.holidays.length ?? 0) > 0,
@@ -1220,6 +1295,7 @@ export const ChildrenFacade = {
             {
               id: child.id,
               name: `${child.firstName} ${child.lastName}`,
+              hasSchedule: hasStundenplan(scheduleDay),
               week,
               day: onDate,
             },
@@ -1240,9 +1316,10 @@ export const ChildrenFacade = {
    * Saves changes of a Schulbegleiter's weekly schedule, valid from
    * `validFrom`: per child and weekday all their windows (none = no longer
    * there). All of it is saved or nothing, under the locks of every child in
-   * it. Each window follows the rules of `changeAssignment` for "from", only
-   * that dates changed for one day keep their own Zuweisung, `validFrom`
-   * included, and that it may start in the holidays. What is not named stays
+   * it. Each window follows the rules of `changeAssignment` for "from"
+   * (`extendSchedule` per child and weekday), only that dates changed for
+   * one day keep their own Zuweisung, `validFrom` included, and that it may
+   * start in the holidays. What is not named stays
    * as it is, so a Zuweisung another admin added meanwhile is kept.
    */
   async saveSchoolAssistantWeeklyPlan(input: SchoolAssistantWeeklyPlanInput) {
@@ -1265,13 +1342,14 @@ export const ChildrenFacade = {
       confirmed,
       async (tx) => {
         const names = await listChildNames(childIds, tx);
-        for (const { childId, weekday, blocks } of changes) {
+        for (const { childId, weekday, blocks, extendSchedule } of changes) {
           const plan = { childId, profileId, weekday, blocks };
           try {
             await assertWindowsFit(tx, {
               ...plan,
               date: validFrom,
               scope: "from",
+              extendSchedule,
             });
           } catch (error) {
             // With several children and days, say which one is meant.
@@ -2219,7 +2297,10 @@ export const ChildrenFacade = {
    * on a date of it or covered by a Vertretung in it, and when: `days` has
    * each of those dates with the time planned for them (by Stundenplan
    * block), `replaced` when Vertretungen take over all of it, `timeUnknown`
-   * when the child has no Stundenplan to say when. `reported` are the
+   * when the child has no Stundenplan to say when, the child's `lessons`
+   * that date, and `regular`: the time their weekly Zuweisung gives that a
+   * change for that day took away (shown as a ghost to add back; a date
+   * with only that is listed too). `reported` are the
    * Vertretungen reported for the children. The children in `alsoChildIds`
    * (those of the Schulbegleiter's entries) come back in any case, without
    * days when nothing was planned with them. For the admin's Schulbegleiter
@@ -2258,14 +2339,32 @@ export const ChildrenFacade = {
       const days = dates.flatMap((date) => {
         const { coverers, schedule } = coverageOn(plan, date);
         const own = coverers.filter((c) => c.profileId === profileId);
-        if (own.length === 0) return [];
+        const regular = regularTimeMissing(plan, profileId, date, schedule);
+        if (own.length === 0 && regular.length === 0) return [];
         const planned = timeOfPerson(own, schedule);
-        const replaced = own.every((c) => c.replaced);
+        const replaced = own.length > 0 && own.every((c) => c.replaced);
         const timeUnknown = own.some((c) => c.timeUnknown);
         // A Zuweisung that meets no lesson that date (or a Vertretung left
-        // with nothing to cover) plans nothing: no day, so no note either.
-        if (planned.length === 0 && !replaced && !timeUnknown) return [];
-        return [{ date, planned, replaced, timeUnknown }];
+        // with nothing to cover) plans nothing: no day, so no note either;
+        // unless a change for that day took away their weekly time.
+        if (
+          planned.length === 0 &&
+          !replaced &&
+          !timeUnknown &&
+          regular.length === 0
+        ) {
+          return [];
+        }
+        return [
+          {
+            date,
+            planned,
+            replaced,
+            timeUnknown,
+            lessons: schedule?.blocks ?? [],
+            regular,
+          },
+        ];
       });
       return days.length > 0 || alsoChildIds.includes(child.id)
         ? [{ ...child, days }]

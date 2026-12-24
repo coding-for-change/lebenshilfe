@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,14 @@ import type { PlanningChild, PlanningChildren } from "../../serialize";
 import { DoubleBookingHint } from "./double-booking-hint";
 import { PAST_START_HINT } from "./past-start-hint";
 import { SchoolAssistantCombobox } from "./school-assistant-combobox";
+import {
+  ANSWER_MISSING,
+  NOTHING_KEPT,
+  ScheduleExtensionQuestion,
+  scheduleExtension,
+  type ExtendAnswer,
+  type ScheduleExtension,
+} from "./schedule-extension";
 
 /** One Zuweisung window of a weekday; `childId` "" = not picked yet. */
 type Row = {
@@ -100,6 +108,10 @@ export function SchoolAssistantWeeklyPlanDialog({
   const [weekend, setWeekend] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Per child and weekday: the answer, for the question it was given to. */
+  const [answers, setAnswers] = useState<
+    Record<string, { key: string; answer: ExtendAnswer }>
+  >({});
 
   useEffect(() => {
     if (!validFrom) return;
@@ -179,6 +191,44 @@ export function SchoolAssistantWeeklyPlanDialog({
     ),
   ];
 
+  // A change reaching beyond the child's weekly Stundenplan asks whether
+  // the Stundenplan changes too, from "Gültig ab" (decided 2026-12-24).
+  const questions: Question[] = changes.flatMap((c) => {
+    const child = children.find((x) => x.id === c.childId);
+    if (!child?.hasSchedule) return [];
+    const lessons = child.week[c.weekday].lessons;
+    const extension = scheduleExtension(
+      c.blocks.map((b) => ({ start: b.startTime, end: b.endTime })),
+      lessons,
+    );
+    if (!extension) return [];
+    const cell = cellOf(c);
+    const key = `${cell}|${JSON.stringify(extension.beyond)}|${JSON.stringify(extension.extended)}`;
+    return [{ cell, key, child, weekday: c.weekday, lessons, extension }];
+  });
+  const answerOf = (q: Question): ExtendAnswer =>
+    answers[q.cell]?.key === q.key ? answers[q.cell].answer : null;
+  const questionsOf = (weekday: number) =>
+    questions
+      .filter((q) => q.weekday === weekday)
+      .map((q) => (
+        <ScheduleExtensionQuestion
+          key={q.cell}
+          childName={q.child.name}
+          where={`${DAY_LABELS_DE[q.weekday].toLowerCase()}s ab ${formatDate(parseIsoDate(validFrom))}`}
+          scopeLabel={`ab ${formatDate(parseIsoDate(validFrom))}`}
+          lessons={q.lessons}
+          extension={q.extension}
+          answer={answerOf(q)}
+          onAnswer={(answer) =>
+            setAnswers((prev) => ({
+              ...prev,
+              [q.cell]: { key: q.key, answer },
+            }))
+          }
+        />
+      ));
+
   async function handleSave() {
     setError(null);
     if (rows.some((r) => !r.childId)) {
@@ -189,6 +239,35 @@ export function SchoolAssistantWeeklyPlanDialog({
       onClose();
       return;
     }
+    const where = (q: Question) =>
+      `${q.child.name}, ${DAY_LABELS_DE[q.weekday]}: `;
+    const unanswered = questions.find((q) => answerOf(q) === null);
+    if (unanswered) {
+      setError(where(unanswered) + ANSWER_MISSING);
+      return;
+    }
+    const nothingKept = questions.find(
+      (q) => answerOf(q) === "keep" && q.extension.kept.length === 0,
+    );
+    if (nothingKept) {
+      setError(where(nothingKept) + NOTHING_KEPT);
+      return;
+    }
+    // "Ja": with the Stundenplan; "nein": only the time within it.
+    const answered = changes.map((c) => {
+      const q = questions.find((x) => x.cell === cellOf(c));
+      if (!q) return c;
+      return answerOf(q) === "extend"
+        ? { ...c, extendSchedule: true as const }
+        : {
+            ...c,
+            blocks: q.extension.kept.map((w) =>
+              w.start !== null && w.end !== null
+                ? { startTime: w.start, endTime: w.end }
+                : { startTime: null, endTime: null },
+            ),
+          };
+    });
     setBusy(true);
     try {
       const saved = await savePlanChange((confirmed) =>
@@ -197,13 +276,20 @@ export function SchoolAssistantWeeklyPlanDialog({
             confirmed,
             profileId,
             validFrom,
-            changes,
+            changes: answered,
           }),
         ),
       );
       if (!saved) return;
-      toast.success("Wochenplan gespeichert.", {
-        description: `Gilt ab ${formatDate(parseIsoDate(validFrom))} für alle Wochen.`,
+      toast.success("Wöchentliche Zuweisungen gespeichert.", {
+        description: [
+          `Gilt ab ${formatDate(parseIsoDate(validFrom))} für alle Wochen.`,
+          answered.some((c) => c.extendSchedule)
+            ? "Der Stundenplan wurde mit geändert."
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
       });
       onSaved();
       onClose();
@@ -223,7 +309,7 @@ export function SchoolAssistantWeeklyPlanDialog({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="Wochenplan"
+      title="Wöchentliche Zuweisungen"
       description={`${name} · gilt für alle Wochen ab dem gewählten Datum`}
       className="md:max-w-2xl"
       footer={
@@ -260,8 +346,9 @@ export function SchoolAssistantWeeklyPlanDialog({
           />
           <p className="text-xs text-muted-foreground">
             Wochen davor und Tage, die im Kalender einzeln geändert wurden,
-            bleiben, wie sie sind. Zuweisen lässt sich nur, wo das Kind laut
-            Stundenplan Unterricht hat.
+            bleiben, wie sie sind. Reicht eine Zuweisung über den Stundenplan
+            des Kindes hinaus, fragt das Formular, ob der Stundenplan mit
+            geändert wird.
           </p>
           {validFrom && validFrom < today ? (
             <p className="text-xs text-muted-foreground">{PAST_START_HINT}</p>
@@ -281,6 +368,7 @@ export function SchoolAssistantWeeklyPlanDialog({
                 <WeekdayRows
                   key={weekday}
                   weekday={weekday}
+                  questions={questionsOf(weekday)}
                   items={children}
                   rows={rows.filter((r) => r.weekday === weekday)}
                   onAdd={() =>
@@ -333,8 +421,20 @@ export function SchoolAssistantWeeklyPlanDialog({
   );
 }
 
+/** A change of one child and weekday that reaches beyond its Stundenplan. */
+type Question = {
+  cell: string;
+  /** Changes with the times: an answer holds only for these. */
+  key: string;
+  child: PlanningChild;
+  weekday: number;
+  lessons: { start: string; end: string }[];
+  extension: ScheduleExtension;
+};
+
 function WeekdayRows({
   weekday,
+  questions,
   items,
   rows,
   onAdd,
@@ -342,6 +442,8 @@ function WeekdayRows({
   onRemove,
 }: {
   weekday: number;
+  /** "Stundenplan mit ändern?" of the weekday's changes. */
+  questions: ReactNode[];
   /** The children to pick from. */
   items: PlanningChild[];
   rows: Row[];
@@ -458,19 +560,12 @@ function WeekdayRows({
                     />
                   </span>
                 )}
-                {row.childId ? (
-                  <span className="text-[11px] text-muted-foreground tabular-nums">
-                    Stundenplan:{" "}
-                    {lessonsOf(row.childId)
-                      .map((l) => `${l.start}–${l.end}`)
-                      .join(", ") || "kein Unterricht"}
-                  </span>
-                ) : null}
               </div>
             </li>
           ))}
         </ul>
       )}
+      {questions}
       <DoubleBookingHint
         planned={items.map((c) => ({
           id: c.id,

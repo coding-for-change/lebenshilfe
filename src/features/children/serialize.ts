@@ -287,6 +287,11 @@ export type PlanningDay = {
 export type PlanningChild = {
   id: string;
   name: string;
+  /**
+   * Whether the child has a Stundenplan on the date at all (a weekly one or
+   * the date's own); without one, no lessons say when.
+   */
+  hasSchedule: boolean;
   /** The weekly plans in effect on the date, Mon = 0. */
   week: PlanningDay[];
   /** The date itself, with changes made for that day only. */

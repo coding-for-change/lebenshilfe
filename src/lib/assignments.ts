@@ -168,6 +168,37 @@ export function fitToSchedule(
 }
 
 /**
+ * The time of the windows that lies outside the Stundenplan's blocks, a
+ * break between two blocks included. Windows without times have none.
+ */
+export function timeBeyond(windows: TimeWindow[], blocks: Span[]): Span[] {
+  return subtractSpans(unionSpans(windows.filter(hasTimes)), blocks);
+}
+
+/**
+ * The Stundenplan's blocks, extended so that the windows lie inside them
+ * (decided 2026-12-24: an admin may extend the Stundenplan from a
+ * Zuweisung). Time beyond a block joins the block it touches, the one ending
+ * there first, else the one starting there; other time becomes a block of
+ * its own. The blocks stay apart as they were, so a filled break leaves two
+ * blocks that touch.
+ */
+export function scheduleCovering(
+  blocks: Span[],
+  windows: TimeWindow[],
+): Span[] {
+  const result = blocks.map((b) => ({ start: b.start, end: b.end }));
+  for (const part of timeBeyond(windows, blocks)) {
+    const before = result.find((b) => b.end === part.start);
+    const after = result.find((b) => b.start === part.end);
+    if (before) before.end = part.end;
+    else if (after) after.start = part.start;
+    else result.push({ ...part });
+  }
+  return result.sort((a, b) => a.start.localeCompare(b.start));
+}
+
+/**
  * Time split at the Stundenplan's blocks: two blocks that touch stay two
  * parts, as the calendar shows them. Without a Stundenplan as it is.
  */

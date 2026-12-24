@@ -261,6 +261,11 @@ export const AssignmentChangeSchema = z
     date: isoDateSchema,
     scope: z.enum(["day", "from"]),
     blocks: z.array(windowRange).max(10),
+    /**
+     * Extend the child's Stundenplan in the same scope where the windows
+     * reach beyond it; without, such windows are refused.
+     */
+    extendSchedule: z.literal(true).optional(),
   })
   .superRefine((change, ctx) => validWindows(change.blocks, ctx));
 export type AssignmentChangeInput = z.infer<typeof AssignmentChangeSchema>;
@@ -280,6 +285,8 @@ export const SchoolAssistantWeeklyPlanSchema = z.object({
           childId: z.string().min(1),
           weekday: z.number().int().min(0).max(6),
           blocks: z.array(windowRange).max(10),
+          /** As in AssignmentChangeSchema, for this weekday from `validFrom`. */
+          extendSchedule: z.literal(true).optional(),
         })
         .superRefine((day, ctx) => validWindows(day.blocks, ctx)),
     )

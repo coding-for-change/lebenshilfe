@@ -309,6 +309,26 @@ export async function addOtherChild(seeded: Seeded) {
   return child;
 }
 
+/**
+ * A Vertretung an admin planned for the seeded Schulbegleiter: the child's
+ * block on `date` ("YYYY-MM-DD"), from `startTime` to `endTime`.
+ */
+export async function addPlannedVertretung(
+  seeded: Seeded,
+  childId: string,
+  block: { date: string; startTime: string; endTime: string },
+) {
+  return prisma.childVertretung.create({
+    data: {
+      childId,
+      substituteProfileId: seeded.profile.id,
+      date: new Date(`${block.date}T00:00:00.000Z`),
+      startTime: block.startTime,
+      endTime: block.endTime,
+    },
+  });
+}
+
 /** A 1×1 PNG, as the signature pad would send it. */
 const SIGNATURE_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mPg5OT+DwABWQEd7sTmOQAAAABJRU5ErkJggg==";

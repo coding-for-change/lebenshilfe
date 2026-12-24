@@ -171,6 +171,18 @@ type Props = {
   poolSchoolHolidays?: PoolSchoolHolidayItem[];
 };
 
+/**
+ * A child's name in the form: the text in the field, and the child the form
+ * filled it in for on that date, if it did (a planned Vertretung tapped or
+ * filled in, the day's child pre-filled for indirect service). Typing or
+ * changing the name by hand clears the child.
+ */
+type ChildNameField = {
+  text: string;
+  picked: { childId: string; date: string } | null;
+};
+const NO_CHILD_NAME: ChildNameField = { text: "", picked: null };
+
 export function NewEntrySheet({
   open,
   onOpenChange,
@@ -194,8 +206,14 @@ export function NewEntrySheet({
   const [startTime, setStartTime] = useState("08:00");
   const [endTime, setEndTime] = useState("17:00");
   const [note, setNote] = useState("");
-  const [vertretungChildName, setVertretungChildName] = useState("");
-  const [indirectChildName, setIndirectChildName] = useState("");
+  // The child's name for a Vertretung and for indirect service, each with
+  // the child the form filled it in for, if it did (ChildNameField).
+  const [vertretungName, setVertretungName] =
+    useState<ChildNameField>(NO_CHILD_NAME);
+  const [indirectName, setIndirectName] =
+    useState<ChildNameField>(NO_CHILD_NAME);
+  const vertretungChildName = vertretungName.text;
+  const indirectChildName = indirectName.text;
   // The planned Vertretung block that the fill-in or a quick-pick put into
   // the time fields, with its own quarter hours (#465). They count while the
   // date and the name are still the block's. A name typed by hand fills in
@@ -206,9 +224,6 @@ export function NewEntrySheet({
     childName: string;
     quarterHours: QuarterHours;
   } | null>(null);
-  // Last value we auto-filled into the indirect name field, so a re-fill never
-  // overwrites a name the user typed themselves.
-  const indirectAutoFilledRef = useRef("");
   // The day/child context we last auto-filled the Vertretung fields for, so the
   // fill happens once per context and never fights the SB's own edits.
   const vertretungFilledKeyRef = useRef<string | null>(null);
@@ -336,14 +351,15 @@ export function NewEntrySheet({
   // children of the date it names, with their times that day as the day
   // view shows them: the Stundenplan of a child of a Zuweisung, the blocks
   // of a planned Vertretung.
-  const typedName =
+  const typedField =
     type !== EventType.WORK
-      ? ""
+      ? null
       : workVariant === "VERTRETUNG"
-        ? vertretungChildName
+        ? vertretungName
         : workVariant === "INDIRECT"
-          ? indirectChildName
-          : "";
+          ? indirectName
+          : null;
+  const typedName = typedField?.text ?? "";
   const namedOwnChildren = useMemo<OwnChildCandidate[]>(() => {
     if (typedName.trim().length < 2) return [];
     const wd = weekdayIndex(parseIsoDate(date));
@@ -372,6 +388,23 @@ export function NewEntrySheet({
       }));
   }, [typedName, dayKnownChildren, date, schedules, substituteOn]);
 
+  // A child the form filled in itself (a planned Vertretung tapped or filled
+  // in, the day's child pre-filled for indirect service) is the answer: the
+  // user picked it from their own list, so the form doesn't ask (decided
+  // 2026-12-24). It counts on its date while the name still names it; a
+  // name changed by hand is asked about as any typed name.
+  const picked = typedField?.picked ?? null;
+  const pickedAnswer = useMemo<OwnChildAnswer | null>(
+    () =>
+      picked &&
+      picked.date === date &&
+      namedOwnChildren.some((c) => c.id === picked.childId)
+        ? { answer: "yes", childId: picked.childId }
+        : null,
+    [picked, date, namedOwnChildren],
+  );
+  const askOwnChild = namedOwnChildren.length > 0 && pickedAnswer === null;
+
   // The user's answer, for the question it was given to: the same kind of
   // work, date and children. Any other question starts unanswered.
   const [ownAnswer, setOwnAnswer] = useState<{
@@ -383,9 +416,10 @@ export function NewEntrySheet({
       ? `${workVariant}|${date}|${namedOwnChildren.map((c) => c.id).join(",")}`
       : null;
   const currentAnswer =
-    questionKey !== null && ownAnswer?.key === questionKey
+    pickedAnswer ??
+    (questionKey !== null && ownAnswer?.key === questionKey
       ? ownAnswer.answer
-      : null;
+      : null);
   const answerOwnChild = (answer: OwnChildAnswer) => {
     if (questionKey !== null) setOwnAnswer({ key: questionKey, answer });
   };
@@ -450,8 +484,8 @@ export function NewEntrySheet({
       setSickTarget(null);
       setSickChildId(null);
       setNote("");
-      setVertretungChildName("");
-      setIndirectChildName("");
+      setVertretungName(NO_CHILD_NAME);
+      setIndirectName(NO_CHILD_NAME);
       setPlannedBlock(null);
     }
   }
@@ -500,7 +534,6 @@ export function NewEntrySheet({
   // and set them.
   useEffect(() => {
     if (!open) return;
-    indirectAutoFilledRef.current = "";
     vertretungFilledKeyRef.current = null;
     vertretungTimesRef.current = null;
   }, [open, defaultDate]);
@@ -508,19 +541,42 @@ export function NewEntrySheet({
   // For an indirect service, pre-fill the free-text name with the day's
   // assigned child so the SB usually only has to confirm it. Only a value we
   // auto-filled ourselves is replaced — a name the user typed stays untouched.
-  useEffect(() => {
-    if (!open) return;
-    if (type !== EventType.WORK || workVariant !== "INDIRECT") return;
-    const suggestion =
-      dayAssignedChildren.length === 1
-        ? `${dayAssignedChildren[0].firstName} ${dayAssignedChildren[0].lastName}`
-        : "";
-    setIndirectChildName((prev) => {
-      if (prev !== "" && prev !== indirectAutoFilledRef.current) return prev;
-      indirectAutoFilledRef.current = suggestion;
-      return suggestion;
-    });
-  }, [open, type, workVariant, dayAssignedChildren]);
+  // The pre-filled child counts as picked: no question (decided 2026-12-24).
+  // Adjusted while rendering, when the form opens, the kind of entry, the
+  // date or the day's children change.
+  const indirectPrefill = {
+    open,
+    type,
+    workVariant,
+    date,
+    dayAssignedChildren,
+  };
+  const [indirectPrefilledFor, setIndirectPrefilledFor] = useState<
+    typeof indirectPrefill | null
+  >(null);
+  if (
+    indirectPrefilledFor === null ||
+    indirectPrefilledFor.open !== open ||
+    indirectPrefilledFor.type !== type ||
+    indirectPrefilledFor.workVariant !== workVariant ||
+    indirectPrefilledFor.date !== date ||
+    indirectPrefilledFor.dayAssignedChildren !== dayAssignedChildren
+  ) {
+    setIndirectPrefilledFor(indirectPrefill);
+    if (open && type === EventType.WORK && workVariant === "INDIRECT") {
+      const child =
+        dayAssignedChildren.length === 1 ? dayAssignedChildren[0] : null;
+      setIndirectName((prev) => {
+        if (prev.text !== "" && prev.picked === null) return prev;
+        return child
+          ? {
+              text: `${child.firstName} ${child.lastName}`,
+              picked: { childId: child.id, date },
+            }
+          : NO_CHILD_NAME;
+      });
+    }
+  }
 
   // When the admin (or a prior submission) has set up exactly one Vertretung for
   // the day, pre-fill its name, the times of its first block without an entry
@@ -538,7 +594,10 @@ export function NewEntrySheet({
     const key = `${date}·${v.childId}`;
     if (vertretungFilledKeyRef.current === key) return;
     vertretungFilledKeyRef.current = key;
-    setVertretungChildName(v.childName);
+    setVertretungName({
+      text: v.childName,
+      picked: { childId: v.childId, date },
+    });
     setStartTime(block.startTime);
     setEndTime(block.endTime);
     setPlannedBlock({
@@ -1235,11 +1294,16 @@ export function NewEntrySheet({
                       id="vertretung-child"
                       maxLength={SHORT_TEXT_MAX_LENGTH}
                       value={vertretungChildName}
-                      onChange={(e) => setVertretungChildName(e.target.value)}
+                      onChange={(e) =>
+                        setVertretungName({
+                          text: e.target.value,
+                          picked: null,
+                        })
+                      }
                       placeholder="Vor- und Nachname"
                       autoComplete="off"
                     />
-                    {namedOwnChildren.length > 0 && (
+                    {askOwnChild && (
                       <OwnChildQuestion
                         candidates={namedOwnChildren}
                         answer={currentAnswer}
@@ -1259,11 +1323,13 @@ export function NewEntrySheet({
                       id="indirect-child"
                       maxLength={SHORT_TEXT_MAX_LENGTH}
                       value={indirectChildName}
-                      onChange={(e) => setIndirectChildName(e.target.value)}
+                      onChange={(e) =>
+                        setIndirectName({ text: e.target.value, picked: null })
+                      }
                       placeholder="Vor- und Nachname"
                       autoComplete="off"
                     />
-                    {namedOwnChildren.length > 0 && (
+                    {askOwnChild && (
                       <OwnChildQuestion
                         candidates={namedOwnChildren}
                         answer={currentAnswer}
@@ -1367,7 +1433,10 @@ export function NewEntrySheet({
                                 key={`${v.childId}-${i}`}
                                 type="button"
                                 onClick={() => {
-                                  setVertretungChildName(v.childName);
+                                  setVertretungName({
+                                    text: v.childName,
+                                    picked: { childId: v.childId, date },
+                                  });
                                   setStartTime(b.startTime);
                                   setEndTime(b.endTime);
                                   setPlannedBlock({

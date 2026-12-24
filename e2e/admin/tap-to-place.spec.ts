@@ -171,6 +171,10 @@ test("Esc ends choose-then-tap inside the child's sheet, and only a second Esc c
   // The calendar can be used again: the other days take taps.
   await expect(page.getByRole("button", { name: ADD }).nth(1)).toBeEnabled();
 
+  // The "+" menu stays in the page while it fades out after "Weiter", and
+  // an Esc meanwhile is the menu's (the first one ends the placing all the
+  // same). The second Esc is for the sheet once the menu is gone.
+  await expect(page.getByRole("group", { name: "Hinzufügen" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
 });

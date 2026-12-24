@@ -440,7 +440,8 @@ const localTimeRules = [
 // (decided 2026-12-24, docs-internal/DECISIONS.md). The browser's alert(),
 // confirm() and prompt() speak the browser's language, look different on
 // every device and show the host name. Forbidden as globals and on window,
-// globalThis and self; a local variable of the same name is fine.
+// globalThis, self and the other names of a window (top, parent, frames); a
+// local variable of the same name is fine.
 // tests/lint/native-dialogs.test.ts proves the rule bites.
 const NATIVE_DIALOG_MESSAGE =
   "Ask in the app's own dialog, ConfirmDialog from src/components/confirm-dialog.tsx, never in the browser's box: it speaks the browser's language, looks different on every device and shows the host name.";
@@ -452,12 +453,13 @@ const nativeDialogRules = {
   ],
   "no-restricted-properties": [
     "error",
-    ...["window", "globalThis", "self"].flatMap((object) =>
-      NATIVE_DIALOGS.map((property) => ({
-        object,
-        property,
-        message: NATIVE_DIALOG_MESSAGE,
-      })),
+    ...["window", "globalThis", "self", "top", "parent", "frames"].flatMap(
+      (object) =>
+        NATIVE_DIALOGS.map((property) => ({
+          object,
+          property,
+          message: NATIVE_DIALOG_MESSAGE,
+        })),
     ),
   ],
 };

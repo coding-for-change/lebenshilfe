@@ -60,6 +60,25 @@ describe("no browser dialog boxes in src/", () => {
       `export const ask = () => self.confirm("Eintrag löschen?");`,
     ],
     [
+      "top.confirm()",
+      `export const ask = () => top.confirm("Eintrag löschen?");`,
+    ],
+    ["top.alert()", `export const tell = () => top.alert("Gespeichert.");`],
+    ["top.prompt()", `export const name = () => top.prompt("Name?");`],
+    [
+      "parent.confirm()",
+      `export const ask = () => parent.confirm("Eintrag löschen?");`,
+    ],
+    [
+      "parent.alert()",
+      `export const tell = () => parent.alert("Gespeichert.");`,
+    ],
+    ["parent.prompt()", `export const name = () => parent.prompt("Name?");`],
+    [
+      "frames.confirm()",
+      `export const ask = () => frames.confirm("Eintrag löschen?");`,
+    ],
+    [
       'window["confirm"]()',
       `export const ask = () => window["confirm"]("Eintrag löschen?");`,
     ],

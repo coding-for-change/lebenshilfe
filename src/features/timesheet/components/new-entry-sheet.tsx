@@ -67,6 +67,8 @@ import type {
   VertretungDay,
 } from "./timesheet-shell";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
+import type { OwnChildAnswer } from "@/lib/own-child-answer";
+import { OwnChildQuestion, type OwnChildCandidate } from "./own-child-question";
 
 type EventLike = Pick<
   Event,
@@ -314,34 +316,103 @@ export function NewEntrySheet({
     return Array.from(map.values());
   }, [substituteOn, date, dayEntriesByChild]);
 
-  // The refusal for a Vertretung whose typed name names a child the user
-  // sees anyway, one of their own or one planned for them on the date, when
-  // the child's school is off (#424): saving it would be refused, so the
-  // form says so first. Only these children count, as on the server; any
-  // other name goes to the admin, whose decision checks the day (decided
-  // 2026-12-23).
-  const vertretungSchoolOff = useMemo(() => {
-    const knownIds = new Set([
-      ...substituteOn.filter((v) => v.date === date).map((v) => v.childId),
-      ...Object.values(assignmentsByWeekday).flat(),
-    ]);
-    const named = assignedChildren.filter(
-      (c) => knownIds.has(c.id) && isChildNamed(c, vertretungChildName),
+  // The children the user sees anyway on the date: those of their
+  // Zuweisungen (on any weekday) and those with a Vertretung planned for
+  // them that day, the children the server counts too. A typed name of one
+  // of them gets the question "Meinen Sie …?" before anything is saved
+  // (decided 2026-12-24). The page holds nothing about any other child, so
+  // the question never depends on whether another child has the name.
+  const dayKnownChildren = useMemo(() => {
+    const planned = new Set(
+      substituteOn.filter((v) => v.date === date).map((v) => v.childId),
     );
-    if (named.length !== 1) return null;
+    const assigned = new Set(Object.values(assignmentsByWeekday).flat());
+    return assignedChildren
+      .filter((c) => planned.has(c.id) || assigned.has(c.id))
+      .map((child) => ({ child, assigned: assigned.has(child.id) }));
+  }, [substituteOn, assignmentsByWeekday, assignedChildren, date]);
+
+  // The name typed for a Vertretung or for indirect service, and the
+  // children of the date it names, with their times that day as the day
+  // view shows them: the Stundenplan of a child of a Zuweisung, the blocks
+  // of a planned Vertretung.
+  const typedName =
+    type !== EventType.WORK
+      ? ""
+      : workVariant === "VERTRETUNG"
+        ? vertretungChildName
+        : workVariant === "INDIRECT"
+          ? indirectChildName
+          : "";
+  const namedOwnChildren = useMemo<OwnChildCandidate[]>(() => {
+    if (typedName.trim().length < 2) return [];
+    const wd = weekdayIndex(parseIsoDate(date));
+    const timesOf = (blocks: TimeBlock[]) =>
+      blocks.length === 0
+        ? null
+        : [...blocks]
+            .sort((a, b) => a.startTime.localeCompare(b.startTime))
+            .map((b) => `${b.startTime}–${b.endTime}`)
+            .join(", ");
+    return dayKnownChildren
+      .filter(({ child }) => isChildNamed(child, typedName))
+      .map(({ child, assigned }) => ({
+        id: child.id,
+        name: `${child.firstName} ${child.lastName}`,
+        relation: assigned ? ("assigned" as const) : ("planned" as const),
+        times: timesOf(
+          assigned
+            ? schedules.filter(
+                (s) => s.childId === child.id && s.weekday === wd,
+              )
+            : substituteOn.filter(
+                (v) => v.date === date && v.childId === child.id,
+              ),
+        ),
+      }));
+  }, [typedName, dayKnownChildren, date, schedules, substituteOn]);
+
+  // The user's answer, for the question it was given to: the same kind of
+  // work, date and children. Any other question starts unanswered.
+  const [ownAnswer, setOwnAnswer] = useState<{
+    key: string;
+    answer: OwnChildAnswer;
+  } | null>(null);
+  const questionKey =
+    namedOwnChildren.length > 0
+      ? `${workVariant}|${date}|${namedOwnChildren.map((c) => c.id).join(",")}`
+      : null;
+  const currentAnswer =
+    questionKey !== null && ownAnswer?.key === questionKey
+      ? ownAnswer.answer
+      : null;
+  const answerOwnChild = (answer: OwnChildAnswer) => {
+    if (questionKey !== null) setOwnAnswer({ key: questionKey, answer });
+  };
+  // A name of one of those children is saved only with an answer.
+  const ownChildUnanswered =
+    namedOwnChildren.length > 0 && currentAnswer === null;
+
+  // The refusal for a Vertretung for a child the user sees anyway, when the
+  // child's school is off (#424): saving it would be refused, so the form
+  // says so first. The child is the one the user confirmed, or, before they
+  // answer, the only child the name names. Only these children count, as on
+  // the server; any other name, and "Nein, ein anderes Kind", goes to the
+  // admin, whose decision checks the day (decided 2026-12-23).
+  const vertretungSchoolOff = useMemo(() => {
+    if (workVariant !== "VERTRETUNG" || currentAnswer?.answer === "no") {
+      return null;
+    }
+    const childId =
+      currentAnswer?.childId ??
+      (namedOwnChildren.length === 1 ? namedOwnChildren[0].id : null);
+    if (!childId) return null;
     const holiday = holidayOn(
-      childSchoolHolidays.filter((h) => h.childId === named[0].id),
+      childSchoolHolidays.filter((h) => h.childId === childId),
       date,
     );
     return holiday ? holidayRefusal(date, holiday.name) : null;
-  }, [
-    substituteOn,
-    assignmentsByWeekday,
-    assignedChildren,
-    childSchoolHolidays,
-    vertretungChildName,
-    date,
-  ]);
+  }, [workVariant, currentAnswer, namedOwnChildren, childSchoolHolidays, date]);
 
   const [childIds, setChildIds] = useState<string[]>(
     dayAssignedChildren.length === 1 && workableChildren.length === 1
@@ -508,6 +579,7 @@ export function NewEntrySheet({
     if (workVariant === "VERTRETUNG") {
       return (
         vertretungChildName.trim().length >= 2 &&
+        !ownChildUnanswered &&
         !vertretungSchoolOff &&
         Boolean(duration)
       );
@@ -522,6 +594,7 @@ export function NewEntrySheet({
     // INDIRECT
     return (
       indirectChildName.trim().length >= 2 &&
+      !ownChildUnanswered &&
       note.trim().length >= 1 &&
       Boolean(duration)
     );
@@ -530,6 +603,7 @@ export function NewEntrySheet({
     sickTarget,
     workVariant,
     vertretungChildName,
+    ownChildUnanswered,
     vertretungSchoolOff,
     dateIsWeekend,
     childIds,
@@ -696,6 +770,10 @@ export function NewEntrySheet({
     }
   }
 
+  // The answer to the question about a child of the user's own, sent with
+  // the entry; nothing for any other name.
+  const ownChildAnswer = currentAnswer ? { ownChildAnswer: currentAnswer } : {};
+
   const submitWithSignature = async (pngBase64: string) => {
     setSubmitting(true);
     try {
@@ -707,6 +785,7 @@ export function NewEntrySheet({
             startTime,
             endTime,
             signaturePngBase64: pngBase64,
+            ...ownChildAnswer,
           }),
         );
         toast.success(
@@ -762,6 +841,7 @@ export function NewEntrySheet({
             endTime,
             note: note.trim(),
             signaturePngBase64: pngBase64,
+            ...ownChildAnswer,
           }),
         );
         toast.success(
@@ -1159,6 +1239,13 @@ export function NewEntrySheet({
                       placeholder="Vor- und Nachname"
                       autoComplete="off"
                     />
+                    {namedOwnChildren.length > 0 && (
+                      <OwnChildQuestion
+                        candidates={namedOwnChildren}
+                        answer={currentAnswer}
+                        onAnswer={answerOwnChild}
+                      />
+                    )}
                     {vertretungSchoolOff && (
                       <SchoolOffHint text={vertretungSchoolOff} />
                     )}
@@ -1176,6 +1263,13 @@ export function NewEntrySheet({
                       placeholder="Vor- und Nachname"
                       autoComplete="off"
                     />
+                    {namedOwnChildren.length > 0 && (
+                      <OwnChildQuestion
+                        candidates={namedOwnChildren}
+                        answer={currentAnswer}
+                        onAnswer={answerOwnChild}
+                      />
+                    )}
                     <p className="text-xs text-muted-foreground">
                       Eine indirekte Leistung muss einem Kind zugeordnet werden.
                       Für ein Kind, das Sie an diesem Tag nicht betreuen, prüft
@@ -1313,7 +1407,7 @@ export function NewEntrySheet({
                     )}
 
                     <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                      Für ein Kind, das Sie begleiten oder für das eine
+                      Meinen Sie ein Kind, das Sie begleiten oder für das eine
                       Vertretung für Sie geplant ist, wird die Vertretung sofort
                       gespeichert. Jeden anderen Namen prüft die Verwaltung und
                       ordnet den Eintrag dem Kind zu.

@@ -40,6 +40,7 @@ import {
   resetDatabase,
   signedEntry,
   whileHeld,
+  yesFor,
 } from "./helpers";
 
 // Once a month is handed over to the teacher, the Schulbegleiter can't add or
@@ -141,6 +142,7 @@ describeDb("an own entry saved while its month is being handed over", () => {
       save: () =>
         createIndirectEventByNameAction({
           childNameText: "Lina Beispielkind",
+          ...yesFor(child.id),
           date: MONDAY,
           startTime: "13:00",
           endTime: "14:00",
@@ -173,6 +175,7 @@ describeDb("an own entry saved while its month is being handed over", () => {
       save: () =>
         createVertretungRequestAction({
           childNameText: "Lina Beispielkind",
+          ...yesFor(child.id),
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",
@@ -186,6 +189,7 @@ describeDb("an own entry saved while its month is being handed over", () => {
       save: () =>
         createVertretungRequestAction({
           childNameText: "Lina Beispielkind",
+          ...yesFor(child.id),
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",
@@ -267,6 +271,7 @@ describeDb("an own entry saved while its month is being handed over", () => {
     ok(
       await createVertretungRequestAction({
         childNameText: "Lina Beispielkind",
+        ...yesFor(child.id),
         date: MONDAY,
         startTime: "08:00",
         endTime: "12:00",
@@ -490,6 +495,7 @@ describeDb("an own entry saved while its month is being handed over", () => {
         let finished = false;
         const saving = createVertretungRequestAction({
           childNameText: "Lina Beispielkind",
+          ...yesFor(child.id),
           date: MONDAY,
           startTime: "08:00",
           endTime: "12:00",
@@ -536,6 +542,7 @@ describeDb("an own entry saved while its month is being handed over", () => {
     let finished = false;
     const saving = createVertretungRequestAction({
       childNameText: "Lina Beispielkind",
+      ...yesFor(child.id),
       date: MONDAY,
       startTime: "08:00",
       endTime: "12:00",

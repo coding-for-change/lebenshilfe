@@ -12,6 +12,7 @@ import {
   createHolidayPlan,
   createInvitation,
   createMonthlyReport,
+  createOldSharedNameNote,
   createPool,
   createSchedule,
   createSchoolAssistant,
@@ -20,6 +21,7 @@ import {
   describeDb,
   ok,
   resetDatabase,
+  yesFor,
 } from "./helpers";
 
 // A new record gets a purely random id, a version 4 UUID (decided
@@ -105,7 +107,7 @@ describeDb("the ids of new records", () => {
       signaturePngBase64: SIGNATURE,
     };
     // Matched on submission: the request, the Vertretung's blocks and the
-    // entry. A name another child has too: the entry and its note.
+    // entry. The own child confirmed: the entry.
     ok(
       await createVertretungRequestAction({
         ...day,
@@ -119,7 +121,13 @@ describeDb("the ids of new records", () => {
         endTime: "14:00",
         childNameText: "Kian Zweifach",
         note: "Elterngespräch",
+        ...yesFor(own.id),
       }),
+    );
+    // A "Gleicher Name" note, which the app no longer writes (2026-12-24),
+    // but whose table is still there.
+    await createOldSharedNameNote(
+      (await prisma.event.findFirstOrThrow({ where: { childId: own.id } })).id,
     );
     await createUser(Role.ADMIN);
 

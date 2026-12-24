@@ -12,6 +12,7 @@ import {
   SHORT_TEXT_MAX_LENGTH,
   tooLong,
 } from "@/lib/text-limits";
+import { ownChildAnswerSchema } from "@/lib/own-child-answer";
 
 const startTime = startTimeSchema("Ungültige Startzeit.");
 const endTime = endTimeSchema("Ungültige Endzeit.");
@@ -37,6 +38,12 @@ export const CreateVertretungRequestSchema = z
     startTime,
     endTime,
     signaturePngBase64: z.string().min(1, "Unterschrift fehlt."),
+    /**
+     * The answer to the form's question when the name is that of a child
+     * the Schulbegleiter sees (src/lib/own-child-answer.ts); none for any
+     * other name.
+     */
+    ownChildAnswer: ownChildAnswerSchema.optional(),
   })
   .refine(endAfterStart, endAfterStartError);
 
@@ -99,32 +106,30 @@ export type ChildOption = {
 /**
  * A row of the admin's list of Vertretung or indirect-service requests in
  * Handlungsbedarf (decided 2026-12-23):
- * - "open": the typed name matched no child, or several; the admin assigns
- *   a child or declines the request.
+ * - "open": the typed name matched no child, or several, or the
+ *   Schulbegleiter said it is not the child of theirs with that name
+ *   (decided 2026-12-24); the admin assigns a child or declines the request.
  * - "match": the typed name matched one child on submission; the entry is
  *   saved and billed, and waits for the admin to confirm the child, choose
  *   another one, or decline the request. Until then the Schulbegleiter sees
  *   it as an open request.
- * - "sharedName": the Schulbegleiter saved the entry at once on a child they
- *   support or cover, and another child has the same name; a note to
- *   confirm. The Schulbegleiter sees the entry already.
  */
 export type QueueRow = {
   id: string;
-  state: "open" | "match" | "sharedName";
+  state: "open" | "match";
   date: IsoDate;
   startTime: string;
   endTime: string;
   substituteUserName: string;
-  /** The name as typed; null for a note, whose entry keeps no typed name. */
-  childNameText: string | null;
+  /** The name as typed. */
+  childNameText: string;
   /** How many children an open request's typed name matches exactly. */
   matchingChildCount: number | null;
   /** The note of indirect service. */
   note: string | null;
   /**
-   * The child of a match or a note, with what tells it apart; null for an
-   * open request, and when the child was deleted since.
+   * The child of a match, with what tells it apart; null for an open
+   * request, and when the child was deleted since.
    */
   child: ChildOption | null;
 };
@@ -135,12 +140,12 @@ const idsToCheck = z
   .default([]);
 
 /**
- * What an admin confirms in Handlungsbedarf: requests matched on submission
- * (`ids`) and shared-name notes (`sharedNameIds`), at least one.
+ * What an admin confirms in Handlungsbedarf: requests matched on submission,
+ * at least one.
  */
 export const MarkRequestsCheckedSchema = z
-  .object({ ids: idsToCheck, sharedNameIds: idsToCheck })
-  .refine((v) => v.ids.length + v.sharedNameIds.length > 0, {
+  .object({ ids: idsToCheck })
+  .refine((v) => v.ids.length > 0, {
     message: "Keine Einträge ausgewählt.",
   });
 
@@ -150,9 +155,10 @@ export type MarkRequestsCheckedInput = z.input<
 
 /**
  * What a Schulbegleiter's submission by a child's name gives back: the entry
- * was saved for a child they already see that day ("CREATED"), or it waits
- * for an admin in Handlungsbedarf ("QUEUED"). Every other name gets the same
- * "QUEUED" answer, whether or not it is the name of a child and was matched
- * to it (decided 2026-12-23).
+ * was saved for a child they already see that day, the one they confirmed
+ * ("CREATED"), or it waits for an admin in Handlungsbedarf ("QUEUED"). Every
+ * other name, and "Nein, ein anderes Kind", gets the same "QUEUED" answer,
+ * whether or not it is the name of a child and was matched to it (decided
+ * 2026-12-23 and 2026-12-24).
  */
 export type CreateByNameResult = { status: "CREATED" } | { status: "QUEUED" };

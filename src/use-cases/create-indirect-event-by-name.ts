@@ -2,26 +2,27 @@
  * Use case: Create an INDIRECT timesheet event from a free-text child name.
  *
  * The Schulbegleiter types the child's name, prefilled with the child they
- * support that day:
- *  - The name is that of exactly one child they already see that day: one
- *    with a Zuweisung, or with a Vertretung planned for them on the day
- *    (getAssignedChildrenForUser) → the INDIRECT event is created at once
- *    (createTimesheetEvent), as it always was. When another child has the
- *    name too, the admins get a note on the entry in Handlungsbedarf
- *    (VertretungRequestsFacade.isNameShared); the Schulbegleiter gets the
- *    same answer and sees the same entry either way.
+ * support that day. When the name is that of a child they already see that
+ * day (one with a Zuweisung, or with a Vertretung planned for them on the
+ * day), the form asks whether that child is meant (src/lib/own-child-answer.ts,
+ * decided 2026-12-24). VertretungRequestsFacade.decideTypedName reads the
+ * answer against their own children of the day:
+ *  - "Ja" for one of them → the INDIRECT event is created at once for it
+ *    (createTimesheetEvent), as it always was. An answer for a child they
+ *    don't see under that name is refused, and nothing is stored.
+ *  - "Nein, ein anderes Kind", or no answer for the name of one of them →
+ *    VertretungRequestsFacade.createIndirectRequest without matching: the
+ *    request goes to the admin's queue, open.
  *  - Any other name → VertretungRequestsFacade.createIndirectRequest: the
  *    request goes to the admin's queue, or, when the name matches exactly one
  *    child, the INDIRECT event is created for it at once and the request
  *    waits for an admin's confirmation in Handlungsbedarf.
  *
- * The Schulbegleiter gets "QUEUED" for every name of the second kind, and
- * sees the request as open until an admin has dealt with it, whether or not
- * the name is that of a child (decided 2026-12-23).
+ * The Schulbegleiter gets "QUEUED" for every request of the admin's queue,
+ * and sees it as open until an admin has dealt with it, whether or not the
+ * name is that of a child (decided 2026-12-23).
  */
 
-import { isChildNamed } from "@/lib/child-name";
-import { addDays, parseIsoDate } from "@/lib/dates";
 import {
   CreateIndirectByNameSchema,
   type CreateIndirectByNameInput,
@@ -29,27 +30,9 @@ import {
 import type { CreateByNameResult } from "@/features/vertretung-requests/schemas";
 import { VertretungRequestsFacade } from "@/features/vertretung-requests/facade";
 import { createTimesheetEvent } from "./create-timesheet-event";
-import { getAssignedChildrenForUser } from "./get-assigned-children";
 import type { AuditActor } from "@/lib/audit";
 
 export type CreateIndirectByNameResult = CreateByNameResult;
-
-/**
- * The one child the Schulbegleiter supports (a Zuweisung) or covers by a
- * Vertretung on the day whose name the typed one is, or null. A Vertretung
- * matched on submission that an admin has not checked yet doesn't count:
- * the Schulbegleiter doesn't see it yet.
- */
-async function ownChildNamed(userId: string, isoDate: string, name: string) {
-  const day = parseIsoDate(isoDate);
-  const { children } = await getAssignedChildrenForUser(
-    userId,
-    day,
-    addDays(day, 1),
-  );
-  const named = children.filter((child) => isChildNamed(child, name));
-  return named.length === 1 ? named[0] : null;
-}
 
 export async function createIndirectEventByName(
   actor: AuditActor,
@@ -57,39 +40,36 @@ export async function createIndirectEventByName(
 ): Promise<CreateIndirectByNameResult> {
   const parsed = CreateIndirectByNameSchema.parse(input);
 
-  const child = await ownChildNamed(
+  const decision = await VertretungRequestsFacade.decideTypedName(
     actor.userId,
     parsed.date,
     parsed.childNameText,
+    parsed.ownChildAnswer,
   );
 
-  if (child) {
-    const sharedName = await VertretungRequestsFacade.isNameShared(
-      parsed.childNameText,
-      child.id,
-    );
-    await createTimesheetEvent(
-      actor,
-      {
-        type: "INDIRECT",
-        date: parsed.date,
-        childIds: [child.id],
-        startTime: parsed.startTime,
-        endTime: parsed.endTime,
-        note: parsed.note,
-        signaturePngBase64: parsed.signaturePngBase64,
-      },
-      { sharedName },
-    );
+  if (decision.kind === "own") {
+    await createTimesheetEvent(actor, {
+      type: "INDIRECT",
+      date: parsed.date,
+      childIds: [decision.childId],
+      startTime: parsed.startTime,
+      endTime: parsed.endTime,
+      note: parsed.note,
+      signaturePngBase64: parsed.signaturePngBase64,
+    });
     return { status: "CREATED" };
   }
 
-  return VertretungRequestsFacade.createIndirectRequest(actor, {
-    childNameText: parsed.childNameText,
-    date: parsed.date,
-    startTime: parsed.startTime,
-    endTime: parsed.endTime,
-    note: parsed.note,
-    signaturePngBase64: parsed.signaturePngBase64,
-  });
+  return VertretungRequestsFacade.createIndirectRequest(
+    actor,
+    {
+      childNameText: parsed.childNameText,
+      date: parsed.date,
+      startTime: parsed.startTime,
+      endTime: parsed.endTime,
+      note: parsed.note,
+      signaturePngBase64: parsed.signaturePngBase64,
+    },
+    { matchByName: decision.kind === "byName" },
+  );
 }

@@ -36,6 +36,7 @@ import {
   shownVersion,
   shownEntries,
   asShown,
+  yesFor,
 } from "./helpers";
 
 // A Schulbegleiter's own entries (sick days, indirect service, pool work) and
@@ -227,7 +228,7 @@ describeDb("timesheet entries", () => {
       expect(await auditRecords()).toEqual([]);
     });
 
-    it("is created directly when the typed name matches a child exactly", async () => {
+    it("is created directly when the typed name is the own child's and the Schulbegleiter confirms it", async () => {
       actAs(sb);
 
       const result = ok(
@@ -238,6 +239,7 @@ describeDb("timesheet entries", () => {
           endTime: "14:00",
           note: NOTE,
           signaturePngBase64: SIGNATURE,
+          ...yesFor(child.id),
         }),
       );
 

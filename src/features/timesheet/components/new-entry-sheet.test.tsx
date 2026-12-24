@@ -459,6 +459,8 @@ describe("NewEntrySheet saving", () => {
       inPool: false,
       fill: async (user: ReturnType<typeof userEvent.setup>) => {
         await user.click(screen.getByRole("button", { name: "Indirekt" }));
+        // The day's child is filled in: "Ja", it is meant.
+        await user.click(screen.getByRole("radio", { name: "Ja" }));
         await user.type(
           screen.getByLabelText("Notiz (Pflicht)"),
           "Elterngespräch",
@@ -1011,10 +1013,16 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
       sheet.openOn(TUESDAY);
       await user.click(screen.getByRole("button", { name: "Indirekt" }));
 
-      // The day's child is filled in; the note is required.
+      // The day's child is filled in, and the form asks whether it is
+      // meant; the note is required.
       expect(screen.getByLabelText("Name des Kindes")).toHaveValue(
         "Lina Beispielkind",
       );
+      expect(
+        screen.getByRole("radiogroup", {
+          name: "Meinen Sie das Kind Lina Beispielkind, das Sie begleiten?",
+        }),
+      ).toBeVisible();
       expect(saveButton()).toBeDisabled();
       setTime("Start", "14:00");
       setTime("Ende", "15:30");
@@ -1022,6 +1030,8 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
         screen.getByLabelText("Notiz (Pflicht)"),
         "Elterngespräch",
       );
+      expect(saveButton()).toBeDisabled();
+      await user.click(screen.getByRole("radio", { name: "Ja" }));
       await user.click(saveButton());
       expect(
         signatureStep().getByText("Indirekte Leistung bestätigen"),
@@ -1041,6 +1051,7 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
         endTime: "15:30",
         note: "Elterngespräch",
         signaturePngBase64: SIGNATURE_PNG,
+        ownChildAnswer: { answer: "yes", childId: CHILD.id },
       });
       expect(save.createEvent).not.toHaveBeenCalled();
       expect(toast.success).toHaveBeenCalledWith(message);
@@ -1554,6 +1565,7 @@ describe("NewEntrySheet: an end before the start", () => {
       if (!inPool) await user.click(screen.getByRole("button", { name: kind }));
       if (name) await user.type(screen.getByLabelText("Name des Kindes"), name);
       if (kind === "Indirekt") {
+        await user.click(screen.getByRole("radio", { name: "Ja" }));
         await user.type(
           screen.getByLabelText("Notiz (Pflicht)"),
           "Vorbereitung",
@@ -1641,6 +1653,7 @@ describe.each(NON_BERLIN_TIME_ZONES)(
 
       await user.click(screen.getByRole("button", { name: "Indirekt" }));
       expect(screen.queryByText(/nur an Werktagen möglich/)).toBeNull();
+      await user.click(screen.getByRole("radio", { name: "Ja" }));
       await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Vorbereitung");
       await sign(user);
 
@@ -2093,6 +2106,7 @@ describe("NewEntrySheet on a day the child's school is off", () => {
     });
     sheet.openOn(TUESDAY);
     await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    await user.click(screen.getByRole("radio", { name: "Ja" }));
     await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Förderplan");
 
     expect(screen.queryByText(OFF)).toBeNull();
@@ -2155,6 +2169,16 @@ describe("NewEntrySheet on a day the child's school is off", () => {
 
     expect(screen.getByText(OFF)).toBeVisible();
     expect(saveButton()).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: "Ja" }));
+    expect(screen.getByText(OFF)).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+
+    // Another child of that name: the admin's decision checks the day.
+    await user.click(
+      screen.getByRole("radio", { name: "Nein, ein anderes Kind" }),
+    );
+    expect(screen.queryByText(OFF)).toBeNull();
+    expect(saveButton()).toBeEnabled();
   });
 
   // The form knows nothing about any other child: whether the name is that of
@@ -2171,6 +2195,248 @@ describe("NewEntrySheet on a day the child's school is off", () => {
 
     expect(screen.queryByText(OFF)).toBeNull();
     expect(saveButton()).toBeEnabled();
+  });
+});
+
+// A name typed for a Vertretung or for indirect service that is the name of a
+// child the Schulbegleiter sees anyway (a child of a Zuweisung, or one with a
+// Vertretung planned for them that day): the form asks before it saves, and
+// sends the answer (decided 2026-12-24). It holds nothing about any other
+// child, so whether another child has the name changes nothing here.
+describe("NewEntrySheet: the question for a name of the Schulbegleiter's own child", () => {
+  const MIA: ChildOption = {
+    ...TOM,
+    id: "child-mia",
+    firstName: "Mia",
+    lastName: "Vertretungskind",
+  };
+  const LINA_TOO: ChildOption = { ...CHILD, id: "child-lina-2" };
+  const linaTuesday = {
+    id: "lina-tue",
+    childId: CHILD.id,
+    weekday: 1, // Tuesday (Mon = 0)
+    startTime: "08:00",
+    endTime: "12:00",
+    createdAt: new Date("2026-08-01T00:00:00.000Z"),
+  };
+  const miaBlock = {
+    id: "block-mia",
+    date: TUESDAY,
+    childId: MIA.id,
+    childName: "Mia Vertretungskind",
+    startTime: "10:00",
+    endTime: "12:00",
+    vorviertelstunde: false,
+    nachviertelstunde: false,
+  };
+  const SINGLE = "Meinen Sie das Kind Lina Beispielkind, das Sie begleiten?";
+  const PLANNED =
+    "Meinen Sie das Kind Mia Vertretungskind, für das Sie an diesem Tag als Vertretung eingetragen sind?";
+  const question = (name: string) => screen.getByRole("radiogroup", { name });
+  const anyQuestion = () => screen.queryByRole("radiogroup");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.createVertretungRequest.mockResolvedValue({
+      ok: true,
+      data: { status: "CREATED" },
+    });
+    save.createIndirectEventByName.mockResolvedValue({
+      ok: true,
+      data: { status: "QUEUED" },
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function typeVertretung(
+    user: ReturnType<typeof userEvent.setup>,
+    name: string,
+  ) {
+    await user.click(screen.getByRole("button", { name: "Vertretung" }));
+    const field = screen.getByLabelText("Name des Kindes");
+    await user.clear(field);
+    await user.type(field, name);
+  }
+
+  it("asks for the own child's name, with any capitalisation, and saves nothing until it is answered", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+
+    await typeVertretung(user, "lina beispielkind");
+
+    const asked = question(SINGLE);
+    expect(
+      within(asked)
+        .getAllByRole("radio")
+        .map((radio) => radio.closest("label")?.textContent),
+    ).toEqual(["Ja", "Nein, ein anderes Kind"]);
+    expect(saveButton()).toBeDisabled();
+    await user.click(saveButton());
+    for (const action of saveActions) expect(action).not.toHaveBeenCalled();
+  });
+
+  it('saves the Vertretung for the own child on "Ja"', async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await typeVertretung(user, "Lina Beispielkind");
+
+    await user.click(
+      within(question(SINGLE)).getByRole("radio", { name: "Ja" }),
+    );
+    expect(saveButton()).toBeEnabled();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createVertretungRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        childNameText: "Lina Beispielkind",
+        ownChildAnswer: { answer: "yes", childId: CHILD.id },
+      }),
+    );
+  });
+
+  it('sends the Vertretung to the admins on "Nein, ein anderes Kind", and says so', async () => {
+    const user = userEvent.setup();
+    save.createVertretungRequest.mockResolvedValue({
+      ok: true,
+      data: { status: "QUEUED" },
+    });
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+    await typeVertretung(user, "Lina Beispielkind");
+
+    await user.click(
+      screen.getByRole("radio", { name: "Nein, ein anderes Kind" }),
+    );
+    expect(
+      screen.getByText(
+        "Die Verwaltung prüft den Namen und ordnet den Eintrag dem richtigen Kind zu.",
+      ),
+    ).toBeVisible();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createVertretungRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        childNameText: "Lina Beispielkind",
+        ownChildAnswer: { answer: "no" },
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith(
+      "Erfasst, die Verwaltung prüft.",
+    );
+  });
+
+  it("asks nothing for any other name, and sends no answer", async () => {
+    const user = userEvent.setup();
+    save.createVertretungRequest.mockResolvedValue({
+      ok: true,
+      data: { status: "QUEUED" },
+    });
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    sheet.openOn(TUESDAY);
+
+    // Only the first name, and a name of no child of theirs.
+    await typeVertretung(user, "Lina");
+    expect(anyQuestion()).toBeNull();
+    await typeVertretung(user, "Ida Neu");
+    expect(anyQuestion()).toBeNull();
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createVertretungRequest).toHaveBeenCalledWith(
+      expect.not.objectContaining({ ownChildAnswer: expect.anything() }),
+    );
+  });
+
+  it("asks again when the name or the day changes", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN);
+    const date = sheet.openOn(TUESDAY);
+    await typeVertretung(user, "Lina Beispielkind");
+    await user.click(screen.getByRole("radio", { name: "Ja" }));
+    expect(saveButton()).toBeEnabled();
+
+    // Another day: the answer was for Tuesday.
+    fireEvent.change(date, { target: { value: "2026-11-30" } });
+    expect(screen.getByRole("radio", { name: "Ja" })).not.toBeChecked();
+    expect(saveButton()).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: "Ja" }));
+
+    // Another name, then the same name again.
+    await typeVertretung(user, "Ida Neu");
+    expect(anyQuestion()).toBeNull();
+    await typeVertretung(user, "Lina Beispielkind");
+    expect(screen.getByRole("radio", { name: "Ja" })).toBeChecked();
+  });
+
+  it("asks about a child with a Vertretung planned for the Schulbegleiter that day only", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      assignedChildren: [CHILD, MIA],
+      substituteOn: [miaBlock],
+    });
+    const date = sheet.openOn(TUESDAY);
+    await typeVertretung(user, "Mia Vertretungskind");
+
+    expect(question(PLANNED)).toBeVisible();
+
+    // On Monday no Vertretung is planned for them: Mia is no child of theirs.
+    fireEvent.change(date, { target: { value: "2026-11-30" } });
+    expect(anyQuestion()).toBeNull();
+  });
+
+  it("offers each own child of the name, with its times that day, and saves for the one picked", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(TUESDAY_1000_BERLIN, {
+      assignedChildren: [CHILD, LINA_TOO],
+      assignmentsByWeekday: {
+        ...SCHOOL_DAYS,
+        tue: [CHILD.id],
+      },
+      substituteOn: [
+        {
+          ...miaBlock,
+          childId: LINA_TOO.id,
+          childName: "Lina Beispielkind",
+        },
+      ],
+      schedules: [linaTuesday],
+    });
+    sheet.openOn(TUESDAY);
+    await user.click(screen.getByRole("button", { name: "Indirekt" }));
+    const field = screen.getByLabelText("Name des Kindes");
+    await user.clear(field);
+    await user.type(field, "Lina Beispielkind");
+
+    const asked = question("Meinen Sie eines dieser Kinder?");
+    expect(
+      within(asked)
+        .getAllByRole("radio")
+        .map((radio) => radio.closest("label")?.textContent),
+    ).toEqual([
+      "Lina Beispielkind, das Sie begleiten (Stundenplan 08:00–12:00)",
+      "Lina Beispielkind, für das Sie an diesem Tag als Vertretung eingetragen sind (10:00–12:00)",
+      "Nein, ein anderes Kind",
+    ]);
+    await user.click(
+      within(asked).getByRole("radio", { name: /als Vertretung/ }),
+    );
+    await user.type(screen.getByLabelText("Notiz (Pflicht)"), "Förderplan");
+    await sign(user);
+
+    await waitFor(() => expect(sheet.onOpenChange).toHaveBeenCalledWith(false));
+    expect(save.createIndirectEventByName).toHaveBeenCalledWith(
+      expect.objectContaining({
+        childNameText: "Lina Beispielkind",
+        ownChildAnswer: { answer: "yes", childId: LINA_TOO.id },
+      }),
+    );
   });
 });
 

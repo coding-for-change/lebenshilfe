@@ -2,6 +2,8 @@ import type { ComponentProps } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { deleteObjects } from "@/lib/storage";
+import { OPEN_CORRECTION } from "@/lib/open-correction";
+import { parseIsoDate } from "@/lib/dates";
 import { EventType, Role, type Prisma } from "@/generated/prisma";
 import {
   confirmWorkEventsAction,
@@ -51,6 +53,8 @@ import {
 const MONDAY = "2026-11-02";
 const TUESDAY = "2026-11-03";
 const WEDNESDAY = "2026-11-04";
+const THURSDAY = "2026-11-05";
+const FRIDAY = "2026-11-06";
 const NOVEMBER = { year: 2026, month: 11 };
 const OCTOBER = { year: 2026, month: 10 };
 const CANNOT = "Die Korrektur kann nicht zurückgenommen werden:";
@@ -326,6 +330,98 @@ describeDb("taking back a correction", () => {
       [correction.id, true, false, false, false, null],
     ]);
     expect(deleteObjects).not.toHaveBeenCalled();
+  });
+
+  it("counts only a correction that waits for the Schulbegleiter as open, in the history and in the database (isOpenCorrection)", async () => {
+    /** The Schulbegleiter records and signs 08:00–12:00 on `date`. */
+    async function signedOn(date: string) {
+      const known = (await prisma.event.findMany({ select: { id: true } })).map(
+        (e) => e.id,
+      );
+      actAs(sb);
+      ok(
+        await createEventAction({
+          type: "WORK",
+          date,
+          childIds: [childId],
+          startTime: "08:00",
+          endTime: "12:00",
+          signaturePngBase64: SIGNATURE,
+        }),
+      );
+      return prisma.event.findFirstOrThrow({ where: { id: { notIn: known } } });
+    }
+
+    // The child is theirs on Monday (beforeEach); the rest of the week too.
+    for (const weekday of [1, 2, 3, 4]) {
+      await assign(childId, sbProfileId, weekday);
+    }
+
+    // Tuesday: a correction they confirmed (first: "Änderungen bestätigen"
+    // signs only the whole list they were shown).
+    const confirmed = await correct((await signedOn(TUESDAY)).id, "13:00");
+    await confirm(confirmed.id);
+    // Monday: one that waits for the Schulbegleiter.
+    const open = await correct((await signedOn(MONDAY)).id, "13:00");
+    // Wednesday: one an admin took back.
+    const takenBack = await correct((await signedOn(WEDNESDAY)).id, "13:00");
+    actAs(admin);
+    ok(await takeBackCorrectionAsAdminAction(takenBack.id));
+    // Thursday: one they rejected.
+    const rejected = await correct((await signedOn(THURSDAY)).id, "13:00");
+    actAs(sb);
+    ok(await rejectCorrectionAction(rejected.id));
+    // Friday: an entry an admin made, never signed.
+    actAs(admin);
+    ok(
+      await createWorkEventAsAdminAction({
+        childId,
+        profileId: sbProfileId,
+        date: FRIDAY,
+        startTime: "08:00",
+        endTime: "12:00",
+      }),
+    );
+    const adminEntry = await prisma.event.findFirstOrThrow({
+      where: { date: parseIsoDate(FRIDAY) },
+    });
+
+    // The states the flows left, so the table below covers each case.
+    const state = async (id: string) => {
+      const e = await row(id);
+      return [e.deleted, e.signatureKey !== null, e.replacesEventId !== null];
+    };
+    expect(await state(open.id)).toEqual([false, false, true]);
+    expect(await state(open.replacesEventId!)).toEqual([true, true, false]);
+    expect(await state(confirmed.id)).toEqual([false, true, true]);
+    expect(await state(takenBack.id)).toEqual([true, false, true]);
+    expect(await state(rejected.id)).toEqual([true, false, true]);
+    expect(await state(adminEntry.id)).toEqual([false, false, false]);
+
+    // The history marks only the waiting correction: its delete question
+    // warns that the original stays withdrawn.
+    expect(
+      Object.fromEntries(
+        (await novemberHistory()).map((e) => [e.id, e.isOpenCorrection]),
+      ),
+    ).toEqual({
+      [open.replacesEventId!]: false,
+      [open.id]: true,
+      [confirmed.replacesEventId!]: false,
+      [confirmed.id]: false,
+      [takenBack.replacesEventId!]: false,
+      [takenBack.id]: false,
+      [rejected.replacesEventId!]: false,
+      [rejected.id]: false,
+      [adminEntry.id]: false,
+    });
+    // The database condition finds the same one entry.
+    expect(
+      await prisma.event.findMany({
+        where: OPEN_CORRECTION,
+        select: { id: true },
+      }),
+    ).toEqual([{ id: open.id }]);
   });
 
   it("takes back only the latest correction of a chain: the confirmed one counts again", async () => {

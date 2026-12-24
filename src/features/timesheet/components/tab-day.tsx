@@ -52,7 +52,7 @@ import { NAME_CHECKED_BY_ADMIN } from "../name-check";
 import type { AssignmentsByWeekday } from "../weekday";
 import { quarterHourHint } from "../quarter-hour";
 import { SIGNATURE_PENDING_LABEL, SIGNED_LABEL } from "@/lib/signature-status";
-import { isOpenCorrection } from "../open-correction";
+import { isOpenCorrection } from "@/lib/open-correction";
 import { RejectCorrectionDialog } from "./reject-correction-dialog";
 import { entryMinutes, hasTimesToCheck, ownTotals } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";

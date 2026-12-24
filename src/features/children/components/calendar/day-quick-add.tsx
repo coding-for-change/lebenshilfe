@@ -13,7 +13,13 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { deleteVertretungAction, updateVertretungAction } from "../../actions";
-import { SUBSTITUTE_REQUIRED } from "../../schemas";
+import {
+  NEEDS_STUNDENPLAN,
+  noStundenplanOnDay,
+  noStundenplanYet,
+  SUBSTITUTE_REQUIRED,
+  VERTRETUNG_NEEDS_STUNDENPLAN,
+} from "../../schemas";
 import type {
   SerializedAbsence,
   SerializedAssignment,
@@ -41,6 +47,7 @@ import { TimeWindowFields, useTimeWindow } from "./time-window-fields";
 import { AddMenu, type AddKind } from "./add-menu";
 import { targetProps, type PlaceStart, type Placing } from "./placing";
 import { StandInPicker } from "./stand-in-picker";
+import { StundenplanNeeded } from "./stundenplan-needed";
 import { ChildSickForm, SbSickForm } from "./sick-quick-forms";
 import {
   assignedOnDay as peopleOnDay,
@@ -88,6 +95,8 @@ type Props = {
   onPlace: (start: PlaceStart) => void;
   /** Tap-to-place in progress, on this day or another. */
   placing?: Placing;
+  /** Opens the "Wochenstundenplan" window ("Stundenplan anlegen"). */
+  onOpenWeeklyPlan: () => void;
   onChanged: () => void;
 };
 
@@ -110,6 +119,7 @@ export function DayQuickAddSection({
   schoolAssistantOptions,
   onPlace,
   placing,
+  onOpenWeeklyPlan,
   onChanged,
 }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -228,6 +238,30 @@ export function DayQuickAddSection({
         >
           {step === "choose" ? (
             <AddMenu onPick={setStep} />
+          ) : step === "assignment" && !hasPlan ? (
+            // No Stundenplan on the date at all: nothing to attach a
+            // Zuweisung to, so no placing (decided by the developer
+            // 2026-12-24). A day with a Stundenplan but no block says so in
+            // the banner, which offers to add one.
+            <StundenplanNeeded
+              title="Zuweisung"
+              text={noStundenplanYet(childName)}
+              hint={NEEDS_STUNDENPLAN}
+              onBack={reset}
+              actions={
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setPopoverOpen(false);
+                    reset();
+                    onOpenWeeklyPlan();
+                  }}
+                >
+                  Stundenplan anlegen
+                </Button>
+              }
+            />
           ) : step === "assignment" ? (
             <ChoosePerson
               title="Zuweisung"
@@ -239,6 +273,15 @@ export function DayQuickAddSection({
                 reset();
                 onPlace({ kind: "assignment", person });
               }}
+            />
+          ) : step === "vertretung" && hasPlan && daySchedules.length === 0 ? (
+            // No lessons that day: nothing to stand in for (the server
+            // refuses it), so the same notice instead of a dead end.
+            <StundenplanNeeded
+              title="Vertretung"
+              text={noStundenplanOnDay(childName)}
+              hint={VERTRETUNG_NEEDS_STUNDENPLAN}
+              onBack={reset}
             />
           ) : step === "vertretung" ? (
             canReplace ? (

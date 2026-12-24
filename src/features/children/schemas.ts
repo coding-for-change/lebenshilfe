@@ -360,6 +360,23 @@ export type UpdateAbsenceNoteInput = z.infer<typeof UpdateAbsenceNoteSchema>;
  * they send anything, and the server refuses with the same words.
  */
 export const SUBSTITUTE_REQUIRED = "Bitte den Vertreter wählen.";
+
+// A Zuweisung needs a Stundenplan to attach to (decided by the developer
+// 2026-12-24). Every place a Zuweisung starts says so up front, in these
+// words, before the admin gets stuck; the server's refusal stays the safety
+// net.
+export const NEEDS_STUNDENPLAN = "Eine Zuweisung braucht einen Stundenplan.";
+/** "Für Finn Sommer gibt es noch keinen Stundenplan." */
+export const noStundenplanYet = (childName: string) =>
+  `Für ${childName} gibt es noch keinen Stundenplan.`;
+/** "An diesem Tag hat Finn Sommer keinen Stundenplan." */
+export const noStundenplanOnDay = (childName: string) =>
+  `An diesem Tag hat ${childName} keinen Stundenplan.`;
+/** A Vertretung on a day without lessons: nothing to stand in for. */
+export const VERTRETUNG_NEEDS_STUNDENPLAN =
+  "Eine Vertretung übernimmt Zeit im Stundenplan.";
+/** The weekly Zuweisungen of a weekday the child has no lessons on. */
+export const NO_STUNDENPLAN_ON_WEEKDAY = "kein Stundenplan an diesem Wochentag";
 const substituteProfileId = z.string().min(1, SUBSTITUTE_REQUIRED);
 
 /** When a Vertretung covers; both null = all of the replaced person's time. */

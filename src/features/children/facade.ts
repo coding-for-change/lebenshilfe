@@ -13,6 +13,7 @@ import {
   UpdateChildSchema,
   UpdateVertretungSchema,
   VertretungSchema,
+  NEEDS_STUNDENPLAN,
   type AbsenceInput,
   type AssignmentChangeInput,
   type SchoolAssistantWeeklyPlanInput,
@@ -354,7 +355,7 @@ async function assertWindowsFit(
   const where = scope === "day" ? "an diesem Tag" : "an diesem Wochentag";
   if (!reference) {
     throw new UserError(
-      "Für dieses Kind gibt es zu diesem Datum noch keinen Stundenplan. Bitte zuerst den Wochenstundenplan des Kindes eintragen.",
+      `Für dieses Kind gibt es zu diesem Datum noch keinen Stundenplan. ${NEEDS_STUNDENPLAN} Bitte zuerst den Wochenstundenplan des Kindes eintragen.`,
     );
   }
   const windows = change.blocks.map(toWindow);
@@ -1303,8 +1304,9 @@ export const ChildrenFacade = {
    * What the Schulbegleiter's calendar needs to assign them from `date` on or
    * on that day: each child with a Stundenplan then, or with a Zuweisung of
    * theirs, with its lessons and their windows, per weekday of the weekly
-   * plans in effect and for the date itself. `later` are their Zuweisung
-   * versions that start after the date.
+   * plans in effect and for the date itself; the other children they could
+   * be planned with by name only (`withoutStundenplan`). `later` are their
+   * Zuweisung versions that start after the date.
    */
   async getPlanningChildren(
     profileId: string,
@@ -1372,8 +1374,12 @@ export const ChildrenFacade = {
           ]
         : [];
     });
+    const listed = new Set(children.map((c) => c.id));
     return {
       children,
+      withoutStundenplan: people
+        .filter((c) => !listed.has(c.id))
+        .map((c) => ({ id: c.id, name: `${c.firstName} ${c.lastName}` })),
       later: later.map((v) => ({
         childId: v.childId,
         weekday: v.weekday,

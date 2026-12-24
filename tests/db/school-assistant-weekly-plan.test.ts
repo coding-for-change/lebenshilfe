@@ -416,7 +416,8 @@ describeDb("children: the weekly schedule of a Schulbegleiter", () => {
       await createSchedule(inPool.id);
       await createPool({ childIds: [inPool.id] });
 
-      const listed = await children(f, MONDAY);
+      const result = ok(await getPlanningChildrenAction(f.profile.id, MONDAY));
+      const listed = result.children;
       const names = listed.map((c) => c.name);
 
       expect(names).toEqual(["Lena Adler", "Tom Berg", "Alt Fall"]);
@@ -424,6 +425,12 @@ describeDb("children: the weekly schedule of a Schulbegleiter", () => {
       // Whether a Stundenplan says when: the form asks about extending it
       // only then.
       expect(listed.map((c) => c.hasSchedule)).toEqual([true, true, false]);
+      // The child without a Stundenplan by name only, for "+" → Zuweisung to
+      // say a Stundenplan comes first (decided by the developer
+      // 2026-12-24); still no other pool's child.
+      expect(result.withoutStundenplan).toEqual([
+        { id: noPlan.id, name: "Ohne Plan" },
+      ]);
     });
 
     it("carry only names, times and whether there is a Stundenplan", async () => {

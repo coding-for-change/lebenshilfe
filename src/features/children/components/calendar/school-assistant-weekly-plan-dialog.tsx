@@ -20,7 +20,11 @@ import {
 } from "../../actions";
 import { savePlanChange } from "../../emptied-vertretungen";
 import { useConfirm } from "@/components/use-confirm";
-import type { SchoolAssistantWeeklyPlanInput } from "../../schemas";
+import {
+  NEEDS_STUNDENPLAN,
+  NO_STUNDENPLAN_ON_WEEKDAY,
+  type SchoolAssistantWeeklyPlanInput,
+} from "../../schemas";
 import type { PlanningChild, PlanningChildren } from "../../serialize";
 import { DoubleBookingHint } from "./double-booking-hint";
 import { PAST_START_HINT } from "./past-start-hint";
@@ -69,6 +73,11 @@ function storedRows(children: PlanningChild[]): Row[] {
 
 const toWindow = (r: Row) =>
   r.whole ? { start: null, end: null } : { start: r.start, end: r.end };
+
+/** "Kein Stundenplan an diesem Wochentag". */
+const NO_STUNDENPLAN_SENTENCE =
+  NO_STUNDENPLAN_ON_WEEKDAY[0].toUpperCase() +
+  NO_STUNDENPLAN_ON_WEEKDAY.slice(1);
 
 /** The same windows, in any order. */
 function sameWindows(
@@ -195,12 +204,28 @@ export function SchoolAssistantWeeklyPlanDialog({
     ),
   ];
 
+  // A Zuweisung needs a Stundenplan (decided by the developer 2026-12-24):
+  // on a weekday the child has no lessons, a window it doesn't have yet is
+  // refused here, with the row's hint, before the server would refuse it.
+  const withoutLessons = changes.filter((c) => {
+    const day = children.find((x) => x.id === c.childId)?.week[c.weekday];
+    if (!day || day.lessons.length > 0) return false;
+    return c.blocks.some(
+      (b) =>
+        !day.windows.some(
+          (w) => w.start === b.startTime && w.end === b.endTime,
+        ),
+    );
+  });
+
   // A change reaching beyond the child's weekly Stundenplan asks whether
-  // the Stundenplan changes too, from "Gültig ab" (decided 2026-12-24).
+  // the Stundenplan changes too, from "Gültig ab" (decided 2026-12-24); not
+  // on a weekday without lessons, which needs a Stundenplan first.
   const questions: Question[] = changes.flatMap((c) => {
     const child = children.find((x) => x.id === c.childId);
     if (!child?.hasSchedule) return [];
     const lessons = child.week[c.weekday].lessons;
+    if (lessons.length === 0) return [];
     const extension = scheduleExtension(
       c.blocks.map((b) => ({ start: b.startTime, end: b.endTime })),
       lessons,
@@ -240,6 +265,14 @@ export function SchoolAssistantWeeklyPlanDialog({
     }
     if (changes.length === 0) {
       onClose();
+      return;
+    }
+    const blocked = withoutLessons[0];
+    if (blocked) {
+      const child = children.find((c) => c.id === blocked.childId)!;
+      setError(
+        `${child.name}, ${DAY_LABELS_DE[blocked.weekday]}: ${NO_STUNDENPLAN_SENTENCE}. ${NEEDS_STUNDENPLAN}`,
+      );
       return;
     }
     const where = (q: Question) =>
@@ -526,7 +559,7 @@ function WeekdayRows({
       {rows.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {withLessons.length === 0
-            ? "Kein Kind hat laut Stundenplan Unterricht."
+            ? `${NO_STUNDENPLAN_SENTENCE}: Kein Kind hat dann Unterricht.`
             : "Kein Einsatz."}
         </p>
       ) : (
@@ -604,6 +637,12 @@ function WeekdayRows({
                   </span>
                 )}
               </div>
+              {row.childId && lessonsOf(row.childId).length === 0 ? (
+                <p className="text-xs text-amber-900 dark:text-amber-200">
+                  {items.find((c) => c.id === row.childId)?.name}:{" "}
+                  {NO_STUNDENPLAN_ON_WEEKDAY}. {NEEDS_STUNDENPLAN}
+                </p>
+              ) : null}
             </li>
           ))}
         </ul>

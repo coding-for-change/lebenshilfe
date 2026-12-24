@@ -48,6 +48,13 @@ import {
   SbSickForm,
 } from "./sick-quick-forms";
 import { assignedOnDay, VertretungCreateCard } from "./vertretung-card";
+import { ChildStundenplanLink, StundenplanNeeded } from "./stundenplan-needed";
+import {
+  NEEDS_STUNDENPLAN,
+  noStundenplanOnDay,
+  noStundenplanYet,
+  VERTRETUNG_NEEDS_STUNDENPLAN,
+} from "../../schemas";
 
 // Tap-to-place in a Schulbegleiter's own calendar (decided 2026-12-24): the
 // person is the calendar's, the child is chosen. "+" → Zuweisung or
@@ -380,7 +387,11 @@ function UnplacedTarget({
 
 /**
  * The banner of the Schulbegleiter calendar while placing, with "Zeit
- * eingeben" for a Zuweisung where the child has nothing to tap that day.
+ * eingeben" for a Zuweisung where the child has nothing to tap that day (its
+ * sick day, say). Where the child has no Stundenplan block that day, a
+ * Zuweisung has nothing to attach to: the banner says so, with the link to
+ * the child's Stundenplan (decided by the developer 2026-12-24; "+" says so
+ * before already, this is for a plan changed meanwhile).
  */
 export function SchoolAssistantPlacementBanner({
   placing,
@@ -407,8 +418,22 @@ export function SchoolAssistantPlacementBanner({
         view.unplaced,
       )
     : false;
-  const { text, hint } = bannerText(placing.kind, targetOf(placing), nothing);
-  const canType = placing.kind === "assignment" && nothing && day !== null;
+  const needsStundenplan =
+    placing.kind === "assignment" &&
+    day !== null &&
+    !day.absent &&
+    day.blocks.length === 0;
+  const { text, hint } = needsStundenplan
+    ? {
+        text: `Zuweisung für ${placing.person.name}: ${noStundenplanOnDay(placing.child.name)}`,
+        hint: NEEDS_STUNDENPLAN,
+      }
+    : bannerText(placing.kind, targetOf(placing), nothing);
+  const canType =
+    placing.kind === "assignment" &&
+    nothing &&
+    day !== null &&
+    !needsStundenplan;
   return (
     <div className="flex flex-col gap-2">
       <PlacementBanner
@@ -416,7 +441,12 @@ export function SchoolAssistantPlacementBanner({
         hint={loaded?.error ?? hint}
         onCancel={placing.onDone}
         action={
-          canType && !typing ? (
+          needsStundenplan ? (
+            <ChildStundenplanLink
+              childId={placing.child.id}
+              childName={placing.child.name}
+            />
+          ) : canType && !typing ? (
             <Button
               type="button"
               size="sm"
@@ -456,8 +486,13 @@ export function SchoolAssistantPlacementBanner({
 
 /** "Mit Stundenplan an diesem Tag" first, then the others; none in the holidays. */
 const WITH_LESSONS = "Mit Stundenplan an diesem Tag";
+/** Last, for a Zuweisung: choosing one says a Stundenplan comes first. */
+const WITHOUT_STUNDENPLAN = "Ohne Stundenplan";
 
-function childChoices(children: PlanningChild[]) {
+function childChoices(
+  children: PlanningChild[],
+  without: { id: string; name: string }[] = [],
+) {
   const open = children.filter((c) => !c.day.holiday);
   return [
     ...open
@@ -466,6 +501,7 @@ function childChoices(children: PlanningChild[]) {
     ...open
       .filter((c) => c.day.lessons.length === 0)
       .map((c) => ({ id: c.id, name: c.name, group: OTHERS_GROUP })),
+    ...without.map((c) => ({ ...c, group: WITHOUT_STUNDENPLAN })),
   ];
 }
 
@@ -474,6 +510,7 @@ export function usePlanningChildren(profileId: string | null, date: string) {
   const [loaded, setLoaded] = useState<{
     key: string;
     children: PlanningChild[] | null;
+    withoutStundenplan: { id: string; name: string }[];
     error: string | null;
   } | null>(null);
   const key = `${profileId}|${date}`;
@@ -482,13 +519,21 @@ export function usePlanningChildren(profileId: string | null, date: string) {
     let cancelled = false;
     runAction(getPlanningChildrenAction(profileId, date))
       .then((r) => {
-        if (!cancelled) setLoaded({ key, children: r.children, error: null });
+        if (!cancelled) {
+          setLoaded({
+            key,
+            children: r.children,
+            withoutStundenplan: r.withoutStundenplan,
+            error: null,
+          });
+        }
       })
       .catch((err) => {
         if (!cancelled) {
           setLoaded({
             key,
             children: null,
+            withoutStundenplan: [],
             error: err instanceof Error ? err.message : "Laden fehlgeschlagen.",
           });
         }
@@ -500,24 +545,40 @@ export function usePlanningChildren(profileId: string | null, date: string) {
   return loaded?.key === key ? loaded : null;
 }
 
-/** "Für welches Kind?": the first question of Zuweisung and Vertretung. */
+/**
+ * A child chosen in "Für welches Kind?": its plan of the date, or null for
+ * one without lessons and nothing of theirs (`withoutStundenplan`).
+ */
+type ChosenChild = { id: string; name: string; planned: PlanningChild | null };
+
+/**
+ * "Für welches Kind?": the first question of Zuweisung and Vertretung. A
+ * Zuweisung also lists the children without a Stundenplan, last.
+ */
 function ChooseChild({
   title,
   profileId,
   isoDate,
+  withoutStundenplan,
   onBack,
   onNext,
 }: {
   title: string;
   profileId: string;
   isoDate: string;
+  withoutStundenplan: boolean;
   onBack: () => void;
-  onNext: (child: { id: string; name: string }) => void;
+  onNext: (child: ChosenChild) => void;
 }) {
   const loaded = usePlanningChildren(profileId, isoDate);
   const [value, setValue] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const choices = loaded?.children ? childChoices(loaded.children) : [];
+  const choices = loaded?.children
+    ? childChoices(
+        loaded.children,
+        withoutStundenplan ? loaded.withoutStundenplan : [],
+      )
+    : [];
   const chosen = choices.find((c) => c.id === value);
   return (
     <div className="flex flex-col gap-2 text-sm">
@@ -557,7 +618,12 @@ function ChooseChild({
               setError("Bitte ein Kind wählen.");
               return;
             }
-            onNext({ id: chosen.id, name: chosen.name });
+            onNext({
+              id: chosen.id,
+              name: chosen.name,
+              planned:
+                loaded?.children?.find((c) => c.id === chosen.id) ?? null,
+            });
           }}
         >
           Weiter
@@ -630,16 +696,25 @@ export function SchoolAssistantAddMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<"choose" | AddKind>("choose");
+  /** The child chosen has no Stundenplan to attach it to (see below). */
+  const [needs, setNeeds] = useState<{
+    kind: Placing["kind"];
+    child: ChosenChild;
+  } | null>(null);
   const close = () => {
     setOpen(false);
     setStep("choose");
+    setNeeds(null);
   };
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setStep("choose");
+        if (!next) {
+          setStep("choose");
+          setNeeds(null);
+        }
       }}
     >
       <PopoverTrigger asChild>
@@ -658,16 +733,54 @@ export function SchoolAssistantAddMenu({
       >
         {step === "choose" ? (
           <AddMenu onPick={setStep} />
+        ) : needs ? (
+          <StundenplanNeeded
+            title={needs.kind === "assignment" ? "Zuweisung" : "Vertretung"}
+            text={
+              needs.child.planned?.hasSchedule
+                ? noStundenplanOnDay(needs.child.name)
+                : noStundenplanYet(needs.child.name)
+            }
+            hint={
+              needs.kind === "assignment"
+                ? NEEDS_STUNDENPLAN
+                : VERTRETUNG_NEEDS_STUNDENPLAN
+            }
+            onBack={() => setNeeds(null)}
+            actions={
+              <ChildStundenplanLink
+                childId={needs.child.id}
+                childName={needs.child.name}
+              />
+            }
+          />
         ) : step === "assignment" || step === "vertretung" ? (
           <ChooseChild
             key={step}
             title={step === "assignment" ? "Zuweisung" : "Vertretung"}
             profileId={profileId}
             isoDate={isoDate}
+            withoutStundenplan={step === "assignment"}
             onBack={() => setStep("choose")}
             onNext={(child) => {
+              // A Zuweisung needs a Stundenplan that day (decided by the
+              // developer 2026-12-24); a Vertretung needs lessons to stand
+              // in for (without any Stundenplan its time is just unknown).
+              const planned = child.planned;
+              const noLessons = !planned || planned.day.lessons.length === 0;
+              if (
+                step === "assignment"
+                  ? !planned?.hasSchedule || noLessons
+                  : planned?.hasSchedule && noLessons
+              ) {
+                setNeeds({ kind: step, child });
+                return;
+              }
               close();
-              onPlace({ kind: step, child });
+              onPlace({
+                kind: step,
+                child: { id: child.id, name: child.name },
+              });
             }}
           />
         ) : step === "sbSick" ? (

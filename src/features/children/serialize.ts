@@ -360,6 +360,13 @@ export type PlanningChild = {
 
 export type PlanningChildren = {
   children: PlanningChild[];
+  /**
+   * The other children they could be planned with, which have no lessons
+   * then and nothing of theirs: names only. "+" → Zuweisung lists them, to
+   * say that a Stundenplan comes first (decided by the developer
+   * 2026-12-24).
+   */
+  withoutStundenplan: { id: string; name: string }[];
   /** The Schulbegleiter's Zuweisung versions that start after the date. */
   later: { childId: string; weekday: number; validFrom: string }[];
 };

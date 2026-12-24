@@ -256,7 +256,7 @@ export function bannerText(
   if (kind === "assignment") {
     return nothing
       ? {
-          text: `Zuweisung für ${target}: An diesem Tag gibt es keinen Stundenplan zum Antippen.`,
+          text: `Zuweisung für ${target}: An diesem Tag gibt es keinen Abschnitt zum Antippen.`,
           hint: "Mit „Zeit eingeben“ legen Sie die Zeit selbst fest.",
         }
       : {

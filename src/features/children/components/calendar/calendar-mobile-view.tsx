@@ -439,6 +439,7 @@ export function CalendarMobileView({
             schoolAssistantOptions={schoolAssistantOptions}
             onPlace={(start) => onPlace(selectedIso, start)}
             placing={placing}
+            onOpenWeeklyPlan={onOpenWeeklyPlan}
             onChanged={onChanged}
           />
         </section>

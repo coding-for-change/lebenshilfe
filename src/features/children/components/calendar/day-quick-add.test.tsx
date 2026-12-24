@@ -159,6 +159,7 @@ function renderDay(
 ) {
   const onChanged = vi.fn();
   const onPlace = vi.fn();
+  const onOpenWeeklyPlan = vi.fn();
   const user = userEvent.setup();
   const hasPlan = data.hasPlan ?? (data.daySchedules ?? []).length > 0;
   const lessons = hasPlan
@@ -200,6 +201,7 @@ function renderDay(
       schoolAssistantOptions={data.schoolAssistantOptions ?? SCHOOL_ASSISTANTS}
       onPlace={onPlace}
       placing={data.placing}
+      onOpenWeeklyPlan={onOpenWeeklyPlan}
       onChanged={onChanged}
     />
   );
@@ -209,7 +211,14 @@ function renderDay(
   /** The calendar after it loaded the day again, with these Vertretungen. */
   const reloadVertretungen = (vertretungen: SerializedVertretung[]) =>
     rerender(day(data.absence ?? null, vertretungen));
-  return { user, onChanged, onPlace, reload, reloadVertretungen };
+  return {
+    user,
+    onChanged,
+    onPlace,
+    onOpenWeeklyPlan,
+    reload,
+    reloadVertretungen,
+  };
 }
 
 /**
@@ -1626,7 +1635,11 @@ describe("the “+” menu", () => {
   });
 
   it("asks for whom a Zuweisung is, then hands the choice to the calendar to tap, saving nothing", async () => {
-    const { user, onPlace } = renderDay();
+    const { user, onPlace } = renderDay({
+      daySchedules: [
+        { id: "s1", weekday: WEEKDAY, startTime: "08:00", endTime: "12:00" },
+      ],
+    });
     await choose(user, "Zuweisung");
     expect(screen.getByText("Für wen?")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Weiter" }));
@@ -1644,6 +1657,65 @@ describe("the “+” menu", () => {
     });
     await waitFor(() => expect(screen.queryByText("Für wen?")).toBeNull());
     expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
+  });
+
+  // A Zuweisung needs a Stundenplan (decided by the developer 2026-12-24):
+  // without one on the date, "+" says so up front instead of placing.
+  it("says a Zuweisung needs a Stundenplan on a date without one, and opens the Wochenstundenplan", async () => {
+    const { user, onPlace, onOpenWeeklyPlan } = renderDay({ hasPlan: false });
+    await choose(user, "Zuweisung");
+
+    expect(
+      screen.getByText("Für Testkind Eins gibt es noch keinen Stundenplan.", {
+        exact: false,
+      }),
+    ).toHaveTextContent(
+      "Für Testkind Eins gibt es noch keinen Stundenplan. Eine Zuweisung braucht einen Stundenplan.",
+    );
+    expect(screen.queryByText("Für wen?")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Stundenplan anlegen" }),
+    );
+
+    expect(onOpenWeeklyPlan).toHaveBeenCalledTimes(1);
+    expect(onPlace).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Stundenplan anlegen" }),
+      ).toBeNull(),
+    );
+  });
+
+  it("says so for a Vertretung on a day whose Stundenplan has no lessons, instead of a dead end", async () => {
+    const { user, onPlace } = renderDay({
+      hasPlan: true,
+      daySchedules: [],
+      assignments: [
+        {
+          id: "assignment-1",
+          profileId: "profile-1",
+          userId: null,
+          userName: "Testperson Eins",
+          weekday: WEEKDAY,
+          startTime: null,
+          endTime: null,
+          source: "plan",
+        },
+      ],
+    });
+    await choose(user, "Vertretung");
+
+    expect(
+      screen.getByText("An diesem Tag hat Testkind Eins keinen Stundenplan.", {
+        exact: false,
+      }),
+    ).toHaveTextContent(
+      "An diesem Tag hat Testkind Eins keinen Stundenplan. Eine Vertretung übernimmt Zeit im Stundenplan.",
+    );
+    expect(screen.queryByText("Wer springt ein?")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Zurück" }));
+    expect(screen.getByRole("button", { name: "Vertretung" })).toBeVisible();
+    expect(onPlace).not.toHaveBeenCalled();
   });
 
   it("asks “Wer springt ein?” for a Vertretung, free people first, then hands it to the calendar", async () => {

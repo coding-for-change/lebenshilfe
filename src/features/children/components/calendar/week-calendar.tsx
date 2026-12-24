@@ -279,6 +279,9 @@ export function KinderWeekCalendar({
   }
 
   const [weeklyPlanOpen, setWeeklyPlanOpen] = useState(false);
+  // "Stundenplan für diesen Tag anlegen" from the banner: a new block of
+  // that date (a Zuweisung needs one, decided by the developer 2026-12-24).
+  const [newDayBlock, setNewDayBlock] = useState<string | null>(null);
   // "Stundenplan bearbeiten" from a block's panel or its handle ⋮⋮.
   const [editingBlock, setEditingBlock] = useState<{
     weekday: number;
@@ -561,6 +564,9 @@ export function KinderWeekCalendar({
               (p) => p.sections,
             )}
             unplaced={dayViews[placingWeekday].view.unplaced}
+            noStundenplan={dayPlans[placingWeekday].blocks.length === 0}
+            onAddDaySchedule={() => setNewDayBlock(placing.date)}
+            onOpenWeeklyPlan={() => setWeeklyPlanOpen(true)}
             childId={childId}
             childName={childLabel}
             lessons={formLessons(schedulePlans, dayPlans[placingWeekday])}
@@ -685,6 +691,7 @@ export function KinderWeekCalendar({
                         schoolAssistantOptions={schoolAssistantOptions}
                         onPlace={startPlacing(isoDate)}
                         placing={placing}
+                        onOpenWeeklyPlan={() => setWeeklyPlanOpen(true)}
                         onChanged={onChanged}
                       />
                     )}
@@ -947,6 +954,21 @@ export function KinderWeekCalendar({
           schedule={dayPlans[editingBlock.weekday].blocks.find(
             (b) => b.id === editingBlock.id,
           )!}
+          onChanged={onChanged}
+        />
+      ) : null}
+
+      {newDayBlock !== null && weekDates.includes(newDayBlock) ? (
+        <ScheduleFormSheet
+          open
+          onOpenChange={(open) => {
+            if (!open) setNewDayBlock(null);
+          }}
+          childId={childId}
+          date={newDayBlock}
+          dayBlocks={dayPlans[weekDates.indexOf(newDayBlock)].blocks}
+          dayLabel={`${DAY_LABELS_DE[weekDates.indexOf(newDayBlock)]}, ${formatDate(parseIsoDate(newDayBlock))}`}
+          schedule={null}
           onChanged={onChanged}
         />
       ) : null}

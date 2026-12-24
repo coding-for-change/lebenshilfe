@@ -2246,8 +2246,11 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     expect(onChanged).not.toHaveBeenCalled();
   });
 
-  it("adds a whole-day Zuweisung by touch on the picked date only", async () => {
-    const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT);
+  it("adds a Zuweisung by touch on the picked date only", async () => {
+    // A Zuweisung needs a Stundenplan (decided by the developer 2026-12-24).
+    const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(3, "08:00", "12:00")],
+    });
 
     await user.click(mobile.getByRole("button", { name: /^Do\d/ }));
     await addFromMenu(
@@ -2258,13 +2261,15 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     );
 
     expect(actions.changeAssignmentAction).toHaveBeenCalledTimes(1);
-    expect(actions.changeAssignmentAction).toHaveBeenCalledWith({
-      childId: CHILD_ID,
-      profileId: "profile-1",
-      date: "2026-10-22",
-      scope: "day",
-      blocks: [{ startTime: null, endTime: null }],
-    });
+    expect(actions.changeAssignmentAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        childId: CHILD_ID,
+        profileId: "profile-1",
+        date: "2026-10-22",
+        scope: "day",
+        blocks: [{ startTime: "08:00", endTime: "12:00" }],
+      }),
+    );
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledWith("Zuweisung gespeichert.", {
       description: "Nur am 22.10.2026 – andere Tage bleiben unverändert.",
@@ -2683,6 +2688,68 @@ describe("choose, then tap", () => {
     schedules: [schedule(0, "08:00", "12:00")],
     assignments: [MONDAY_EINS],
   };
+
+  // A Zuweisung needs a Stundenplan (decided by the developer 2026-12-24):
+  // on a day without a block the banner says so, with the ways to add one,
+  // and no "Zeit eingeben" (the server refuses a Zuweisung there).
+  it("says a day without a Stundenplan block needs one, and offers a block for the day or the Wochenstundenplan", async () => {
+    const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, DATA);
+
+    await user.click(
+      desktopDay(desktop, "Di").getByRole("button", { name: ADD }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Zuweisung" }));
+    await user.click(screen.getByRole("combobox"));
+    await user.click(
+      await screen.findByRole("option", { name: "Testperson Zwei" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Zuweisung für Testperson Zwei: An diesem Tag hat Kind Eins keinen Stundenplan.",
+    );
+    expect(
+      screen.getByText("Eine Zuweisung braucht einen Stundenplan."),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Zeit eingeben" })).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Stundenplan für diesen Tag anlegen",
+      }),
+    );
+    const sheet = within(
+      await screen.findByRole("dialog", { name: /Block hinzufügen/ }),
+    );
+    expect(sheet.getByText("Dienstag, 20.10.2026")).toBeInTheDocument();
+    await user.click(sheet.getByRole("button", { name: "Anlegen" }));
+    await waitFor(() =>
+      expect(actions.setDayScheduleAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          childId: CHILD_ID,
+          date: "2026-10-20",
+          blocks: [{ startTime: "08:00", endTime: "13:00" }],
+        }),
+      ),
+    );
+    // Still placing: the new block is tapped next.
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Zuweisung für Testperson Zwei",
+    );
+
+    // The banner's, next to the calendar's own "Wochenstundenplan".
+    await user.click(
+      screen
+        .getAllByRole("button", { name: "Wochenstundenplan" })
+        .find(
+          (b) => b.getAttribute("aria-describedby") === "placing-instruction",
+        )!,
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Wochenstundenplan" }),
+    ).toBeInTheDocument();
+    expect(actions.changeAssignmentAction).not.toHaveBeenCalled();
+  });
 
   it("assigns the person chosen to the section tapped, for that Monday, and ends the banner", async () => {
     const { user, desktop, onChanged } = renderCalendar(WEEK_OF_19_OCT, DATA);

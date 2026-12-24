@@ -174,3 +174,27 @@ test("Esc ends choose-then-tap inside the child's sheet, and only a second Esc c
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
 });
+
+// A Zuweisung needs a Stundenplan (decided by the developer 2026-12-24): for a
+// child without one, "+" says so up front and leads to the Wochenstundenplan.
+test("+ → Zuweisung for a child without a Stundenplan says one is needed and opens the Wochenstundenplan", async ({
+  page,
+  seeded,
+}) => {
+  await prisma.schedulePlan.deleteMany({ where: { childId: seeded.child.id } });
+  await prisma.scheduleDay.deleteMany({ where: { childId: seeded.child.id } });
+  await signInAsHauptadmin(page);
+  await page.goto(`/admin/children?childId=${seeded.child.id}&tab=calendar`);
+  await page.getByRole("button", { name: "Nächste Woche" }).click();
+  await page.getByRole("button", { name: ADD }).first().click();
+  await page.getByRole("button", { name: "Zuweisung", exact: true }).click();
+
+  await expect(
+    page.getByText(`Für ${CHILD_NAME} gibt es noch keinen Stundenplan.`),
+  ).toContainText("Eine Zuweisung braucht einen Stundenplan.");
+  await expect(page.getByRole("button", { name: "Weiter" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Stundenplan anlegen" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Wochenstundenplan" }),
+  ).toBeVisible();
+});

@@ -276,6 +276,7 @@ beforeEach(() => {
         toPlan("lena", "Lena Fischer", WHOLE),
         toPlan("tom", "Tom Berg", []),
       ],
+      withoutStundenplan: [],
       later: [{ childId: "lena", weekday: 0, validFrom: "2026-12-07" }],
     },
   });
@@ -698,6 +699,7 @@ describe("SchoolAssistantCalendar", () => {
               },
             },
           ],
+          withoutStundenplan: [],
           later: [],
         },
       });
@@ -771,6 +773,7 @@ describe("SchoolAssistantCalendar", () => {
               },
             },
           ],
+          withoutStundenplan: [],
           later: [],
         },
       });
@@ -827,7 +830,7 @@ describe("SchoolAssistantCalendar", () => {
 
       planning.getPlanningChildrenAction.mockResolvedValueOnce({
         ok: true,
-        data: { children: [], later: [] },
+        data: { children: [], withoutStundenplan: [], later: [] },
       });
       await user.click(ghost);
       expect(
@@ -948,6 +951,79 @@ describe("SchoolAssistantCalendar", () => {
       await pick(user, await screen.findByRole("combobox"), child);
       await user.click(screen.getByRole("button", { name: "Weiter" }));
     }
+
+    // A Zuweisung needs a Stundenplan (decided by the developer 2026-12-24):
+    // the "+" says so for a child without one that day, before any placing,
+    // with the way to the child's Stundenplan.
+    it("says a Zuweisung needs a Stundenplan for a child without one that day, with a link to it", async () => {
+      planning.getPlanningChildrenAction.mockResolvedValue({
+        ok: true,
+        data: {
+          children: [
+            toPlan("lena", "Lena Fischer", WHOLE),
+            toPlan("tom", "Tom Berg", [], { lessons: [] }),
+          ],
+          withoutStundenplan: [{ id: "mia", name: "Mia Neu" }],
+          later: [],
+        },
+      });
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+
+      await add(user, desktop, "Montag", "Zuweisung", "Tom Berg");
+      expect(
+        await screen.findByText(/An diesem Tag hat Tom Berg/),
+      ).toHaveTextContent(
+        "An diesem Tag hat Tom Berg keinen Stundenplan. Eine Zuweisung braucht einen Stundenplan.",
+      );
+      expect(
+        screen.getByRole("link", { name: "Stundenplan von Tom Berg" }),
+      ).toHaveAttribute("href", "/admin/children?childId=tom&tab=calendar");
+      expect(
+        screen.queryByText(/Tippen Sie auf den Abschnitt/),
+      ).not.toBeInTheDocument();
+      expect(planning.getChildDayAction).not.toHaveBeenCalled();
+
+      // A child without any Stundenplan is listed for a Zuweisung, last.
+      await user.click(screen.getByRole("button", { name: "Zurück" }));
+      await pick(user, await screen.findByRole("combobox"), "Mia Neu");
+      await user.click(screen.getByRole("button", { name: "Weiter" }));
+      expect(
+        await screen.findByText(/Für Mia Neu gibt es noch keinen Stundenplan/),
+      ).toHaveTextContent(
+        "Für Mia Neu gibt es noch keinen Stundenplan. Eine Zuweisung braucht einen Stundenplan.",
+      );
+      expect(
+        screen.getByRole("link", { name: "Stundenplan von Mia Neu" }),
+      ).toHaveAttribute("href", "/admin/children?childId=mia&tab=calendar");
+    });
+
+    it("says so for a Vertretung where the child has no lessons that day, and doesn't list children without a Stundenplan", async () => {
+      planning.getPlanningChildrenAction.mockResolvedValue({
+        ok: true,
+        data: {
+          children: [toPlan("tom", "Tom Berg", [], { lessons: [] })],
+          withoutStundenplan: [{ id: "mia", name: "Mia Neu" }],
+          later: [],
+        },
+      });
+      const { user, container } = renderCalendar();
+      const { desktop } = await views(container);
+
+      await add(user, desktop, "Montag", "Vertretung");
+      await user.click(await screen.findByRole("combobox"));
+      expect(
+        screen.queryByRole("option", { name: "Mia Neu" }),
+      ).not.toBeInTheDocument();
+      await user.click(await screen.findByRole("option", { name: "Tom Berg" }));
+      await user.click(screen.getByRole("button", { name: "Weiter" }));
+      expect(
+        await screen.findByText(/An diesem Tag hat Tom Berg/),
+      ).toHaveTextContent(
+        "An diesem Tag hat Tom Berg keinen Stundenplan. Eine Vertretung übernimmt Zeit im Stundenplan.",
+      );
+      expect(planning.getChildDayAction).not.toHaveBeenCalled();
+    });
 
     it("offers the four entries of the child calendar's “+”", async () => {
       const { user, container } = renderCalendar();
@@ -1095,6 +1171,7 @@ describe("SchoolAssistantCalendar", () => {
             toPlan("b", "In Ferien", [], { holiday: true }),
             toPlan("c", "Mit Unterricht", []),
           ],
+          withoutStundenplan: [],
           later: [],
         },
       });
@@ -1238,6 +1315,7 @@ describe("SchoolAssistantCalendar", () => {
               { start: "13:00", end: "14:00" },
             ]),
           ],
+          withoutStundenplan: [],
           later: [],
         },
       });
@@ -1270,6 +1348,7 @@ describe("SchoolAssistantCalendar", () => {
               { start: "10:00", end: "12:00" },
             ]),
           ],
+          withoutStundenplan: [],
           later: [],
         },
       });
@@ -1335,7 +1414,7 @@ describe("SchoolAssistantCalendar", () => {
     it("says when the Zuweisung is gone, or the children can't be loaded", async () => {
       planning.getPlanningChildrenAction.mockResolvedValueOnce({
         ok: true,
-        data: { children: [], later: [] },
+        data: { children: [], withoutStundenplan: [], later: [] },
       });
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
@@ -1473,6 +1552,69 @@ describe("SchoolAssistantCalendar", () => {
             },
           ],
         }),
+      );
+    });
+
+    // A Zuweisung needs a Stundenplan (decided by the developer 2026-12-24):
+    // a weekday the child has no lessons on says so on its row, and a window
+    // added there is refused before it is sent.
+    it("says “kein Stundenplan an diesem Wochentag” on such a row, and refuses a window added there before saving", async () => {
+      const lena = toPlan("lena", "Lena Fischer", WHOLE);
+      planning.getPlanningChildrenAction.mockResolvedValue({
+        ok: true,
+        data: {
+          children: [
+            {
+              ...lena,
+              // Wednesday: a Zuweisung from before, no lessons any more.
+              week: lena.week.map((d, wd) =>
+                wd === 2 ? { lessons: [], windows: WHOLE } : d,
+              ),
+            },
+          ],
+          withoutStundenplan: [],
+          later: [],
+        },
+      });
+      const { user, dialog } = await openDialog();
+      const wednesday = within(
+        dialog.getByRole("region", { name: "Mittwoch" }),
+      );
+      expect(
+        wednesday.getByText(/kein Stundenplan an diesem Wochentag/),
+      ).toHaveTextContent(
+        "Lena Fischer: kein Stundenplan an diesem Wochentag. Eine Zuweisung braucht einen Stundenplan.",
+      );
+      expect(
+        within(dialog.getByRole("region", { name: "Dienstag" })).getByText(
+          "Kein Stundenplan an diesem Wochentag: Kein Kind hat dann Unterricht.",
+        ),
+      ).toBeInTheDocument();
+
+      await user.click(wednesday.getByRole("checkbox", { name: "Ganzer Tag" }));
+      await user.click(save(dialog));
+      expect(dialog.getByRole("alert")).toHaveTextContent(
+        "Lena Fischer, Mittwoch: Kein Stundenplan an diesem Wochentag. Eine Zuweisung braucht einen Stundenplan.",
+      );
+      // No "Stundenplan mit ändern?" for it: a Stundenplan comes first.
+      expect(wednesday.queryByRole("radio")).toBeNull();
+      expect(
+        planning.saveSchoolAssistantWeeklyPlanAction,
+      ).not.toHaveBeenCalled();
+
+      // Removing it is saved.
+      await user.click(
+        wednesday.getByRole("button", { name: "Mittwoch: Einsatz entfernen" }),
+      );
+      await user.click(save(dialog));
+      await waitFor(() =>
+        expect(
+          planning.saveSchoolAssistantWeeklyPlanAction,
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            changes: [{ childId: "lena", weekday: 2, blocks: [] }],
+          }),
+        ),
       );
     });
 

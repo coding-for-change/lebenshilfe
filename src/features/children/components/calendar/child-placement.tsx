@@ -13,6 +13,7 @@ import {
   type Placing,
 } from "./placing";
 import type { SchoolAssistantOption } from "./school-assistant-combobox";
+import { NEEDS_STUNDENPLAN, noStundenplanOnDay } from "../../schemas";
 
 /**
  * Whether a day offers nothing to tap while placing: no section of its
@@ -30,14 +31,19 @@ export function nothingToTap(
 }
 
 /**
- * The banner of the child calendar while placing. On a day with nothing to
- * tap, a Zuweisung offers "Zeit eingeben" (decided 2026-12-24): the times
- * and the question about the Stundenplan, as in the card.
+ * The banner of the child calendar while placing. On a day without a
+ * Stundenplan block a Zuweisung has nothing to attach to: the banner says
+ * so and offers to add a block for the day or the weekly Stundenplan
+ * (decided by the developer 2026-12-24); the placing goes on, so the new
+ * block can be tapped. On a day with blocks but nothing to tap, a Zuweisung
+ * offers "Zeit eingeben" (decided 2026-12-24): the times and the question
+ * about the Stundenplan, as in the card.
  */
 export function ChildPlacementBanner({
   placing,
   sections,
   unplaced,
+  noStundenplan,
   childId,
   childName,
   lessons,
@@ -45,12 +51,20 @@ export function ChildPlacementBanner({
   weeklyAssignments,
   schoolAssistantOptions,
   childSick,
+  onAddDaySchedule,
+  onOpenWeeklyPlan,
   onChanged,
 }: {
   placing: Placing;
   /** The sections of the placing day's blocks. */
   sections: BlockSection[];
   unplaced: Unplaced;
+  /** The placing day has no Stundenplan block. */
+  noStundenplan: boolean;
+  /** "Stundenplan für diesen Tag anlegen": a block of that date only. */
+  onAddDaySchedule: () => void;
+  /** "Wochenstundenplan". */
+  onOpenWeeklyPlan: () => void;
   childId: string;
   childName: string;
   lessons: FormLessons;
@@ -62,8 +76,14 @@ export function ChildPlacementBanner({
 }) {
   const [typing, setTyping] = useState(false);
   const nothing = nothingToTap(placing, sections, unplaced);
-  const { text, hint } = bannerText(placing.kind, placing.person.name, nothing);
-  const canType = placing.kind === "assignment" && nothing;
+  const needsStundenplan = placing.kind === "assignment" && noStundenplan;
+  const { text, hint } = needsStundenplan
+    ? {
+        text: `Zuweisung für ${placing.person.name}: ${noStundenplanOnDay(childName)}`,
+        hint: NEEDS_STUNDENPLAN,
+      }
+    : bannerText(placing.kind, placing.person.name, nothing);
+  const canType = placing.kind === "assignment" && nothing && !noStundenplan;
   return (
     <div className="flex flex-col gap-2">
       <PlacementBanner
@@ -71,7 +91,28 @@ export function ChildPlacementBanner({
         hint={hint}
         onCancel={placing.onDone}
         action={
-          canType && !typing ? (
+          needsStundenplan ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                data-banner-action
+                aria-describedby={PLACING_INSTRUCTION_ID}
+                onClick={onAddDaySchedule}
+              >
+                Stundenplan für diesen Tag anlegen
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-describedby={PLACING_INSTRUCTION_ID}
+                onClick={onOpenWeeklyPlan}
+              >
+                Wochenstundenplan
+              </Button>
+            </>
+          ) : canType && !typing ? (
             <Button
               type="button"
               size="sm"

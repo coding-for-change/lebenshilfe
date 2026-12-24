@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DetailSheet } from "@/components/detail-sheet";
@@ -66,15 +66,22 @@ export function PoolDetailSheet({
   const [saving, setSaving] = useState(false);
   const [confirmMovesOpen, setConfirmMovesOpen] = useState(false);
 
-  useEffect(() => {
-    if (!pool) return;
-    setTab("general");
-    setName(pool.name);
-    setSchoolId(pool.school.id);
-    setKostentraegerId(pool.costBearer.id);
-    setChildIds(pool.children.map((c) => c.id));
-    setAssistantIds(pool.assistants.map((a) => a.id));
-  }, [pool]);
+  // The form starts from the pool's saved values whenever the sheet gets a
+  // pool: a pool opened (also the same one again, as closing sets it to null),
+  // or the page's data loaded again. Adjusted while rendering, when `pool`
+  // changes (React's pattern for adjusting state when a prop changes).
+  const [shownPool, setShownPool] = useState<SerializedPool | null>(null);
+  if (shownPool !== pool) {
+    setShownPool(pool);
+    if (pool) {
+      setTab("general");
+      setName(pool.name);
+      setSchoolId(pool.school.id);
+      setKostentraegerId(pool.costBearer.id);
+      setChildIds(pool.children.map((c) => c.id));
+      setAssistantIds(pool.assistants.map((a) => a.id));
+    }
+  }
 
   const sameSet = (a: string[], b: string[]) =>
     a.length === b.length && a.every((x) => b.includes(x));

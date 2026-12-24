@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // A device set to New York time. Set before the table loads, as the date
@@ -9,7 +10,7 @@ vi.hoisted(() => {
 
 const { WorkshopsTable } = await import("./workshops-table");
 
-// The Server Actions behind the table's buttons; these tests never click.
+// The Server Actions behind the table's buttons; these tests never save.
 vi.mock("../actions", () => ({
   createWorkshopAction: vi.fn(),
   updateWorkshopAction: vi.fn(),
@@ -54,5 +55,47 @@ describe("WorkshopsTable on a device set to New York time", () => {
 
     expect(screen.getAllByText(/01\.12\.2026/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/30\.11\.2026/)).not.toBeInTheDocument();
+  });
+});
+
+// The dialog is mounted anew each time it opens (#538): nothing typed in an
+// earlier opening stays, and neither does its error.
+describe("WorkshopsTable: the new-workshop dialog", () => {
+  async function openDialog(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(
+      screen.getAllByRole("button", { name: "Neuen Workshop anlegen" })[0],
+    );
+    return screen.getByRole("dialog");
+  }
+
+  it("starts empty each time it opens", async () => {
+    const user = userEvent.setup();
+    render(<WorkshopsTable workshops={[]} />);
+
+    let dialog = await openDialog(user);
+    await user.type(within(dialog).getByLabelText("Name"), "Erste Hilfe");
+    await user.type(
+      within(dialog).getByLabelText(/^Beschreibung/),
+      "Grundkurs",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Abbrechen" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    dialog = await openDialog(user);
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("");
+    expect(within(dialog).getByLabelText(/^Beschreibung/)).toHaveValue("");
+  });
+
+  it("opens again without the error of the last opening", async () => {
+    const user = userEvent.setup();
+    render(<WorkshopsTable workshops={[]} />);
+
+    let dialog = await openDialog(user);
+    await user.click(within(dialog).getByRole("button", { name: "Anlegen" }));
+    expect(within(dialog).getByText("Name fehlt.")).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    dialog = await openDialog(user);
+    expect(within(dialog).queryByText("Name fehlt.")).toBeNull();
   });
 });

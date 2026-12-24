@@ -551,9 +551,11 @@ export function VertretungForm({
   /** An entry was deleted. */
   onChanged: () => void;
 }) {
-  const [substituteProfileId, setSubstituteProfileId] = useState(
-    vertretung.substituteProfileId,
-  );
+  // The substitute the admin picked since opening the form, "" for an emptied
+  // field. Until they pick one, the field shows the saved substitute, also
+  // one the calendar loaded since (the form mounts on each opening).
+  const [picked, setPicked] = useState<string | null>(null);
+  const substituteProfileId = picked ?? vertretung.substituteProfileId;
   const own =
     vertretung.startTime && vertretung.endTime
       ? { start: vertretung.startTime, end: vertretung.endTime }
@@ -627,7 +629,7 @@ export function VertretungForm({
             (o) => o.id !== vertretung.replacedProfileId,
           )}
           value={substituteProfileId}
-          onChange={(id) => setSubstituteProfileId(id ?? "")}
+          onChange={(id) => setPicked(id ?? "")}
           placeholder="Wer vertritt?"
         />
       </div>

@@ -157,30 +157,34 @@ function renderDay(
         end: b.endTime,
       }))
     : null;
-  const unplaced: Unplaced = data.unplaced ?? {
-    assignments: (data.assignments ?? []).map((a) => ({
-      ...a,
-      reason: "außerhalb des Stundenplans",
-    })),
-    vertretungen: (data.vertretungen ?? []).map((v) => ({
-      ...v,
-      reason: "kein Stundenplan",
-      empty: false,
-    })),
-  };
-  const day = (absence: SerializedAbsence | null) => (
+  const unplacedOf = (vertretungen: SerializedVertretung[]): Unplaced =>
+    data.unplaced ?? {
+      assignments: (data.assignments ?? []).map((a) => ({
+        ...a,
+        reason: "außerhalb des Stundenplans",
+      })),
+      vertretungen: vertretungen.map((v) => ({
+        ...v,
+        reason: "kein Stundenplan",
+        empty: false,
+      })),
+    };
+  const day = (
+    absence: SerializedAbsence | null,
+    vertretungen: SerializedVertretung[] = data.vertretungen ?? [],
+  ) => (
     <DayQuickAddSection
       isoDate={DATE}
       childId={CHILD_ID}
       childName="Testkind Eins"
       lessons={data.lessons ?? { day: lessons, weekly: lessons }}
-      unplaced={unplaced}
+      unplaced={unplacedOf(vertretungen)}
       entries={[]}
       assignments={data.assignments ?? []}
       weeklyAssignments={data.weeklyAssignments ?? data.assignments ?? []}
       hasPlan={hasPlan}
       absence={absence}
-      vertretungen={data.vertretungen ?? []}
+      vertretungen={vertretungen}
       daySchedules={data.daySchedules ?? []}
       sickUserIds={data.sickUserIds}
       schoolAssistantOptions={data.schoolAssistantOptions ?? SCHOOL_ASSISTANTS}
@@ -190,7 +194,10 @@ function renderDay(
   const { rerender } = render(day(data.absence ?? null));
   /** The calendar after it loaded the day again, with this sick day. */
   const reload = (absence: SerializedAbsence | null) => rerender(day(absence));
-  return { user, onChanged, reload };
+  /** The calendar after it loaded the day again, with these Vertretungen. */
+  const reloadVertretungen = (vertretungen: SerializedVertretung[]) =>
+    rerender(day(data.absence ?? null, vertretungen));
+  return { user, onChanged, reload, reloadVertretungen };
 }
 
 /** Opens the "+" menu and picks a kind of entry. */
@@ -1342,6 +1349,68 @@ describe("DayQuickAddSection", () => {
       );
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
       expect(toast.success).toHaveBeenCalledWith("Vertretung aktualisiert.");
+    });
+
+    // Each opening of the popover starts from the saved substitute (#538).
+    it("drops a substitute picked but not saved when the popover opens again", async () => {
+      const { user } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+
+      await user.click(vertretungChip("Testperson Eins", "08:00–12:00"));
+      await screen.findByText("Vertretung bearbeiten");
+      await pick(user, "Testperson Drei");
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Drei");
+      await user.keyboard("{Escape}");
+      expect(screen.queryByText("Vertretung bearbeiten")).toBeNull();
+
+      await user.click(vertretungChip("Testperson Eins", "08:00–12:00"));
+      await screen.findByText("Vertretung bearbeiten");
+
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Zwei");
+      expect(actions.updateVertretungAction).not.toHaveBeenCalled();
+    });
+
+    it("opens again without the error of the last opening", async () => {
+      const { user } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+
+      await user.click(vertretungChip("Testperson Eins", "08:00–12:00"));
+      await screen.findByText("Vertretung bearbeiten");
+      await pick(user, "Testperson Zwei");
+      await user.click(screen.getByRole("button", { name: "Speichern" }));
+      expect(screen.getByText("Bitte den Vertreter wählen.")).toBeVisible();
+      await user.keyboard("{Escape}");
+
+      await user.click(vertretungChip("Testperson Eins", "08:00–12:00"));
+      await screen.findByText("Vertretung bearbeiten");
+
+      expect(screen.queryByText("Bitte den Vertreter wählen.")).toBeNull();
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Zwei");
+    });
+
+    it("shows the substitute the calendar loaded since, also while the popover is open", async () => {
+      const { user, reloadVertretungen } = renderDay({
+        vertretungen: [vertretungBlock("08:00", "12:00")],
+      });
+      const byDrei = {
+        ...vertretungBlock("08:00", "12:00"),
+        substituteProfileId: "profile-3",
+        substituteUserName: "Testperson Drei",
+      };
+
+      reloadVertretungen([byDrei]);
+      await user.click(
+        screen.getByRole("button", {
+          name: /^Vertretung: Testperson Drei vertritt Testperson Eins/,
+        }),
+      );
+      await screen.findByText("Vertretung bearbeiten");
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Drei");
+
+      reloadVertretungen([vertretungBlock("08:00", "12:00")]);
+      expect(screen.getByRole("combobox")).toHaveTextContent("Testperson Zwei");
     });
 
     it("keeps the Vertretung's popover open with the server's refusal", async () => {

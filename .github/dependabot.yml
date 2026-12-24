@@ -23,14 +23,12 @@ updates:
         update-types:
           - "minor"
           - "patch"
-        # Two known breakers get separate PRs, so they stay visible without
-        # blocking the rest of the group: eslint-config-next 16.5 brings
-        # react-hooks lint findings to fix first (#538), and pino 10.4 breaks
-        # `next build` with LOG_PRETTY=true (#539). Drop each pattern once its
-        # issue is fixed. Major updates (such as TypeScript 7, #571) are not in
-        # this group and always come as their own PRs.
+        # A known breaker gets a separate PR, so it stays visible without
+        # blocking the rest of the group: pino 10.4 breaks `next build` with
+        # LOG_PRETTY=true (#539). Drop its pattern once its issue is fixed.
+        # Major updates (such as TypeScript 7, #571) are not in this group and
+        # always come as their own PRs.
         exclude-patterns:
-          - "eslint-config-next"
           - "pino"
 
   # The Mintlify docs preview CLI (docs/package.json). It has a lockfile of its

@@ -6,6 +6,10 @@ import { randomUUID } from "crypto";
 import { UserError } from "@/lib/action-result";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 
+/** The confirmation of the backup codes, for an account without 2FA. */
+export const TWO_FACTOR_NOT_SET_UP =
+  "Die Zwei-Faktor-Authentifizierung ist für Ihr Konto noch nicht eingerichtet.";
+
 export async function getUserByEmail(email: string) {
   return prisma.user.findUnique({ where: { email } });
 }
@@ -93,7 +97,12 @@ export async function resetUserTwoFactor(id: string, actor: AuditActor) {
       throw new UserError("Benutzer nicht gefunden.");
     }
     const { count } = await tx.twoFactor.deleteMany({ where: { userId: id } });
-    await tx.user.update({ where: { id }, data: { twoFactorEnabled: false } });
+    // The backup codes went with the enrollment, and so does the
+    // confirmation that they were saved: the next set-up asks for it again.
+    await tx.user.update({
+      where: { id },
+      data: { twoFactorEnabled: false, twoFactorBackupCodesConfirmedAt: null },
+    });
     await recordAudit(tx, {
       actor,
       action: "TWO_FACTOR_RESET",
@@ -123,6 +132,43 @@ export async function clearUnverifiedTwoFactor(id: string) {
   });
   if (!user || user.twoFactorEnabled) return;
   await prisma.twoFactor.deleteMany({ where: { userId: id } });
+}
+
+// The user confirms in the 2FA set-up that they saved their backup codes:
+// only then is the set-up finished (decided 2026-12-23). Only for an account
+// with 2FA set up; a second confirmation changes nothing and records nothing.
+// The record says that it happened, never the codes.
+export async function confirmTwoFactorBackupCodes(
+  id: string,
+  actor: AuditActor,
+) {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.user.updateMany({
+      where: {
+        id,
+        twoFactorEnabled: true,
+        twoFactorBackupCodesConfirmedAt: null,
+      },
+      data: { twoFactorBackupCodesConfirmedAt: new Date() },
+    });
+    if (count === 0) {
+      const user = await tx.user.findUnique({
+        where: { id },
+        select: { twoFactorEnabled: true },
+      });
+      if (!user?.twoFactorEnabled) {
+        throw new UserError(TWO_FACTOR_NOT_SET_UP);
+      }
+      return;
+    }
+    await recordAudit(tx, {
+      actor,
+      action: "TWO_FACTOR_BACKUP_CODES_CONFIRMED",
+      objectType: "User",
+      objectId: id,
+      subjectUserId: id,
+    });
+  });
 }
 
 // Lifts a temporary 2FA lockout (better-auth's accountLockout) without deleting
@@ -193,6 +239,7 @@ export async function findAccountForDataExport(userId: string) {
       role: true,
       emailVerified: true,
       twoFactorEnabled: true,
+      twoFactorBackupCodesConfirmedAt: true,
       banned: true,
       banReason: true,
       banExpires: true,

@@ -49,6 +49,12 @@ model User {
   banReason                  String?
   banExpires                 DateTime?
   twoFactorEnabled           Boolean                    @default(false)
+  // When the user confirmed in the 2FA set-up that they saved their backup
+  // codes. The set-up counts as finished only then: until it is set, the
+  // set-up page shows the same codes again, and requireAdmin()/requireOwner()
+  // send the user there. Cleared whenever the codes are replaced or removed
+  // (src/lib/auth.ts, resetUserTwoFactor).
+  twoFactorBackupCodesConfirmedAt DateTime?
   sessions                   Session[]
   accounts                   Account[]
   twoFactors                 TwoFactor[]

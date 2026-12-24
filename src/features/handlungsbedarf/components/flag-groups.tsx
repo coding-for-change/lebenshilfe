@@ -47,6 +47,12 @@ function GroupHeading({ children }: { children: ReactNode }) {
  * The items of a section, today's and upcoming ones above the past ones.
  * Without past items it is the plain list, as before the page showed past
  * days; with them, each group gets a heading with its count.
+ *
+ * Both ways it is the same tree, the headings left out without past items:
+ * when the page loads its data again and the first past item comes in (or
+ * the last goes), today's rows stay as they are, with an open "Vertretung
+ * eintragen" and its pick (DECISIONS.md, "A refresh never costs typed
+ * input").
  */
 export function FlagGroups<T>({
   current,
@@ -57,19 +63,23 @@ export function FlagGroups<T>({
   past: T[];
   renderList: (items: T[]) => ReactNode;
 }) {
-  if (past.length === 0) return <>{renderList(current)}</>;
+  const grouped = past.length > 0;
   return (
     <>
-      {current.length > 0 ? (
-        <div className="border-b">
-          <GroupHeading>Heute und demnächst ({current.length})</GroupHeading>
+      {current.length > 0 || !grouped ? (
+        <div className={grouped ? "border-b" : undefined}>
+          {grouped ? (
+            <GroupHeading>Heute und demnächst ({current.length})</GroupHeading>
+          ) : null}
           {renderList(current)}
         </div>
       ) : null}
-      <div>
-        <GroupHeading>Vergangene Tage ({past.length})</GroupHeading>
-        {renderList(past)}
-      </div>
+      {grouped ? (
+        <div>
+          <GroupHeading>Vergangene Tage ({past.length})</GroupHeading>
+          {renderList(past)}
+        </div>
+      ) : null}
     </>
   );
 }

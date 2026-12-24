@@ -1,0 +1,46 @@
+# The weekly run of the image check: every Monday on main, and by hand. It
+# runs the composite action that ci.yml's "Docker Image Build" job runs on
+# every pull request and push to main (.github/actions/image-check), so it
+# checks exactly what that job checks, and also the end of life of Node.js
+# and the database. Here a finding past its deadline fails the run, which a
+# push to main only reports, so that findings and their deadlines show up in
+# weeks without a pull request. A workflow of its own, so that the frozen
+# `on:` of ci.yml stays as it is and the weekly run starts no tests.
+#
+# See "The container image is scanned on every pull request and every week"
+# in docs-internal/DECISIONS.md, and "The container image" in
+# docs-internal/ARCHITECTURE.md.
+name: Image
+
+on:
+  schedule:
+    # Mondays at 05:23 UTC. GitHub mails a failed scheduled run to whoever
+    # last changed this line.
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+# Reads the repository and nothing else. Trivy and the scripts read only
+# public sources: the image registries, Trivy's vulnerability database and
+# endoflife.date. No results are uploaded.
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build, start and scan the image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # For the check scripts that the action runs. The Node of production,
+      # as every job of ci.yml (scripts/check-runtime-versions.mjs).
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Build, start and scan the image
+        uses: ./.github/actions/image-check

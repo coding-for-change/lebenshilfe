@@ -30,6 +30,7 @@ import {
 import type { ChildAbsentWorkBookedFlag, ProblemFlag } from "../schemas";
 import { formatDay, formatDayWithWeekday } from "./flag-dates";
 import { FlagGroups, splitByToday } from "./flag-groups";
+import { withFlagKeys } from "./flag-key";
 
 /**
  * Krankheit-related subset of ProblemFlag — all four kinds carry a `date` and a
@@ -70,9 +71,9 @@ export function SickFlagsList({ flags, schoolAssistantOptions, today }: Props) {
       past={past}
       renderList={(items) => (
         <ul className="divide-y">
-          {items.map((flag, i) => (
+          {withFlagKeys(items).map(({ flag, key }) => (
             <li
-              key={`${flag.kind}-${i}`}
+              key={key}
               className="p-3 sm:p-4"
             >
               <FlagRow
@@ -258,6 +259,8 @@ function QuickAction({
     return (
       <VertretungQuickAction
         title="Vertretung eintragen"
+        childName={flag.childName}
+        date={flag.date}
         hint={
           open
             ? `Für die noch offene Zeit von ${flag.sbName}: ${open
@@ -291,6 +294,8 @@ function QuickAction({
     return (
       <VertretungQuickAction
         title="Vertretung ändern"
+        childName={flag.childName}
+        date={flag.date}
         hint={`Statt ${flag.substituteName} für ${flag.replacedName}.`}
         success="Vertretung geändert."
         schoolAssistantOptions={schoolAssistantOptions.filter(
@@ -318,12 +323,16 @@ function VertretungQuickAction({
   title,
   hint,
   success,
+  childName,
+  date,
   schoolAssistantOptions,
   save,
 }: {
   title: string;
   hint: string;
   success: string;
+  childName: string;
+  date: string;
   schoolAssistantOptions: SchoolAssistantOption[];
   save: (substituteProfileId: string) => Promise<unknown>;
 }) {
@@ -370,7 +379,14 @@ function VertretungQuickAction({
         className="w-72 p-3"
       >
         <div className="flex flex-col gap-2 text-sm">
-          <div className="text-xs font-medium">{title}</div>
+          <div>
+            <div className="text-xs font-medium">{title}</div>
+            {/* Whom and which day "Anlegen" books, as the row may have moved
+                when the page loaded its data again. */}
+            <div className="text-xs text-muted-foreground">
+              {childName}, {formatDayWithWeekday(date)}
+            </div>
+          </div>
           <div className="flex flex-col gap-1">
             <Label className="text-xs text-muted-foreground">Vertreter</Label>
             <SchoolAssistantCombobox

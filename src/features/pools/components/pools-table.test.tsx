@@ -618,3 +618,98 @@ describe("PoolsTable: deleting a pool", () => {
     ).toBeInTheDocument();
   });
 });
+
+// Each opening of a form starts afresh (#538): the new-pool wizard is mounted
+// anew, and the details take the pool's saved values whenever they get a pool.
+describe("PoolsTable: each opening starts afresh", () => {
+  const row = (name: string) =>
+    screen.getByRole("row", { name: new RegExp(name) });
+
+  async function openDetails(
+    user: ReturnType<typeof userEvent.setup>,
+    name: string,
+  ) {
+    await user.click(within(row(name)).getByText(name));
+    return screen.getByRole("dialog");
+  }
+
+  it("opens the new-pool wizard empty, on its first step", async () => {
+    const { user } = renderPoolsPage();
+    const wizard = await startNewPool(user);
+    expect(
+      within(wizard).getByRole("button", { name: "Zurück" }),
+    ).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getAllByRole("button", { name: "Neuen Pool anlegen" })[0],
+    );
+
+    const again = screen.getByRole("dialog");
+    expect(within(again).getByLabelText("Name")).toHaveValue("");
+    expect(
+      within(again).getByRole("combobox", { name: "Schule" }),
+    ).not.toHaveTextContent(PARK.name);
+    expect(
+      within(again).getByRole("button", { name: "Abbrechen" }),
+    ).toBeVisible();
+  });
+
+  it("shows each pool's saved values, and drops what was not saved when it opens again", async () => {
+    const nordWithAnna = { ...NORD, assistants: [anna], assistantCount: 1 };
+    const { user } = renderPoolsPage({ data: [nordWithAnna, SUED] });
+
+    let sheet = await openDetails(user, "Pool Nord");
+    const name = within(sheet).getByLabelText("Name");
+    expect(name).toHaveValue("Pool Nord");
+    expect(within(sheet).getByText("Anna Schulz")).toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, "Pool Nordost");
+    await addChild(user, sheet, "Tom Weber");
+    await user.click(
+      within(sheet).getByRole("button", { name: "Schulbegleiter" }),
+    );
+    await user.click(await screen.findByRole("option", { name: /Jan Vogel/ }));
+    expect(within(sheet).getByText("Jan Vogel")).toBeInTheDocument();
+    expect(
+      within(sheet).getByRole("button", { name: "Speichern" }),
+    ).toBeEnabled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    sheet = await openDetails(user, "Pool Süd");
+    expect(within(sheet).getByLabelText("Name")).toHaveValue("Pool Süd");
+    expect(within(sheet).getByText("Ben Adler")).toBeInTheDocument();
+    expect(within(sheet).queryByText("Tom Weber")).toBeNull();
+    expect(within(sheet).queryByText("Anna Schulz")).toBeNull();
+    expect(within(sheet).queryByText("Jan Vogel")).toBeNull();
+    await user.keyboard("{Escape}");
+
+    sheet = await openDetails(user, "Pool Nord");
+    expect(within(sheet).getByLabelText("Name")).toHaveValue("Pool Nord");
+    expect(within(sheet).queryByText("Tom Weber")).toBeNull();
+    expect(within(sheet).getByText("Anna Schulz")).toBeInTheDocument();
+    expect(within(sheet).queryByText("Jan Vogel")).toBeNull();
+    expect(
+      within(sheet).getByRole("button", { name: "Speichern" }),
+    ).toBeDisabled();
+  });
+
+  it("opens on Allgemein again after the admin looked at the export", async () => {
+    const { user } = renderPoolsPage();
+
+    let sheet = await openDetails(user, "Pool Nord");
+    await user.click(within(sheet).getByRole("tab", { name: "Export" }));
+    expect(within(sheet).getByRole("tab", { name: "Export" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await user.keyboard("{Escape}");
+
+    sheet = await openDetails(user, "Pool Nord");
+    expect(
+      within(sheet).getByRole("tab", { name: "Allgemein" }),
+    ).toHaveAttribute("aria-selected", "true");
+  });
+});

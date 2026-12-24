@@ -484,22 +484,30 @@ function awaitingAsShown(userId: string, entries: ShownEntry[]) {
 }
 
 /**
- * How many of `entries` still await the user's confirmation as they were
- * shown.
+ * Every entry awaiting the user's confirmation, with its id and `updatedAt`
+ * (its version, src/lib/entry-version.ts): what the confirmation compares
+ * with the list the dialog showed (getEntriesAwaitingConfirmation).
  */
-export async function countEntriesAwaitingConfirmation(
-  userId: string,
-  entries: ShownEntry[],
-) {
-  return prisma.event.count({ where: awaitingAsShown(userId, entries) });
+export async function listEntryVersionsAwaitingConfirmation(userId: string) {
+  return prisma.event.findMany({
+    where: { userId, ...AWAITING_CONFIRMATION },
+    select: { id: true, updatedAt: true },
+  });
 }
 
 /**
- * Signs `entries` with `signatureKey` only if every one of them still awaits
- * the user's confirmation as it was shown (#491). The rows are claimed on
- * their version in the write itself, so the write sees a change that
- * committed before it; if one changed, nothing is signed and it refuses
- * (CONFIRMATION_OUTDATED).
+ * Signs `entries` with `signatureKey` only if they are still exactly the
+ * entries awaiting the user's confirmation, as they were shown (#491): every
+ * one of them in its version, and no other. Otherwise nothing is signed and
+ * it refuses (CONFIRMATION_OUTDATED).
+ *
+ * The rows are claimed on their version in the write itself, so an entry
+ * changed, deleted or confirmed before the write is not claimed, and it
+ * refuses. The count after the write sees every entry awaiting confirmation
+ * that was saved before the count; such an entry was not shown, and it
+ * refuses. An entry saved in the instant between the count and the commit is
+ * not seen: the entries shown are signed, and the new one keeps waiting for
+ * its own confirmation. Either way, nothing that was not shown is signed.
  */
 export async function signWorkEvents(
   userId: string,
@@ -513,6 +521,15 @@ export async function signWorkEvents(
       data: { signatureKey },
     });
     if (count !== entries.length) throw new UserError(CONFIRMATION_OUTDATED);
+    // Every entry shown is signed now; one still awaiting confirmation was
+    // not shown. A plain read: it sees what was saved before it, not an entry
+    // saved between it and the commit (see above).
+    if (
+      (await tx.event.count({ where: { userId, ...AWAITING_CONFIRMATION } })) >
+      0
+    ) {
+      throw new UserError(CONFIRMATION_OUTDATED);
+    }
     // The key is new for every confirmation, so exactly the rows this call
     // signed carry it. Recorded in the order of the list they were confirmed
     // from (getEntriesAwaitingConfirmation).

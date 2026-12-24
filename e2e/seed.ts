@@ -63,6 +63,9 @@ async function createUser(
       emailVerified: true,
       role,
       twoFactorEnabled,
+      // Set up 2FA counts as finished: the backup codes are confirmed as
+      // saved.
+      twoFactorBackupCodesConfirmedAt: twoFactorEnabled ? new Date() : null,
       accounts: {
         create: {
           id: randomUUID(),
@@ -201,6 +204,25 @@ export async function addAdminCorrection(
     { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
     entry.id,
     { version: entryVersion(entry), ...change },
+  );
+}
+
+/**
+ * The Hauptadmin's new entry for the seeded Schulbegleiter on `date`
+ * ("YYYY-MM-DD"), 14:00–15:00 after the school day, made by the app's own
+ * code (the facade behind "Eintrag" in the child's Historie): unsigned, it
+ * waits for the Schulbegleiter's confirmation.
+ */
+export async function addAdminEntry(seeded: Seeded, date: string) {
+  return ChildrenFacade.createWorkEventAsAdmin(
+    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
+    {
+      childId: seeded.child.id,
+      profileId: seeded.profile.id,
+      date,
+      startTime: "14:00",
+      endTime: "15:00",
+    },
   );
 }
 

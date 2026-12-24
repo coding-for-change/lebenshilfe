@@ -37,3 +37,24 @@ export const entryVersionSchema = z.iso.datetime({ precision: 3 });
 export function updatedAtOf(version: string): Date {
   return new Date(version);
 }
+
+/**
+ * Whether the stored entries (`stored`) are exactly the ones a dialog showed
+ * (`shown`), each in the version it showed: none added, none gone, none
+ * changed, in any order. The month's hand-over (#524) and "Änderungen
+ * bestätigen" sign only a list as it was shown, so a signature never covers
+ * an entry that came in or changed after it, for example while the page
+ * loaded its data again with the signature pad open.
+ */
+export function isExactlyAsShown(
+  stored: Array<{ id: string; updatedAt: Date }>,
+  shown: Array<{ id: string; version: string }>,
+): boolean {
+  if (stored.length !== shown.length) return false;
+  const shownVersions = new Map(
+    shown.map((entry) => [entry.id, updatedAtOf(entry.version).getTime()]),
+  );
+  return stored.every(
+    (entry) => shownVersions.get(entry.id) === entry.updatedAt.getTime(),
+  );
+}

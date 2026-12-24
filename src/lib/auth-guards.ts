@@ -28,10 +28,16 @@ export async function hasPendingTwoFactor() {
 // Admin/owner accounts guard special-category data, so a second factor is
 // mandatory. better-auth issues a full session to accounts that haven't enrolled
 // yet (it only gates login once 2FA exists), so first-time enrollment is forced
-// here as well as in the app-wide gate (src/proxy.ts). This stays server-side
-// because Next.js proxy must not be the sole authz for Server Actions.
-function requireTwoFactorEnrolled(user: { twoFactorEnabled?: boolean | null }) {
-  if (!user.twoFactorEnabled) {
+// here. This stays server-side because Next.js proxy must not be the sole
+// authz for Server Actions (src/proxy.ts sets no such gate). The set-up counts
+// as finished only once the user confirmed that they saved the backup codes
+// (twoFactorBackupCodesConfirmedAt): until then the set-up page shows them
+// again.
+function requireTwoFactorEnrolled(user: {
+  twoFactorEnabled?: boolean | null;
+  twoFactorBackupCodesConfirmedAt?: Date | null;
+}) {
+  if (!user.twoFactorEnabled || !user.twoFactorBackupCodesConfirmedAt) {
     redirect("/2fa/setup");
   }
 }

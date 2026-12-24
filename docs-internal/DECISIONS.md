@@ -813,6 +813,13 @@ Who may call which Server Action is listed in `scripts/action-guards.json` (sect
 - **Why:** One form throughout. The help, the emails and the legal texts already used "Sie"; about 50 app texts still used "du".
 - **Status:** Built in [#509].
 
+### Questions before deleting or rejecting use the app's own dialog, never the browser's box
+
+- **Date:** 2026-12-24 (decided by the developer)
+- **Decision:** Every question the app asks before a change, such as deleting, rejecting, restoring or taking back, opens the app's own dialog (`ConfirmDialog` in `src/components/confirm-dialog.tsx`): a short title, the question below it, "Abbrechen" and a button that names the action ("Löschen", "Ablehnen", "Wiederherstellen", "Zurücknehmen"), red for deleting, rejecting and taking back. The browser's `alert()`, `confirm()` and `prompt()` are not used. The eight questions that still used the browser's box kept their German text: in a child's Historie (delete, restore, take back a correction), "Arbeitszeit löschen" in Handlungsbedarf, a Schulbegleiter's sick days (delete, take back) and the Schulbegleiter's "Ablehnen" (day view and "Änderungen bestätigen"). A refused change shows its message as before; the question stays open, except after a refused "Ablehnen", which loads the page again and closes the question, as the correction may be gone. Lint refuses the browser's boxes in `src/` (`eslint.config.mjs`, proved by `tests/lint/native-dialogs.test.ts`).
+- **Why:** The browser's box speaks the browser's language (often "OK"/"Cancel" in English), looks different on every device and shows the app's host name; most questions already used the app's own dialog.
+- **Status:** Built on the branch `fix/confirm-dialog-everywhere` (pull request to follow).
+
 ### No `it.fails`: a bug's test ships with its fix
 
 - **Date:** 2026-12-19

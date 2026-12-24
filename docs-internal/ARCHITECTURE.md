@@ -166,6 +166,7 @@ The container healthcheck asks `GET /api/health` whether the app can reach its d
 - **Tests.** `*.test.*` files and the helpers in `tests/` may import any layer. App code may not import them.
 - **`server-only` (checked by `next build`, not by lint).** Facades, services and the server-side `src/lib` modules start with `import "server-only"`, so `next build` fails when browser code imports them, directly or through another module.
 - **Unknown files.** A file under `src/` outside every layer, or an `@/` import that does not resolve, fails lint.
+- **No browser boxes.** Code in `src/` asks in the app's own dialog, `ConfirmDialog` (`src/components/confirm-dialog.tsx`), never with the browser's `alert()`, `confirm()` or `prompt()`, as a global or on `window`, `globalThis` or `self` (`no-restricted-globals`, `no-restricted-properties`). A local function or variable of the same name is fine. `tests/lint/native-dialogs.test.ts` proves the rule.
 
 Open exceptions, allowed for now:
 

@@ -66,44 +66,54 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     Die Woche des Kindes. Jeder **Stundenplan-Block** ist der Rahmen eines Schultags. Darin
     hat jede Schulbegleitung ihren eigenen Abschnitt mit ihrem Namen, getrennt durch eine
     weiße Linie – so sehen Sie, wer wann beim Kind ist. Die Farben und Zeichen sind in beiden
-    Kalendern (Kind und Schulbegleitung) dieselben, die Legende steht über dem Kalender:
+    Kalendern (Kind und Schulbegleitung) dieselben. Die Legende über dem Kalender zeigt jedes
+    Zeichen so, wie es im Kalender aussieht. Die Zeichen sind gefüllte Kreise mit weißem
+    Symbol, damit sie auch auf gestreiften Flächen gut zu sehen sind:
 
     | Darstellung | Bedeutung |
     | --- | --- |
     | blau ausgefüllt | Stundenplan mit Eintrag (erfasst) |
     | blau/weiß gestreift | Stundenplan mit Zuweisung, noch offen |
-    | blau transparent mit **!**, „ohne Zuweisung“ | Zeit im Stundenplan, der niemand zugewiesen ist |
-    | **violett/weiß gestreift, −** | **Minusstunden**: Die Zeit ist vorbei, aber es gibt keinen Eintrag |
-    | **violett, +** | **Überstunden**: Eintrag ohne Stundenplan |
+    | blass blau mit blauem Kreis **!** | **ohne Zuweisung**: Zeit im Stundenplan, der niemand zugewiesen ist |
+    | gestrichelter Rand, blauer Kreis mit ↺ | Hier ist laut wöchentlicher Zuweisung normalerweise jemand eingeteilt, an diesem Tag nicht |
+    | **violett/weiß gestreift, violetter Kreis −** | **Minusstunden**: Jemand ist eingeteilt, die Zeit ist vorbei, aber es gibt keinen Eintrag |
+    | **violett, violetter Kreis +** | **Überstunden**: Eintrag ohne Stundenplan |
     | violett, „Indirekte Leistung“ | Indirekte Leistung außerhalb des Stundenplans – wie Überstunden, bis es eine Freigabe gibt |
-    | warmgrau mit Bett-Symbol | Die Schulbegleitung ist krank gemeldet |
-    | oranger Rand mit ⇆ | Vertretung |
+    | roter Kreis **!** an der Uhrzeit des Blocks | **Ohne eigenen Eintrag**: Eine eingeteilte Schulbegleitung hat für ihre Zeit nichts erfasst, die Zeit ist aber durch einen anderen Eintrag gefüllt |
+    | warmgrau, grauer Kreis mit Bett-Symbol | Die Schulbegleitung ist krank gemeldet |
+    | oranger Rand, oranger Kreis mit ⇆ | Vertretung |
     | gestrichelt und blass, **Wieder hinzufügen** | Teil des Wochenstundenplans, der an diesem Tag fehlt |
-    | Spalte grünlich, Palme, **Ferien** | Ferien – kein Einsatz geplant |
-    | Spalte rosa, Thermometer, **Kind krank** | Das Kind ist krank – kein Einsatz geplant |
+    | **Ferien** mit Palme, Spalte grünlich | Ferien – kein Einsatz geplant |
+    | **Kind krank** mit Thermometer, Spalte rosa | Das Kind ist krank – kein Einsatz geplant |
     | Spalte orange | Vertretung an diesem Tag |
 
     Kurz: **Blau ist der Plan, Violett eine Abweichung.** Jede Bedeutung hat außer der Farbe
-    ein Zeichen oder Symbol, sie ist also auch ohne Farbsehen erkennbar. Überstunden, die
-    direkt an einen Block anschließen (z. B. geplant 10–12 Uhr, erfasst 10–13 Uhr), gehören
-    zur selben Box. Ist die Zeit eines Blocks vorbei und etwas stimmt nicht, trägt er ein
-    rotes **!** – auch wenn der Block gefüllt ist, aber eine von mehreren Schulbegleitungen
-    für ihre Zeit keinen eigenen Eintrag hat. Auch ein Block mit Zeit ohne Zuweisung trägt das
-    rote **!** – ob vorbei oder noch bevorstehend.
+    ein Zeichen oder Symbol, sie ist also auch ohne Farbsehen erkennbar, und jede Stelle trägt
+    für eine Bedeutung nur ein Zeichen. Überstunden, die direkt an einen Block anschließen
+    (z. B. geplant 10–12 Uhr, erfasst 10–13 Uhr), gehören zur selben Box.
 
     Ist ein Abschnitt sehr kurz, steht dort nur das Kürzel (z. B. „LH“); passt ein Name nicht
-    ganz hinein, wird er gekürzt. Den vollen Namen zeigt der Hinweis beim Darüberfahren.
+    ganz hinein, wird er gekürzt. Ein Abschnitt **ohne Zuweisung** zeigt nur sein Zeichen.
+    Den vollen Text zeigt der Hinweis beim Darüberfahren, z. B. „ohne Zuweisung, 10:00–12:00“
+    oder „Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)“.
 
-    **Ein Klick auf einen Abschnitt** öffnet **Zuweisung bearbeiten** (siehe unten), mit den
-    Einträgen dieser Schulbegleitung an diesem Tag. **Ein Klick auf die Uhrzeit oben im
-    Block** zeigt den Stundenplan des Tages: wer wann eingeteilt ist (vertretene oder kranke
-    Schulbegleitungen durchgestrichen), was abweicht – **Ohne Eintrag von …** je
-    Schulbegleitung, **Nicht geplant** und **Ohne Zuweisung** mit Uhrzeiten – und alle
-    Einträge mit **Begründung** und ob die Schulbegleitung sie schon unterschrieben hat
-    („Unterschrieben" oder „Unterschrift ausstehend"). Eine indirekte Leistung (z. B. ein
-    Lehrergespräch) ist als solche gekennzeichnet, mit ihrem **Grund**; liegt sie in der
-    Zeit einer Zuweisung, zählt sie wie ein normaler Eintrag. An der Uhrzeit verschieben Sie
-    den Block auch.
+    **Ein Klick in einen Block**, egal wohin, öffnet die Übersicht des Blocks. Oben steht der
+    Block selbst: der Stundenplan (z. B. 08:00–12:30), wer wann da ist, was fehlt – **Ohne
+    Eintrag von …** je Schulbegleitung, violett mit **−**, bei einer Zeit, die heute noch
+    läuft, z. B. „10:00–10:59 (bis jetzt)“ – und **Stundenplan bearbeiten** sowie **Block an
+    diesem Tag entfernen**; an einem einzeln geänderten Tag auch **Wieder den
+    Wochenstundenplan verwenden**. Darunter hat jede Person eine Karte: Schulbegleitungen mit
+    **Zuweisung bearbeiten**, ihren Einträgen des Tages und **Löschen**, Vertretungen mit
+    **Vertretung bearbeiten**, Zeit ohne Zuweisung mit **Zuweisung anlegen**. Die Karte der
+    Person, in deren Abschnitt Sie geklickt haben, ist offen, die anderen sind zugeklappt.
+    Die Einträge stehen mit **Begründung** und ob die Schulbegleitung sie schon unterschrieben
+    hat („Unterschrieben" oder „Unterschrift ausstehend"). Eine indirekte Leistung (z. B.
+    ein Lehrergespräch) ist als solche gekennzeichnet, mit ihrem **Grund**; liegt sie in der
+    Zeit einer Zuweisung, zählt sie wie ein normaler Eintrag.
+
+    **Einen Block verschieben** Sie am Griff ⋮⋮ links neben der Uhrzeit oben im Block: Ziehen
+    verschiebt ihn, ein Klick (oder die Eingabetaste) öffnet die Zeiten. So verschieben Sie
+    ihn nicht aus Versehen, wenn Sie nur etwas nachsehen wollen.
 
     Wurde der Stundenplan später gekürzt (per Ziehen, mit **Block an diesem Tag entfernen**
     oder im Wochenstundenplan), reicht eine Zuweisung vielleicht über ihn hinaus. Im Block
@@ -144,13 +154,31 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     des Kindes ein: Zuweisen lässt sich eine Schulbegleitung nur, wenn das Kind zu dieser Zeit
     Unterricht hat.
 
-    **Anlegen:** Im Reiter **Kalender** öffnet das **+** unter einem Tag die Auswahl;
-    wählen Sie **Zuweisung**, die Schulbegleitung und – ohne **Ganzer Tag** – die Zeiten.
-    Ein Klick auf einen Abschnitt **ohne Zuweisung** legt eine Zuweisung genau für diese
-    Zeit an.
+    **Anlegen:** Im Reiter **Kalender** öffnet das **+** im Kopf eines Tages die Auswahl
+    **Zuweisung**, **Vertretung**, **Schulbegleiter krank** und **Kind krank**, jede mit
+    der Farbe und dem Zeichen aus der Legende. So legen Sie eine Zuweisung an:
+
+    1. **+** → **Zuweisung** → die Schulbegleitung wählen → **Weiter**.
+    2. Über dem Kalender erscheint ein Hinweis, z. B. „Zuweisung für Jonas Vogel: Tippen
+       Sie auf den Abschnitt im Stundenplan, für den sie gilt.“ Nur die Abschnitte dieses
+       Tages lassen sich jetzt antippen, Abschnitte **ohne Zuweisung** sind hervorgehoben;
+       der Rest des Kalenders ist gesperrt. **Abbrechen** oder Esc beendet das, ebenso ein
+       Wechsel der Woche.
+    3. Tippen Sie auf den Abschnitt. Es öffnet sich eine Karte mit der Zeit des Abschnitts
+       (änderbar), **Nur dieser Tag** oder **Ab diesem Datum** und **Anlegen**.
+
+    Tippen Sie auf den Abschnitt einer anderen Schulbegleitung, fragt die Karte, was mit
+    ihr geschieht: **Lea Hoffmann ersetzen** (vorausgewählt) entfernt oder kürzt ihre
+    Zuweisung für diese Zeit, für den Tag oder ab dem Datum, das Sie wählen – etwa „Jonas
+    übernimmt ab 01.02. Leas Montagvormittag“. **Zusätzlich zu Lea Hoffmann** plant beide
+    zur selben Zeit; das erscheint unter Handlungsbedarf. Hat der Tag keinen Stundenplan,
+    gibt es nichts anzutippen: Der Hinweis bietet dann **Zeit eingeben** an. Auch ein Klick
+    in einen Abschnitt **ohne Zuweisung** bietet **Zuweisung anlegen** für genau diese Zeit
+    an.
 
     **Bearbeiten oder entfernen:** Klicken Sie im Block auf den Abschnitt der
-    Schulbegleitung. **Zuweisung bearbeiten** zeigt die Zeit (oder **Ganzer Tag**),
+    Schulbegleitung; in der Übersicht des Blocks ist ihre Karte offen.
+    **Zuweisung bearbeiten** zeigt die Zeit (oder **Ganzer Tag**),
     **Entfernen** und darunter die **Einträge an diesem Tag** dieser Schulbegleitung beim
     Kind. **Löschen** bei einem Eintrag löscht ihn wie in der Historie: Er wird nicht mehr
     abgerechnet und lässt sich in der Historie wiederherstellen; vorher fragt die App nach.
@@ -229,7 +257,7 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
     gestrichelt; **Wieder hinzufügen** darin bringt für diesen Tag genau die fehlende Zeit
     zurück und speichert sofort – auch wenn Sie alle Blöcke entfernt haben und das Kind an
     diesem Tag keinen Unterricht hat. Andere Änderungen des Tages bleiben. Den ganzen Tag
-    setzen Sie über den Klick auf die Uhrzeit eines Blocks zurück:
+    setzen Sie in der Übersicht eines Blocks zurück:
     **Wieder den Wochenstundenplan verwenden** – alle Änderungen am Stundenplan dieses Tages
     gehen dann verloren. An Ferientagen und Tagen,
     an denen das Kind
@@ -246,24 +274,46 @@ zu öffnen. Sie ist in drei Reiter gegliedert:
   </Accordion>
   <Accordion title="Vertretungen">
     Eine Vertretung ersetzt an einem Tag **eine** Schulbegleitung, meist weil sie krank ist.
-    Im Reiter **Kalender** öffnet das **+** unter dem Tag die Auswahl; wählen Sie
-    **Vertretung**, dann, **wer vertreten wird** (krank gemeldete sind markiert und stehen
-    vorne), und **wer vertritt**. **Die ganze Zeit** übernimmt alle Zeiten der vertretenen
-    Schulbegleitung innerhalb des Stundenplans – das Fenster zeigt sie vorab. Liegt die
-    Zuweisung an diesem Tag außerhalb des Stundenplans, gibt es nichts zu vertreten.
+    Ihre Zuweisung bleibt dabei bestehen. So legen Sie eine Vertretung im Reiter
+    **Kalender** an:
 
-    **Nur einen Teil vertreten:** Entfernen Sie den Haken bei **Die ganze Zeit** und geben Sie
-    **Von** und **Bis** an. Die vertretene Schulbegleitung ist dann für den Rest weiter
-    eingeplant. So können sich auch zwei Personen einen Tag teilen: eine von 08:00 bis 10:00,
-    die andere von 10:00 bis 12:00. Für dieselbe Zeit gibt es nur eine Vertretung.
+    1. **+** im Kopf des Tages → **Vertretung** → **Wer springt ein?** wählen →
+       **Weiter**. Die Liste nennt zuerst, wer zu dieser Zeit **frei** ist, dann, wer
+       **schon eingeplant** ist, mit dem Hinweis wo, z. B. „hat 08:00–10:00 bei Ida Winter“.
+       Ganz unten stehen unter **Krank gemeldet** alle, die an diesem Tag selbst krank
+       gemeldet sind; sie sind ausgegraut und lassen sich nicht wählen.
+    2. Der Hinweis über dem Kalender sagt z. B. „Vertretung durch Mira Albers: Tippen Sie
+       auf den Abschnitt der Person, die ausfällt.“ Die Abschnitte der Schulbegleitungen
+       des Tages lassen sich antippen, die von kranken sind hervorgehoben. Zeit **ohne
+       Zuweisung** lässt sich hier nicht antippen: Dafür legen Sie eine Zuweisung an.
+    3. Tippen Sie auf den Abschnitt. Die Karte nennt, wer wen vertritt, z. B. „Mira Albers
+       vertritt Lea Hoffmann · 08:00–10:00“; **Anlegen** speichert.
 
-    Wer schon ganz vertreten wird, ist ausgegraut. Im Block hat die Vertretung ihren eigenen
-    Abschnitt mit orangem Rand und dem Zeichen ⇆, an der Stelle der vertretenen Person. Ein
-    Klick darauf öffnet **Vertretung bearbeiten**: Sie sehen, wen sie vertritt, und ändern
-    die vertretende Person und die Zeit oder löschen sie mit **Vertretung löschen** – vorher
-    fragt die App nach („Vertretung löschen?“). Darunter stehen unter **Einträge an diesem
-    Tag** die Einträge der vertretenden Person, jeder mit eigenem **Löschen**. Ist die
-    vertretende Person selbst krank gemeldet, ist ihr Abschnitt warmgrau.
+    Schneller geht es aus dem Block: Klicken Sie auf den Abschnitt der Schulbegleitung, die
+    ausfällt; in ihrer Karte steht **Vertretung eintragen** (bei einer kranken
+    hervorgehoben). Dann ist schon klar, wer ausfällt, und die Karte fragt nur noch **Wer
+    springt ein?**, mit derselben Liste. Dieselbe Karte öffnet
+    **Vertretung eintragen** im [Handlungsbedarf](/admin/handlungsbedarf).
+
+    In der Karte steht **Wer fällt aus?** als eine Zeile, z. B. „Lea Hoffmann (krank) ·
+    08:00–12:30“, mit **ändern**, wenn auch eine andere Person gemeint sein könnte. **Die
+    ganze Zeit von …** übernimmt alle Zeiten der ausfallenden Schulbegleitung innerhalb des
+    Stundenplans. Ist davon schon ein Teil vertreten, gilt die Vertretung nur für die Zeit,
+    die noch offen ist. Liegt die Zuweisung an diesem Tag außerhalb des Stundenplans, gibt
+    es nichts zu vertreten.
+
+    **Nur einen Teil vertreten:** Entfernen Sie den Haken bei **Die ganze Zeit von …** und
+    geben Sie **Von** und **Bis** an. Die vertretene Schulbegleitung ist dann für den Rest
+    weiter eingeplant. So können sich auch zwei Personen einen Tag teilen: eine von 08:00 bis
+    10:00, die andere von 10:00 bis 12:00. Für dieselbe Zeit gibt es nur eine Vertretung.
+
+    Im Block hat die Vertretung ihren eigenen Abschnitt mit orangem Rand und dem Zeichen ⇆,
+    an der Stelle der vertretenen Person. Ein Klick darauf öffnet ihre Karte mit **Vertretung
+    bearbeiten**: Sie sehen, wen sie vertritt, und ändern die vertretende Person und die Zeit
+    oder löschen sie mit **Vertretung löschen** – vorher fragt die App nach („Vertretung
+    löschen?“). Darunter stehen unter **Einträge an diesem Tag** die Einträge der
+    vertretenden Person, jeder mit eigenem **Löschen**. Ist die vertretende Person selbst
+    krank gemeldet, ist ihr Abschnitt warmgrau.
   </Accordion>
   <Accordion title="Fehlzeiten">
     Krankheits- und Abwesenheitstage. Diese können Schulbegleitungen selbst melden – die

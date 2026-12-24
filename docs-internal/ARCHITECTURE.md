@@ -272,7 +272,13 @@ The event that started the run sets what fails. A pull request fails on the buil
   leaves out the child itself, children sick or on a school holiday that date, time taken
   over by a Vertretung and Vertretungen with nothing to cover, and returns only the person, the
   other child's name and the times (`BusyTime`; no times where that child has no Stundenplan).
-  It says nothing about who is sick or why. Both are admin-only.
+  It says nothing about who is sick or why. Who is, it asks `listSickSchoolAssistantsAction`
+  (use case `list-sick-school-assistants`: `TimesheetFacade.listSickUserIdsOn` for the users
+  with a live sick report that date, then `SchoolAssistantsFacade.listProfileIdsOfUsers`):
+  profile ids only, the same list for every admin, never a reason or a note. They are listed
+  last and disabled. Handlungsbedarf's "Vertretung eintragen" and "Vertretung ändern" load the
+  same date with `getChildDayAction` and open the calendar's card (`SickDayVertretung`). All
+  three are admin-only.
 - The child calendar's day model (`buildChildDay` in `src/features/children/child-day.ts`)
   splits each Stundenplan block into sections, one per Zuweisung, Vertretung or open time
   (`BlockSection`), lists what has no place in a block (`unplaced`, shown as day-head chips)

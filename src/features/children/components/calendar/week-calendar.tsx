@@ -898,8 +898,8 @@ export function KinderWeekCalendar({
         <p className="text-xs text-muted-foreground">
           Tipp: Klicken und ziehen Sie in der Wochenansicht, um für{" "}
           <strong>{childLabel}</strong> an einem Tag einen Block hinzuzufügen.
-          Ein Klick auf einen Abschnitt im Block öffnet „Zuweisung bearbeiten“,
-          ein Klick auf die Uhrzeit oben im Block den Stundenplan. Änderungen im
+          Ein Klick in einen Block öffnet seine Übersicht, mit einer Karte je
+          Person; am Griff ⋮⋮ oben im Block verschieben Sie ihn. Änderungen im
           Kalender gelten nur für diesen Tag; den Stundenplan für alle Wochen
           ändern Sie unter „Wochenstundenplan“.
         </p>

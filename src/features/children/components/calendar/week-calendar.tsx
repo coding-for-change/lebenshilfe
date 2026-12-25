@@ -427,6 +427,8 @@ export function KinderWeekCalendar({
     ],
   );
 
+  const childDays = useMemo(() => dayViews.map((d) => d.view), [dayViews]);
+
   // The week's hours reach everything drawn in it (visible-hours.tsx), so
   // the boxes above need no cutting.
   const [expanders, setExpanders] = useHourExpanders();
@@ -976,8 +978,8 @@ export function KinderWeekCalendar({
                 }
                 overview={
                   <WeekOverview
-                    totals={weekTotals(dayViews.map((d) => d.view))}
-                    checks={weekChecks(dayViews.map((d) => d.view))}
+                    totals={weekTotals(childDays)}
+                    checks={weekChecks(childDays)}
                     entriesKnown={entriesKnown}
                     weekDates={weekDates}
                     onOpen={({ weekday, blockId, section }) =>
@@ -1019,8 +1021,7 @@ export function KinderWeekCalendar({
           assignmentSources={assignmentSources}
           absences={absences}
           vertretungen={vertretungen}
-          workEventsByDate={workEventsByDate}
-          entriesKnown={entriesKnown}
+          days={childDays}
           sickByDate={sickByDate}
           holidays={holidays}
           schoolAssistantOptions={schoolAssistantOptions}

@@ -677,14 +677,18 @@ export function EntryList({
           key={e.id}
           className="text-xs"
         >
-          <div className="flex flex-wrap items-center gap-x-1.5">
-            {e.userName ? (
-              <span className="font-medium">{e.userName}</span>
-            ) : null}
-            <span className="tabular-nums">
-              {e.indirect ? "Indirekte Leistung" : "Eintrag"} {e.start}–{e.end}
+          <div className="flex items-start gap-x-1.5">
+            {/* Whose and when may take two lines; the rest stays together. */}
+            <span className="flex min-w-0 flex-1 flex-wrap gap-x-1.5">
+              {e.userName ? (
+                <span className="font-medium">{e.userName}</span>
+              ) : null}
+              <span className="tabular-nums">
+                {e.indirect ? "Indirekte Leistung" : "Eintrag"} {e.start}–
+                {e.end}
+              </span>
             </span>
-            <span className="ml-auto">
+            <span className="shrink-0">
               <EntryConfirmation signed={e.signed} />
             </span>
             {onDelete ? (

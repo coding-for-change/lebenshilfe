@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildChildDay, type ChildDay } from "./child-day";
-import { weekChecks, weekTotals } from "./week-check";
+import { weekChecks, weekMarks, weekTotals } from "./week-check";
 import type { SerializedAssignment, SerializedWorkEvent } from "./serialize";
 
 // The details column's week (decided by the developer 2026-12-25): its hours,
@@ -121,5 +121,45 @@ describe("weekTotals", () => {
         day({ absent: true }),
       ]),
     ).toEqual({ planned: 480, recorded: 240, missing: 60 });
+  });
+});
+
+describe("weekMarks", () => {
+  const all: SerializedAssignment = { ...anna, endTime: "12:00" };
+
+  it("says per day whether something is to check, planned, recorded or only Überstunden", () => {
+    expect(
+      weekMarks([
+        // Over without an entry; and time nobody is assigned to.
+        day({ assignments: [all] }),
+        day({ entries: [entry("08:00", "10:00")] }),
+        // Still ahead, and half recorded with the rest ahead.
+        day({ assignments: [all], pastUntil: 0 }),
+        day({
+          assignments: [all],
+          entries: [entry("08:00", "10:00")],
+          pastUntil: 10 * 60,
+        }),
+        day({ assignments: [all], entries: [entry("08:00", "12:00")] }),
+        day({
+          blocks: [],
+          assignments: [],
+          entries: [entry("13:00", "14:00")],
+        }),
+        day({ blocks: [], assignments: [] }),
+      ]),
+    ).toEqual([
+      "check",
+      "check",
+      "planned",
+      "planned",
+      "recorded",
+      "over",
+      null,
+    ]);
+  });
+
+  it("asks nothing of a child's sick day", () => {
+    expect(weekMarks([day({ absent: true })])).toEqual([null]);
   });
 });

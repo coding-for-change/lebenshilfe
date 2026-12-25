@@ -1,4 +1,5 @@
 import { minutesOf, overlaps, spanMinutes } from "@/lib/calendar-fill";
+import type { DayMark } from "@/components/calendar/day-strip";
 import type { BlockSection, ChildDay, MissingSpan } from "./child-day";
 
 /**
@@ -149,4 +150,22 @@ export function weekChecks(days: ChildDay[]): WeekCheck[] {
     }
   });
   return [...checks.values()];
+}
+
+/**
+ * How each day stands, for the phone's week strip: something to check
+ * (`weekChecks`), still planned, recorded, or only Überstunden; null when
+ * there is nothing to say.
+ */
+export function weekMarks(days: ChildDay[]): (DayMark | null)[] {
+  const toCheck = new Set(
+    weekChecks(days).flatMap((c) => c.places.map((p) => p.weekday)),
+  );
+  return days.map((day, weekday) => {
+    if (toCheck.has(weekday)) return "check";
+    const fills = day.planBoxes.flatMap((b) => b.fills);
+    if (fills.some((f) => f.kind === "planAssigned")) return "planned";
+    if (fills.some((f) => f.kind === "planEntry")) return "recorded";
+    return day.extraBoxes.length > 0 ? "over" : null;
+  });
 }

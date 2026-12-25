@@ -535,10 +535,17 @@ export function BlockSectionRow({
       />
       <span className="flex min-w-0 items-center gap-1.5">
         <SectionText section={section} />
-        <SectionMarks
-          section={section}
-          fills={fills}
+        {/* What the lines below the rows say isn't marked here as well. */}
+        <Badges
+          kinds={sectionBadges(section, fills).filter(
+            (k) => k !== "minus" && k !== "sickEntry",
+          )}
         />
+        {section.kind === "open" ? (
+          <span className="font-medium text-cal-check-text">
+            ohne Zuweisung
+          </span>
+        ) : null}
       </span>
       <span className="shrink-0 tabular-nums text-muted-foreground">
         {section.start}–{section.end}

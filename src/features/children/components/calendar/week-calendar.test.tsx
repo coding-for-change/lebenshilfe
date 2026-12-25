@@ -1660,10 +1660,9 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     await user.click(mobile.getByRole("button", { name: /^Do\d/ }));
     expect(mobile.getAllByText("Eintrag 08:00–13:00")).toHaveLength(1);
     expect(
-      mobile
-        .getAllByRole("button", { name: /^Stundenplan/ })
-        .filter((b) => b.querySelector('[data-badge="plus"]')),
+      mobile.getAllByRole("button", { name: /^Stundenplan.*Überstunden/ }),
     ).toHaveLength(1);
+    expect(mobile.getAllByText(/^Nicht geplant \(\+\)/)).toHaveLength(1);
   });
 
   it("shows an indirect entry outside the Stundenplan like overtime, named as indirect with its reason", async () => {
@@ -1823,11 +1822,18 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     const block = within(header.closest("li")!);
     expect(block.queryByRole("img")).toBeNull();
     expect(header.closest("li")!.querySelector(".bg-red-600")).toBeNull();
+    // Each mark once in the block, with its words (decided 2026-12-25).
     expect(
-      [...header.querySelectorAll("[data-badge]")].map((b) =>
+      [...header.closest("li")!.querySelectorAll("[data-badge]")].map((b) =>
         b.getAttribute("data-badge"),
       ),
-    ).toEqual(["minus", "unassigned"]);
+    ).toEqual(["unassigned", "minus"]);
+    expect(block.getByText("ohne Zuweisung")).toBeVisible();
+    // The week strip says the same about the day.
+    expect(mobile.getByRole("button", { name: /^Mo\d/ })).toHaveAttribute(
+      "title",
+      "etwas zu prüfen",
+    );
     expect(
       block.getByRole("button", {
         name: "Zuweisung Testperson Eins 08:00–10:00, Minusstunden, kein Eintrag – erfasst von Testperson Zwei",

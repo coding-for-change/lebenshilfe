@@ -28,7 +28,7 @@ import {
 } from "@/lib/dates";
 import {
   DAY_LABELS_DE,
-  DAY_SHORT_DE,
+  dayMonthLabel,
   HOUR_HEIGHT,
   packEvents,
   currentWeekStart,
@@ -42,7 +42,6 @@ import {
   fitsNotes,
   type Note,
   DayChip,
-  DayNumber,
   NowLine,
   DeviationLines,
   TotalsLine,
@@ -64,7 +63,9 @@ import {
   DayHead,
   addInCorner,
   weekColumns,
+  ADD_BESIDE_DATE,
 } from "@/components/calendar/week-head";
+import { DayStrip, type DayMark } from "@/components/calendar/day-strip";
 import {
   FIT_NAME,
   FIT_PART,
@@ -96,7 +97,12 @@ import {
   visibleHourRange,
 } from "@/components/calendar/visible-hours";
 import { getSchoolAssistantWeekAction } from "../../actions";
-import { formatMinutes, minutesOf, toMin } from "@/lib/calendar-fill";
+import {
+  formatMinutes,
+  minutesOf,
+  toMin,
+  type FillKind,
+} from "@/lib/calendar-fill";
 import type { SerializedSchoolAssistantWeek } from "../../serialize";
 import {
   buildSchoolAssistantWeek,
@@ -328,8 +334,11 @@ export function SchoolAssistantCalendar({
       )}
 
       <p className="text-xs text-muted-foreground">
-        Ein Klick auf einen Block öffnet „Zuweisung bearbeiten“. Stundenplan und
-        Vertretungen ändern Sie im Kalender des jeweiligen Kindes.
+        <span className="max-md:hidden">
+          Ein Klick auf einen Block öffnet „Zuweisung bearbeiten“.{" "}
+        </span>
+        Stundenplan und Vertretungen ändern Sie im Kalender des jeweiligen
+        Kindes.
       </p>
     </div>
   );
@@ -603,18 +612,19 @@ function PlanDetails({
           Eine Vertretung ändern Sie im Kalender des Kindes.
         </p>
       ) : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="self-start"
-          onClick={() => setEditing(true)}
-        >
-          <Pencil />
-          Zuweisung bearbeiten
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setEditing(true)}
+          >
+            <Pencil />
+            Bearbeiten
+          </Button>
+          {standInButton}
+        </div>
       )}
-      {standInButton}
       <ChildLink childId={box.childId} />
     </div>
   );
@@ -1019,6 +1029,16 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
   );
 }
 
+/** How a day stands, for the phone's week strip. */
+function dayMark(day: SbDay): DayMark | null {
+  const fills = day.planBoxes.flatMap((b) => b.fills);
+  const has = (kind: FillKind) => fills.some((f) => f.kind === kind);
+  if (has("planMissing")) return "check";
+  if (has("planAssigned")) return "planned";
+  if (has("planEntry")) return "recorded";
+  return has("entryOnly") || day.extraBoxes.length > 0 ? "over" : null;
+}
+
 function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
   const todayIso = todayIsoBerlin();
   const { deleteEntry, dialog: entryDialog } = useDeleteEntry(planning.onSaved);
@@ -1031,60 +1051,34 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
   return (
     <div className="flex flex-col gap-3">
       {entryDialog}
-      <div
+      <DayStrip
+        days={days.map((d) => ({
+          isoDate: d.date,
+          mark: dayMark(d),
+          tint: d.tint,
+        }))}
+        selected={weekday}
+        today={todayIso}
         inert={placing !== undefined}
-        className={cn("grid grid-cols-7 gap-1", placing && "opacity-40")}
-      >
-        {days.map((d, i) => {
-          const selected = i === weekday;
-          return (
-            <button
-              key={d.date}
-              type="button"
-              onClick={() => setWeekday(i)}
-              aria-pressed={selected}
-              className={cn(
-                "flex min-h-[3.25rem] flex-col items-center gap-1 rounded-lg border py-1.5 text-xs transition-colors",
-                selected
-                  ? "border-primary bg-primary/10"
-                  : "border-transparent hover:bg-accent",
-                d.tint && TINT_HEADER[d.tint],
-                d.date === todayIso && !selected && "text-primary",
-              )}
-            >
-              <span className="uppercase text-muted-foreground">
-                {DAY_SHORT_DE[d.weekday]}
-              </span>
-              <DayNumber
-                isoDate={d.date}
-                today={d.date === todayIso}
-              />
-              <span className="flex h-1.5 items-center gap-0.5">
-                {d.planBoxes.length > 0 ? (
-                  <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      d.planBoxes.every(isGreyedOut)
-                        ? "bg-stone-400"
-                        : "bg-cal-plan",
-                    )}
-                  />
-                ) : null}
-                {d.extraBoxes.length > 0 ? (
-                  <span className="size-1.5 rounded-full bg-cal-check" />
-                ) : null}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+        onSelect={setWeekday}
+      />
 
-      <div className="text-sm font-semibold">{DAY_LABELS_DE[weekday]}</div>
-      {day.notes.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          <DayNotes notes={day.notes} />
-        </div>
-      ) : null}
+      <div className="relative flex flex-col gap-2">
+        <span className="flex min-h-9 items-center text-base font-semibold">
+          {DAY_LABELS_DE[weekday]}, {dayMonthLabel(day.date)}
+        </span>
+        <AddAssignment
+          key={day.date}
+          day={day}
+          planning={planning}
+          className={ADD_BESIDE_DATE}
+        />
+        {day.notes.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            <DayNotes notes={day.notes} />
+          </div>
+        ) : null}
+      </div>
 
       {placing && placing.date === day.date ? (
         <PlacingList
@@ -1204,11 +1198,6 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
           </ul>
         )}
       </div>
-      <AddAssignment
-        key={day.date}
-        day={day}
-        planning={planning}
-      />
     </div>
   );
 }

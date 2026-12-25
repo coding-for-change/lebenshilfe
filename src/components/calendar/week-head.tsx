@@ -65,10 +65,10 @@ export function CalendarToolbar({
         >
           <ChevronRight />
         </Button>
-        <span className="ml-2 text-lg font-semibold tracking-tight">
+        <span className="text-lg font-semibold tracking-tight max-md:order-first max-md:w-full md:ml-2">
           {weekTitle(weekStart)}
         </span>
-        <span className="ml-auto flex flex-wrap items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2 md:ml-auto">
           <Button
             variant="outline"
             size="sm"
@@ -134,6 +134,10 @@ export function DayHead({
     </div>
   );
 }
+
+/** The "+" on the phone: at the right of the open day's date. */
+export const ADD_BESIDE_DATE =
+  "absolute top-0 right-0 h-9 w-11 border-solid border-border text-foreground";
 
 /** The "+" of a day head: beside the date, or under it in a narrow day. */
 export const addInCorner = (narrow: boolean) =>

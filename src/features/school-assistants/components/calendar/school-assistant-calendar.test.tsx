@@ -907,7 +907,7 @@ describe("SchoolAssistantCalendar", () => {
     expect(mobile.getByRole("button", { pressed: true })).toHaveTextContent(
       "Mi18",
     );
-    expect(mobile.getByText("Mittwoch")).toBeInTheDocument();
+    expect(mobile.getByText("Mittwoch, 18.11.")).toBeInTheDocument();
     expect(
       mobile.getByText(/Keine Schule hinterlegt · Vertretung/),
     ).toBeInTheDocument();
@@ -1470,9 +1470,7 @@ describe("SchoolAssistantCalendar", () => {
       const { mobile } = await views(container);
 
       await user.click(mobile.getByRole("button", { name: /^Mo/ }));
-      await user.click(
-        mobile.getByRole("button", { name: "Zuweisung bearbeiten" }),
-      );
+      await user.click(mobile.getByRole("button", { name: "Bearbeiten" }));
       await mobile.findByText("Zuweisung bearbeiten · Lena Fischer");
       await user.click(mobile.getByRole("button", { name: /^Di/ }));
 
@@ -1480,7 +1478,7 @@ describe("SchoolAssistantCalendar", () => {
         mobile.queryByText("Zuweisung bearbeiten · Lena Fischer"),
       ).toBeNull();
       expect(
-        mobile.getByRole("button", { name: "Zuweisung bearbeiten" }),
+        mobile.getByRole("button", { name: "Bearbeiten" }),
       ).toBeInTheDocument();
     });
 

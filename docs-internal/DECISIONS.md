@@ -541,6 +541,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A click opened an edit form that covered the calendar, where an admin mostly wants to look something up; and what needs attention had to be found block by block.
 - **Status:** Built in #TBD (calendar rework). The numbers are the calendar's own display, not the billing's.
 
+### The phone's week strip says how each day stands
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** On the phone both admin calendars share one week strip (`DayStrip`). Under each date is one rail in the look of the blocks' rails: filled (recorded), outlined (planned), hatched amber (something to check) or solid amber (only Überstunden); days off are tinted. In the child's calendar "something to check" is the same as in "Zu prüfen" of the details column. The "+" sits beside the day's date, a block marks a thing once, with its words, and time without Zuweisung says so instead of only "!".
+- **Why:** The coloured dots were the same on nearly every day and explained nowhere, and one missing entry was marked three times in the same block.
+- **Status:** Built in #TBD (calendar rework).
+
 ### Adding from "+": choose, then tap
 
 - **Date:** 2026-12-24 (decided by the developer)

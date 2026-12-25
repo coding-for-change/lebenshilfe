@@ -117,10 +117,10 @@ eintraege
   Wurde ein Eintrag von der Verwaltung korrigiert, verweist der neue
   Eintrag mit "ersetztEintrag" auf den ursprünglichen.
   Hat die Verwaltung einen gelöschten, unterschriebenen Eintrag
-  wiederhergestellt, ist er wieder unbestätigt; die damals entfernte
-  Unterschrift bleibt als Nachweis gespeichert ("unterschriftEntfernt":
-  true). Hat die Person sie gezeichnet, steht das Bild unter
-  "entfernteUnterschriftDatei", sonst ist dort null.
+  wiederhergestellt, ist er wieder nicht unterschrieben; die damals
+  entfernte Unterschrift bleibt als Nachweis gespeichert
+  ("unterschriftEntfernt": true). Hat die Person sie gezeichnet, steht das
+  Bild unter "entfernteUnterschriftDatei", sonst ist dort null.
 monatsberichte
   An die Lehrkraft übergebene Monate, mit Zeitpunkt der Übergabe und dem
   Namen der gegenzeichnenden Lehrkraft ("gegengezeichnetVon").

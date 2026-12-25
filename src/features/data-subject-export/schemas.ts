@@ -42,6 +42,8 @@ export type AccountSource = {
   role: string;
   emailVerified: boolean;
   twoFactorEnabled: boolean;
+  /** When the person confirmed that they saved their 2FA backup codes. */
+  twoFactorBackupCodesConfirmedAt: Date | null;
   banned: boolean | null;
   banReason: string | null;
   banExpires: Date | null;

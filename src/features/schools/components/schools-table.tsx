@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { PageSection } from "@/components/page-section";
 import { SearchableTable } from "@/components/searchable-table";
+import { useFreshDialog } from "@/hooks/use-fresh-dialog";
 import {
   HolidayPlanSelect,
   type HolidayPlanOption,
@@ -34,7 +35,7 @@ type Props = {
 };
 
 export function SchoolsTable({ schools, holidayPlans }: Props) {
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const wizard = useFreshDialog();
   const [openSchoolId, setOpenSchoolId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchPlanId, setBatchPlanId] = useState<string | null>(null);
@@ -109,7 +110,7 @@ export function SchoolsTable({ schools, holidayPlans }: Props) {
       <PageSection
         title="Schulen"
         action={
-          <Button onClick={() => setWizardOpen(true)}>
+          <Button onClick={wizard.show}>
             <Plus /> Neue Schule anlegen
           </Button>
         }
@@ -250,8 +251,9 @@ export function SchoolsTable({ schools, holidayPlans }: Props) {
       </PageSection>
 
       <SchoolWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
+        key={wizard.key}
+        open={wizard.open}
+        onOpenChange={wizard.onOpenChange}
         holidayPlanOptions={allPlanOptions}
         onHolidayPlanCreated={addPlanOption}
       />

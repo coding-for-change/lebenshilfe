@@ -43,6 +43,7 @@ import {
   resetDatabase,
   signedEntry,
   shownVersion,
+  yesFor,
 } from "./helpers";
 
 // No direct work on a day the child has no school (#424, decided
@@ -240,6 +241,7 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
             endTime: "14:00",
             note: "Förderplan geschrieben",
             signaturePngBase64: SIGNATURE,
+            ...yesFor(mia),
           }),
         ),
       ).toEqual({ status: "CREATED" });
@@ -490,7 +492,10 @@ describeDb("no direct work on a holiday of the child's school (#424)", () => {
       const before = await databaseSnapshot();
 
       expect(
-        await createVertretungRequestAction(vertretung("Mia Beispielkind")),
+        await createVertretungRequestAction({
+          ...vertretung("Mia Beispielkind"),
+          ...yesFor(mia),
+        }),
       ).toEqual({ ok: false, error: AUTUMN_OFF });
 
       expect(await databaseSnapshot()).toEqual(before);

@@ -29,6 +29,7 @@ function plannedOn(
     })),
     replaced: false,
     timeUnknown: false,
+    regular: [],
     ...overrides,
   };
 }
@@ -129,7 +130,11 @@ describe("buildSchoolAssistantWeek", () => {
       ]);
       expect(planned(days)).toEqual([]);
       expect(days[0].notes).toEqual([
-        { kind: "time-unknown", text: "Lena Fischer: Zeit nicht bekannt" },
+        {
+          kind: "time-unknown",
+          text: "Lena Fischer: Zeit nicht bekannt",
+          title: "Lena Fischer: Zeit nicht bekannt",
+        },
       ]);
     });
 
@@ -162,7 +167,7 @@ describe("buildSchoolAssistantWeek", () => {
   });
 
   describe("days with nothing planned", () => {
-    it("notes a holiday of the child and tints the day when it applies to every child", () => {
+    it("shows a holiday of the child by its name, the holidays in the tooltip, and tints the day when it applies to every child", () => {
       const days = week([
         child({
           days: [plannedOn()],
@@ -173,12 +178,16 @@ describe("buildSchoolAssistantWeek", () => {
       ]);
       expect(planned(days)).toEqual([]);
       expect(days[0].notes).toEqual([
-        { kind: "holiday", text: "Ferien · Lena Fischer" },
+        {
+          kind: "holiday",
+          text: "Lena Fischer",
+          title: "Ferien (Weihnachtsferien, bis 15.12.2026): Lena Fischer",
+        },
       ]);
       expect(days[0].tint).toBe("holiday");
     });
 
-    it("only notes a sick child: the day is not red, even when every child is sick", () => {
+    it("shows a sick child by its name: the day is not tinted, even when every child is sick", () => {
       const days = week([
         child({ days: [plannedOn()], absenceDates: [MONDAY] }),
         child({
@@ -187,18 +196,19 @@ describe("buildSchoolAssistantWeek", () => {
           days: [plannedOn()],
         }),
       ]);
-      expect(days[0].notes).toEqual([
-        { kind: "sick", text: "Lena Fischer krank" },
-      ]);
+      const lenaSick = {
+        kind: "sick",
+        text: "Lena Fischer",
+        title: "Kind krank: Lena Fischer",
+      };
+      expect(days[0].notes).toEqual([lenaSick]);
       expect(days[0].tint).toBeNull();
       expect(planned(days)).toEqual(["08:00-14:00"]);
 
       const allSick = week([
         child({ days: [plannedOn()], absenceDates: [MONDAY] }),
       ]);
-      expect(allSick[0].notes).toEqual([
-        { kind: "sick", text: "Lena Fischer krank" },
-      ]);
+      expect(allSick[0].notes).toEqual([lenaSick]);
       expect(allSick[0].tint).toBeNull();
     });
 
@@ -206,32 +216,48 @@ describe("buildSchoolAssistantWeek", () => {
       const days = week([child({ days: [plannedOn([], { replaced: true })] })]);
       expect(planned(days)).toEqual([]);
       expect(days[0].notes).toEqual([
-        { kind: "replaced", text: "Lena Fischer: vertreten" },
+        {
+          kind: "replaced",
+          text: "Lena Fischer: vertreten",
+          title: "Lena Fischer: vertreten",
+        },
       ]);
     });
 
-    it("keeps the blocks of a sick Schulbegleiter, greyed out on a red day", () => {
+    it("keeps the blocks of a sick Schulbegleiter, greyed out on a warm grey day", () => {
       const days = week([child({ days: [plannedOn()] })], [], [MONDAY]);
-      expect(days[0].notes).toEqual([{ kind: "self-sick", text: "Krank" }]);
-      expect(days[0].tint).toBe("sick");
+      expect(days[0].notes).toEqual([
+        {
+          kind: "self-sick",
+          text: "Schulbegleiter krank",
+          title: "Schulbegleiter krank",
+        },
+      ]);
+      expect(days[0].tint).toBe("sbSick");
       expect(fills(days)).toEqual(["greyedOut 08:00-14:00"]);
       expect(days[1].tint).toBeNull();
     });
 
-    it("keeps the colour of time a sick Schulbegleiter recorded", () => {
+    // Nothing is planned on their own sick day (Geplant 0), so time they
+    // recorded all the same is Überstunden: the totals add up and the admin
+    // sees it (decided by the developer 2026-12-24; was: kept the colour of
+    // recorded plan time, with no "+").
+    it("shows time a sick Schulbegleiter recorded as Überstunden", () => {
       const days = week(
         [child({ days: [plannedOn()] })],
         [entry(MONDAY, "08:00", "10:00")],
         [MONDAY],
       );
       expect(fills(days)).toEqual([
-        "planEntry 08:00-10:00",
+        "entryOnly 08:00-10:00",
         "greyedOut 10:00-14:00",
       ]);
+      expect(days[0].planBoxes[0].sbSick).toBe(true);
+      expect(days[1].planBoxes).toEqual([]);
     });
 
-    it("is red for a sick Schulbegleiter with nothing planned, or in the holidays", () => {
-      expect(week([], [], [MONDAY])[0].tint).toBe("sick");
+    it("is warm grey for a sick Schulbegleiter with nothing planned, or in the holidays", () => {
+      expect(week([], [], [MONDAY])[0].tint).toBe("sbSick");
       const holidays = week(
         [
           child({
@@ -242,7 +268,52 @@ describe("buildSchoolAssistantWeek", () => {
         [],
         [MONDAY],
       );
-      expect(holidays[0].tint).toBe("sick");
+      expect(holidays[0].tint).toBe("sbSick");
+    });
+  });
+
+  describe("the weekly Zuweisung", () => {
+    it("shows the weekly time a change for the day took away as a ghost, also with nothing else planned", () => {
+      const days = week([
+        child({
+          days: [
+            plannedOn([["08:00", "10:00"]], {
+              regular: [{ start: "10:00", end: "12:00" }],
+            }),
+            plannedOn([], {
+              date: TUESDAY,
+              regular: [{ start: "08:00", end: "12:00" }],
+            }),
+          ],
+        }),
+      ]);
+      expect(days[0].ghosts).toEqual([
+        {
+          key: "lena:ghost:10:00",
+          start: "10:00",
+          end: "12:00",
+          childId: "lena",
+          childName: "Lena Fischer",
+        },
+      ]);
+      expect(days[1].ghosts.map((g) => [g.start, g.end])).toEqual([
+        ["08:00", "12:00"],
+      ]);
+      // Nothing planned that day: no box, no note.
+      expect(days[1].planBoxes).toEqual([]);
+      expect(days[1].notes).toEqual([]);
+    });
+
+    it("shows no ghost on the child's holidays", () => {
+      const days = week([
+        child({
+          days: [
+            plannedOn([], { regular: [{ start: "08:00", end: "12:00" }] }),
+          ],
+          holidays: [{ name: null, startDate: MONDAY, endDate: MONDAY }],
+        }),
+      ]);
+      expect(days[0].ghosts).toEqual([]);
     });
   });
 

@@ -16,6 +16,8 @@
  * - A Vertretung takes over all of the replaced person's time, or with times
  *   of its own only then; the replaced person keeps the rest. So two
  *   substitutes can share a day.
+ * - A Vertretung that meets none of the replaced person's time (any more)
+ *   is `empty` and covers nothing, whatever its own times.
  * - Who is sick covers nothing, and neither does a sick substitute.
  * - A Vertretung a Schulbegleiter reported themselves (their signed entry)
  *   covers its own times.
@@ -138,33 +140,119 @@ export function effectiveTime(
 }
 
 /**
- * How Zuweisung windows fit the child's Stundenplan of a date (`schedule`,
- * null = no Stundenplan at all, nothing to check against):
- * - `outside`: windows with no time in the Stundenplan (refused);
- * - `trimmed`: windows that reach beyond it (only their part inside counts);
- * - `effective`: the time they cover (see `effectiveTime`).
- * A window without times always fits.
+ * The time of the windows that lies outside the Stundenplan's blocks, a
+ * break between two blocks included. Windows without times have none.
  */
-export function fitToSchedule(
+export function timeBeyond(windows: TimeWindow[], blocks: Span[]): Span[] {
+  return subtractSpans(unionSpans(windows.filter(hasTimes)), blocks);
+}
+
+/**
+ * The Stundenplan's blocks, extended so that the windows lie inside them
+ * (decided 2026-12-24: an admin may extend the Stundenplan from a
+ * Zuweisung). Time beyond a block joins the block it touches, the one ending
+ * there first, else the one starting there; other time becomes a block of
+ * its own. The blocks stay apart as they were, so a filled break leaves two
+ * blocks that touch.
+ */
+export function scheduleCovering(
+  blocks: Span[],
   windows: TimeWindow[],
-  schedule: { blocks: Span[] } | null,
-): { outside: Span[]; trimmed: Span[]; effective: Span[] } {
-  const effective = effectiveTime(windows, schedule).spans;
-  if (!schedule) return { outside: [], trimmed: [], effective };
-  const outside: Span[] = [];
-  const trimmed: Span[] = [];
-  for (const w of windows.filter(hasTimes)) {
-    const inside = intersectSpans([w], schedule.blocks);
-    if (inside.length === 0) outside.push(w);
-    else if (
-      inside.length > 1 ||
-      inside[0].start !== w.start ||
-      inside[0].end !== w.end
-    ) {
-      trimmed.push(w);
-    }
+): Span[] {
+  const result = blocks.map((b) => ({ start: b.start, end: b.end }));
+  for (const part of timeBeyond(windows, blocks)) {
+    const before = result.find((b) => b.end === part.start);
+    const after = result.find((b) => b.start === part.end);
+    if (before) before.end = part.end;
+    else if (after) after.start = part.start;
+    else result.push({ ...part });
   }
-  return { outside, trimmed, effective };
+  return result.sort((a, b) => a.start.localeCompare(b.start));
+}
+
+/** Whether two lists of spans cover the same time. */
+const sameTime = (a: Span[], b: Span[]) =>
+  subtractSpans(a, b).length === 0 && subtractSpans(b, a).length === 0;
+
+/**
+ * The time a Schulbegleiter's weekly Zuweisung gives with a child on a date
+ * that the date's own change of it leaves out (`day`; null = not changed
+ * that day, so nothing is left out), within the date's Stundenplan
+ * (`schedule`, null = none: the windows themselves count). Shown as a ghost
+ * to add back (decided 2026-12-24), in the child's calendar and in the
+ * Schulbegleiter's alike.
+ */
+export function weeklyTimeLeftOut(
+  weekly: TimeWindow[],
+  day: TimeWindow[] | null,
+  schedule: { blocks: Span[] } | null,
+): Span[] {
+  if (day === null) return [];
+  return subtractSpans(
+    effectiveTime(weekly, schedule).spans,
+    effectiveTime(day, schedule).spans,
+  );
+}
+
+/**
+ * "Wieder hinzufügen" of a Zuweisung ghost (decided 2026-12-24): the date's
+ * own windows with `time` added back, and the rest of the day as it is.
+ * Null when the date then has the time of the weekly Zuweisung again (within
+ * `schedule`, see `effectiveTime`): its own change can go.
+ */
+export function addBackToDay(
+  day: TimeWindow[],
+  weekly: TimeWindow[],
+  time: Span,
+  schedule: { blocks: Span[] } | null,
+): TimeWindow[] | null {
+  const windows: TimeWindow[] = [
+    ...day.filter((w) => !hasTimes(w)),
+    ...unionSpans([...day.filter(hasTimes), time]),
+  ];
+  const added = effectiveTime(windows, schedule);
+  const regular = effectiveTime(weekly, schedule);
+  return added.unknown === regular.unknown &&
+    sameTime(added.spans, regular.spans)
+    ? null
+    : windows;
+}
+
+/**
+ * "Ersetzen" (decided 2026-12-24): someone's windows less the time `cut`
+ * another Schulbegleiter takes over, as their windows that stay. A window
+ * without times stands for the whole Stundenplan (`schedule`) and is cut
+ * there; without a Stundenplan it has no known time and stays. A `cut`
+ * without times takes all of it.
+ */
+export function windowsWithout(
+  windows: TimeWindow[],
+  cut: TimeWindow,
+  schedule: { blocks: Span[] } | null,
+): TimeWindow[] {
+  if (!hasTimes(cut)) return [];
+  return windows
+    .flatMap((w): TimeWindow[] => {
+      if (hasTimes(w)) return subtractSpans([w], [cut]);
+      if (!schedule) return [w];
+      return subtractSpans(schedule.blocks, [cut]);
+    })
+    .sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
+}
+
+/**
+ * "Wieder hinzufügen" of a Stundenplan ghost (decided 2026-12-24): the
+ * date's own Stundenplan with `missing` added back, joined to a block it
+ * touches (`scheduleCovering`). Null when the date then has the weekly
+ * Stundenplan's time again: its own Stundenplan can go.
+ */
+export function addBackToSchedule(
+  day: Span[],
+  weekly: Span[],
+  missing: Span[],
+): Span[] | null {
+  const blocks = scheduleCovering(day, missing);
+  return sameTime(blocks, weekly) ? null : blocks;
 }
 
 /**
@@ -210,7 +298,10 @@ export function windowsOverlap(a: TimeWindow, b: TimeWindow): boolean {
 export type Coverer = {
   profileId: string;
   role: "assigned" | "substitute";
-  /** When they are there: an assigned person's time less what is taken over. */
+  /**
+   * When they are there: an assigned person's time less what is taken over;
+   * none for a substitute whose Vertretung has nothing to cover (`empty`).
+   */
   spans: Span[];
   /** An assigned person's time taken over by Vertretungen. */
   takenOver: Span[];
@@ -283,18 +374,23 @@ export function coverDay(input: {
   for (const v of vertretungen) {
     const replaced = planned(v.replacedProfileId);
     const time = hasTimes(v) ? effectiveTime([v], schedule) : replaced;
+    // Nothing of the replaced person's time left to take over (a plan change
+    // took it away): the substitute is not there at all, also when the
+    // Vertretung's own times still lie in the Stundenplan (decided
+    // 2026-12-24). Their time is then open, like any time nobody covers.
+    const empty =
+      !replaced.unknown &&
+      intersectSpans(time.spans, replaced.spans).length === 0;
     coverers.push({
       profileId: v.substituteProfileId,
       role: "substitute",
-      spans: time.spans,
+      spans: empty ? [] : time.spans,
       takenOver: [],
       timeUnknown: time.unknown,
       replaced: false,
       sick: isSick(v.substituteProfileId),
       vertretung: v,
-      empty:
-        !replaced.unknown &&
-        intersectSpans(time.spans, replaced.spans).length === 0,
+      empty,
     });
   }
 

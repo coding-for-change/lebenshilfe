@@ -11,14 +11,14 @@ haben – Vertretungen und indirekte Leistungen für ein Kind, das nicht für si
 Sie stehen in zwei Listen, **Vertretungs-Anträge** und **Indirekte Leistungen**, jeweils nach
 Datum sortiert. Jede Zeile zeigt Datum und Zeiten, die Schulbegleitung und ein Kennzeichen:
 
-- **Offen**: Der eingegebene Name passt zu keinem oder zu mehreren Kindern. Der Antrag wartet
-  darauf, dass Sie ein Kind zuordnen oder ihn ablehnen (siehe
+- **Offen**: Der eingegebene Name passt zu keinem oder zu mehreren Kindern, oder die
+  Schulbegleitung hat angegeben, dass sie nicht ihr eigenes Kind dieses Namens meint (siehe
+  [Ein Name wie der eines eigenen Kindes](#ein-name-wie-der-eines-eigenen-kindes)). Der Antrag
+  wartet darauf, dass Sie ein Kind zuordnen oder ihn ablehnen (siehe
   [Einen Antrag zuordnen](#einen-antrag-zuordnen)).
 - **Zugeordnet**: Der Name passte genau zu einem Kind. Der Eintrag ist diesem Kind schon
   zugeordnet und wartet darauf, dass Sie die Zuordnung bestätigen, ein anderes Kind wählen
   oder ihn ablehnen (siehe [Eine Zuordnung bearbeiten](#eine-zuordnung-bearbeiten)).
-- **Gleicher Name**: ein Eintrag bei einem Kind, das die Schulbegleitung begleitet oder
-  vertritt, während ein weiteres Kind genauso heißt (siehe [Gleicher Name](#gleicher-name)).
 
 Die Schulbegleitung sieht bei **Offen** und **Zugeordnet** dasselbe: ihren Eintrag mit dem
 eingegebenen Namen und „Erfasst, die Verwaltung prüft". Erst wenn Sie ihn bestätigen oder
@@ -71,7 +71,10 @@ Tage", die jüngsten zuerst). Fälle an vergangenen Tagen sind in der Vergangenh
 beschrieben, zum Beispiel „Schulbegleiter … war krank — keine Vertretung eingetragen."
 
 Ist ein Schulbegleiter krank, bleibt der Fall stehen, bis seine **ganze** Zeit bei dem Kind
-vertreten ist. **Vertretung eintragen** legt eine Vertretung für die ganze Zeit an; sind Teile
+vertreten ist. Ist schon ein Teil vertreten, nennt der Fall die Zeit, die noch fehlt, zum
+Beispiel „Schulbegleiter Anna Schmidt ist krank — nur teilweise vertreten, noch offen:
+10:00–12:00 Uhr."
+**Vertretung eintragen** legt eine Vertretung für die ganze Zeit an; sind Teile
 schon vertreten, nur für die Zeit, die noch offen ist. Ist auch die Vertretung
 krank, wechseln Sie mit **Vertretung ändern** die vertretende Person.
 
@@ -104,11 +107,34 @@ Ist eine Schulbegleitung krank gemeldet, steht unter den Krankheitsfällen für 
 sie an diesem Wochentag laut Zuweisung begleitet, ein Fall mit dem Hinweis **Vertretung
 fehlt**, zum Beispiel „Schulbegleiter Anna Schmidt ist krank — noch keine Vertretung
 eingetragen." Über **Vertretung eintragen** im Fall planen Sie die Vertretung für das Kind an
-diesem Tag; dann verschwindet der Fall.
+diesem Tag; dann verschwindet der Fall. Es öffnet sich dieselbe Karte wie im Kalender des
+Kindes:
+
+- **Wer fällt aus?** ist schon ausgefüllt, mit der Zeit, die noch niemand übernommen hat, zum
+  Beispiel „Anna Schmidt (krank) · 08:00–12:30".
+- **Wer springt ein?** listet zuerst, wer zu dieser Zeit **frei** ist, dann, wer **schon
+  eingeplant** ist, mit dem Hinweis wo, zum Beispiel „hat 08:00–10:00 bei Ida Winter". Ganz unten
+  stehen unter **Krank gemeldet** alle, die an diesem Tag selbst krank gemeldet sind; sie sind
+  ausgegraut und lassen sich nicht wählen. Die Schulbegleitung, die ausfällt, steht nicht in der
+  Liste.
+- **Die ganze Zeit von …** ist vorausgewählt. Ist ein Teil schon vertreten, gilt die Vertretung
+  nur für die Zeit, die noch offen ist. Sind das mehrere Zeiten (z. B. 08:00–09:00 und
+  10:00–12:30), werden sie zusammen gespeichert oder gar nicht: Passt eine nicht, bleibt alles,
+  wie es war, und das Fenster nennt den Grund. Für einen Teil des Tages nehmen Sie den Haken
+  heraus und geben **Von** und **Bis** ein.
+
+Das Fenster nennt das Kind und den Tag, für die Sie die Vertretung anlegen, zum Beispiel „Mia
+Beispiel, Mo 14.12.2026". Es bleibt bei diesem Kind, auch wenn die Seite ihre Daten neu lädt und
+dabei ein neuer Fall darüber hinzukommt. Dieselbe Liste **Wer springt ein?**, mit der Gruppe
+**Krank gemeldet**, zeigt auch der Kalender.
 
 Ist die eingetragene Vertretung eines Kindes an diesem Tag selbst krank gemeldet, steht dort
-ein Fall mit dem Hinweis **Vertreter krank**, zum Beispiel „Vertretung durch Ben Kurz, der/die
-selbst am gleichen Tag krank ist."
+ein Fall mit dem Hinweis **Vertretung krank**, zum Beispiel „Vertretung für Emil Brandt durch
+Mira Albers – Mira Albers war an diesem Tag selbst krank gemeldet." Über **Vertretung ändern**
+öffnet sich die Vertretung, wie im Kalender: Sie wählen, wer stattdessen einspringt, und
+können die Zeit ändern (**Von** und **Bis**). **Vertretung löschen** entfernt sie, nach einer
+Rückfrage; die vertretene Schulbegleitung ist dann wieder selbst eingeplant, und der Fall
+erscheint als **Vertretung fehlt**, solange sie krank gemeldet ist.
 
 Keiner dieser Fälle erscheint für ein Kind, das an diesem Tag niemanden braucht:
 
@@ -137,7 +163,7 @@ Ist die Arbeitszeit zu Unrecht gebucht, löschen Sie sie direkt im Fall über **
 löschen**. Die App fragt vorher nach und nennt dabei die Schulbegleitung, das Kind, den Tag und
 die Zeit des Eintrags, zum Beispiel „Arbeitszeit von Anna Schmidt bei Mia Beispiel am
 Mo 14.12.2026, 08:00–12:00 wirklich löschen?" So sehen Sie, welchen von zwei ähnlichen Fällen
-Sie löschen. Danach meldet die App „Arbeitszeit gelöscht." Der Eintrag wird in der **Historie**
+Sie löschen. Bestätigen Sie mit **Löschen**, meldet die App „Arbeitszeit gelöscht." Der Eintrag wird in der **Historie**
 des Kindes als gelöscht angezeigt und lässt sich dort wiederherstellen, ohne Unterschrift
 (siehe [Kinder](/admin/kinder)).
 
@@ -222,41 +248,27 @@ zu, oder lehnen Sie ihn ab.
   **Offen** in der Liste.
 </Note>
 
-### Gleicher Name
+### Ein Name wie der eines eigenen Kindes
 
-Erfasst eine Schulbegleitung eine Vertretung oder indirekte Leistung mit dem Namen eines
-Kindes, das sie begleitet oder an dem Tag vertritt, wird der Eintrag sofort bei diesem Kind
-gespeichert. Heißt ein weiteres Kind genauso, steht der Eintrag zusätzlich in der Liste, mit
-dem Kennzeichen **Gleicher Name** und „Gespeichert bei:" mit dem Kind, seiner Schule, seinem
-Kostenträger, seinem Pool und seiner Schulbegleitung. Bei einer Vertretung gibt es keinen
-Hinweis, wenn für die Schulbegleitung zu dieser Zeit eine Vertretung für genau eines dieser
-Kinder geplant ist: Dann ist klar, welches Kind gemeint ist.
+Tippt eine Schulbegleitung für eine Vertretung oder indirekte Leistung den Namen eines Kindes,
+das sie begleitet oder für das an dem Tag eine Vertretung für sie geplant ist, fragt die App
+sie vor dem Speichern, ob sie dieses Kind meint, zum Beispiel „Meinen Sie das Kind Mia
+Beispiel, das Sie begleiten?" Bei einem eingetippten Namen kommt die Frage immer, auch wenn
+kein anderes Kind so heißt.
+Wählt sie das Kind aus ihrer eigenen Liste (eine geplante Vertretung oder das vorausgefüllte
+Kind ihres Tages), fragt die App nicht: Der Eintrag wird sofort bei diesem Kind gespeichert.
 
-Für die Schulbegleitung ändert der Hinweis nichts: Sie sieht ihren Eintrag schon, und die
-Übergabe ihres Monats wartet nicht darauf. Prüfen Sie, ob das Kind stimmt, und klicken Sie
-auf **Bestätigen**; der Hinweis verschwindet. **Alle Zuordnungen bestätigen** bestätigt
-auch diese Hinweise.
+- Antwortet sie **Ja**, wird der Eintrag sofort bei ihrem Kind gespeichert. Er steht nicht in
+  diesen Listen.
+- Antwortet sie **Nein, ein anderes Kind**, steht der Eintrag hier als **Offen**, ohne Kind,
+  auch wenn der Name genau zu einem anderen Kind passt. Ordnen Sie das richtige Kind zu; die
+  Angaben unter jedem Namen in der Auswahl helfen, Kinder mit gleichem Namen zu unterscheiden.
+- Kommt der Name eines ihrer Kinder ohne Antwort an, steht der Eintrag ebenfalls als **Offen**
+  hier, ohne Kind. Das geschieht, wenn ihre App den Plan dieses Tages noch nicht geladen hatte,
+  zum Beispiel weil Sie die Zuweisung erst danach angelegt haben.
 
-Gehört der Eintrag zum anderen Kind dieses Namens, lässt er sich nicht umbuchen: Eine
-Korrektur ändert das Kind nicht. Gehen Sie so vor:
-
-<Steps>
-  <Step title="Eintrag löschen">
-    Öffnen Sie unter **Kinder** das Kind, bei dem der Eintrag gespeichert ist, und löschen
-    Sie ihn im Tab **Historie**. Der Hinweis verschwindet aus der Liste.
-  </Step>
-  <Step title="Beim richtigen Kind eintragen">
-    Legen Sie beim richtigen Kind im Tab **Historie** über **Eintrag** einen Eintrag für die
-    Schulbegleitung mit dem Tag und den Zeiten an. Die Schulbegleitung bestätigt ihn in der
-    App mit ihrer Unterschrift; erst dann wird er abgerechnet.
-  </Step>
-</Steps>
-
-Bei einer indirekten Leistung geht der letzte Schritt nicht: Ein Eintrag, den Sie anlegen,
-ist immer direkte Arbeit. Bitten Sie stattdessen die Schulbegleitung, die Leistung neu zu
-erfassen und hinter den Namen zum Beispiel die Schule zu schreiben. Dann passt der Name zu
-keinem Kind, der Eintrag steht als **Offen** in der Liste, und Sie ordnen ihn dem richtigen
-Kind zu.
+Den früheren Hinweis **Gleicher Name** gibt es nicht mehr: Die Schulbegleitung entscheidet
+selbst, welches Kind sie meint.
 
 ## Einen Antrag zuordnen
 
@@ -286,9 +298,7 @@ und den eingegebenen Namen, bei einer indirekten Leistung auch ihre Notiz.
 
 Solange ein Vertretungs- oder Indirekt-Antrag offen ist oder eine Zuordnung auf Ihre
 Bestätigung wartet, kann die Schulbegleitung den Monat, in dem sein Tag liegt, nicht an die
-Lehrkraft übergeben. Ein Eintrag mit dem Hinweis **Gleicher Name** hält die Übergabe nicht
-auf. Die Lehrkraft unterschreibt
-die Summe des Monats, und ein zugeordneter Antrag wird zu einem unterschriebenen Eintrag an
+Lehrkraft übergeben. Die Lehrkraft unterschreibt die Summe des Monats, und ein zugeordneter Antrag wird zu einem unterschriebenen Eintrag an
 seinem Tag. Bearbeiten Sie offene Anträge daher zügig, besonders zum Monatsende.
 
 Liegt der Tag eines Antrags in einem Monat, den die Schulbegleitung schon übergeben hat (bei

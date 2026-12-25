@@ -65,6 +65,9 @@ export const AUDIT_ACTIONS = [
   "TWO_FACTOR_DISABLED",
   "TWO_FACTOR_RESET",
   "TWO_FACTOR_UNLOCKED",
+  // The user confirmed in the 2FA set-up that they saved their backup codes,
+  // which finishes the set-up (decided 2026-12-23). Never the codes.
+  "TWO_FACTOR_BACKUP_CODES_CONFIRMED",
   "INVITATION_ACCEPTED",
   // Entries
   "ENTRY_CREATED",
@@ -73,7 +76,9 @@ export const AUDIT_ACTIONS = [
   "ENTRY_RESTORED",
   "ENTRY_SIGNED",
   // An admin confirmed an entry saved by a typed name that another child has
-  // too ("Gleicher Name" in Handlungsbedarf, decided 2026-12-23).
+  // too ("Gleicher Name" in Handlungsbedarf, decided 2026-12-23). No longer
+  // written since 2026-12-24, when the entry form began to ask the
+  // Schulbegleiter instead; kept so that old records still read and export.
   "ENTRY_SHARED_NAME_CHECKED",
   "VERTRETUNG_REQUEST_CREATED",
   "VERTRETUNG_REQUEST_RESOLVED",
@@ -304,7 +309,6 @@ export function entryAudit(
     | "ENTRY_DELETED"
     | "ENTRY_RESTORED"
     | "ENTRY_SIGNED"
-    | "ENTRY_SHARED_NAME_CHECKED"
   >,
   actor: AuditActor | null,
   event: AuditedEvent,

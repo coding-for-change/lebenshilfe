@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  deviations,
   entryOnlyRanges,
   fillPlanBlock,
   missingEntrySpans,
@@ -14,6 +13,7 @@ import {
   toMin,
   unionSpans,
   type Fill,
+  recolour,
 } from "./calendar-fill";
 
 // The fill of the admin calendars: which part of a Stundenplan block is
@@ -166,7 +166,7 @@ describe("intersectSpans, unionSpans and subtractSpans", () => {
   });
 });
 
-describe("entryOnlyRanges and deviations", () => {
+describe("entryOnlyRanges", () => {
   const planned = [span("10:00", "12:00")];
 
   it("finds recorded time outside the Stundenplan as connected ranges", () => {
@@ -182,19 +182,25 @@ describe("entryOnlyRanges and deviations", () => {
   it("finds nothing when everything recorded was planned", () => {
     expect(entryOnlyRanges(planned, [span("10:00", "12:00")])).toEqual([]);
   });
+});
 
-  it("splits a day into Minus- and Überstunden", () => {
-    // Planned 10–13, worked 11–14: 10–11 missing, 13–14 extra.
+describe("recolour", () => {
+  it("turns the parts of one kind inside the spans into another, and leaves the rest", () => {
     expect(
-      deviations([span("10:00", "13:00")], [span("11:00", "14:00")]),
-    ).toEqual({
-      minus: [span("10:00", "11:00")],
-      over: [span("13:00", "14:00")],
-    });
-  });
-
-  it("counts no Minusstunden without any entry (nothing recorded yet)", () => {
-    expect(deviations(planned, [])).toEqual({ minus: [], over: [] });
+      recolour(
+        [
+          { start: "08:00", end: "10:00", kind: "planEntry" },
+          { start: "10:00", end: "12:00", kind: "planUnassigned" },
+        ],
+        [{ start: "09:00", end: "11:00" }],
+        "planUnassigned",
+        "greyedOut",
+      ),
+    ).toEqual([
+      { start: "08:00", end: "10:00", kind: "planEntry" },
+      { start: "10:00", end: "11:00", kind: "greyedOut" },
+      { start: "11:00", end: "12:00", kind: "planUnassigned" },
+    ]);
   });
 });
 

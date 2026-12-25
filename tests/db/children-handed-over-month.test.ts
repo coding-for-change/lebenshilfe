@@ -104,6 +104,17 @@ const zuweisung = (f: Fixture, date: string, scope: "day" | "from") =>
     blocks: [{ startTime: "08:00", endTime: "11:00" }],
   });
 
+/** Dora from 12:00 to 13:00, past the end of the Stundenplan, extending it. */
+const extendingZuweisung = (f: Fixture, scope: "day" | "from") =>
+  changeAssignmentAction({
+    childId: f.child.id,
+    profileId: f.dora.profile.id,
+    date: MONDAY,
+    scope,
+    blocks: [{ startTime: "12:00", endTime: "13:00" }],
+    extendSchedule: true,
+  });
+
 /** Each way to change what Anna and Clara were planned to do in November. */
 const CHANGES: {
   what: string;
@@ -143,6 +154,16 @@ const CHANGES: {
     what: "a Zuweisung from a date on",
     from: true,
     call: (f) => zuweisung(f, MONDAY, "from"),
+  },
+  {
+    // Anna is there all day: a longer Stundenplan changes her time too.
+    what: "the Stundenplan of a date, extended by another Schulbegleiter's Zuweisung",
+    call: (f) => extendingZuweisung(f, "day"),
+  },
+  {
+    what: "the weekly Stundenplan, extended by another Schulbegleiter's Zuweisung from a date on",
+    from: true,
+    call: (f) => extendingZuweisung(f, "from"),
   },
   {
     what: "a new Vertretung",
@@ -267,8 +288,8 @@ describeDb("children: the plan of a handed-over month", () => {
     );
     // Its own Stundenplan ends at 11, but Anna is there only until 10.
     ok(await resetDayScheduleAction(f.child.id, OWN_MONDAY));
-    ok(await weekly(f, "2026-12-01"));
     ok(await zuweisung(f, DECEMBER_MONDAY, "from"));
+    ok(await weekly(f, "2026-12-01"));
   });
 
   it("applies a Stundenplan from a past date to the days since, and not to those before", async () => {

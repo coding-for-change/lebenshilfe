@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
@@ -9,6 +15,11 @@ import {
   runInTimeZone,
 } from "../../../../tests/time-zone";
 import { assignedOnWeekdays } from "../../../../tests/assigned-dates";
+import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../tests/confirm-dialog";
 import type { ChildOption } from "./children-filter";
 import type {
   ChildAbsenceItem,
@@ -159,6 +170,19 @@ function card(text: string | RegExp) {
 const deleteButtons = () =>
   screen.queryAllByRole("button", { name: "Löschen" });
 
+/**
+ * Taps "Löschen" in `scope` and returns the question the app asks first, in
+ * its own dialog (decided 2026-12-24).
+ */
+async function askToDelete(
+  user: ReturnType<typeof userEvent.setup>,
+  scope: HTMLElement,
+  title: string,
+) {
+  await user.click(within(scope).getByRole("button", { name: "Löschen" }));
+  return findQuestion(title);
+}
+
 /** The day's total, shown next to the day's heading. */
 function dayTotal() {
   return screen.getByRole("heading", { level: 1 }).parentElement
@@ -202,10 +226,10 @@ describe("TabDay: the day's entries", () => {
     // 3h + 2h 30m + 45m
     expect(screen.getByText("6h 15m")).toBeVisible();
     expect(card("08:00–11:00")).toHaveTextContent(
-      "Lina Beispielkind08:00–11:003hSigniert",
+      "Lina Beispielkind08:00–11:003hUnterschrieben",
     );
     expect(card("15:00–15:45")).toHaveTextContent(
-      "Indirekt — Lina Beispielkind15:00–15:450h 45mSigniert",
+      "Indirekt — Lina Beispielkind15:00–15:450h 45mUnterschrieben",
     );
     expect(card("15:00–15:45")).toHaveTextContent("Elterngespräch");
   });
@@ -331,7 +355,7 @@ describe("TabDay: the day's entries", () => {
     });
 
     expect(card("12:00–09:30")).toHaveTextContent(
-      "Tom Testkind12:00–09:30Zeiten prüfenSigniert",
+      "Tom Testkind12:00–09:30Zeiten prüfenUnterschrieben",
     );
     expect(card("12:00–09:30")).not.toHaveTextContent(/-\d+h/);
     // 2h + 1h 30m; the stored entry takes nothing off.
@@ -364,10 +388,12 @@ describe("TabDay: the day's entries", () => {
       ],
     });
 
-    expect(card("08:00–11:00")).toHaveTextContent("Signiert");
-    expect(card("08:00–11:00")).not.toHaveTextContent("Bestätigung ausstehend");
-    expect(card("12:00–13:00")).toHaveTextContent("Bestätigung ausstehend");
-    expect(card("12:00–13:00")).not.toHaveTextContent("Signiert");
+    expect(card("08:00–11:00")).toHaveTextContent("Unterschrieben");
+    expect(card("08:00–11:00")).not.toHaveTextContent(
+      "Unterschrift ausstehend",
+    );
+    expect(card("12:00–13:00")).toHaveTextContent("Unterschrift ausstehend");
+    expect(card("12:00–13:00")).not.toHaveTextContent("Unterschrieben");
   });
 
   it("marks entries signed together for several children", () => {
@@ -403,7 +429,7 @@ describe("TabDay: the day's entries", () => {
 });
 
 describe("TabDay: withdrawing an entry", () => {
-  it("withdraws the Schulbegleiter's signed entry", async () => {
+  it("asks first, naming the child, the day and the time, then withdraws the entry", async () => {
     const user = userEvent.setup();
     renderDay({
       events: [
@@ -417,8 +443,18 @@ describe("TabDay: withdrawing an entry", () => {
     });
 
     await user.click(withdraw);
+    const question = await findQuestion("Eintrag löschen?");
+
+    expect(questionText(question)).toBe(
+      "Eintrag bei Lina Beispielkind am Mo 02.11.2026, 12:00–14:30 löschen?",
+    );
+    expect(actions.deleteEvent).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
 
     // Only once, however often it is tapped while the request runs.
+    expect(
+      within(question).getByRole("button", { name: "Bitte warten…" }),
+    ).toBeDisabled();
     expect(withdraw).toBeDisabled();
     expect(actions.deleteEvent).toHaveBeenCalledTimes(1);
     expect(actions.deleteEvent).toHaveBeenCalledWith("afternoon");
@@ -426,10 +462,55 @@ describe("TabDay: withdrawing an entry", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht."),
     );
+    await waitFor(() => expect(question).not.toBeInTheDocument());
     expect(withdraw).toBeEnabled();
   });
 
-  it("withdraws the Schulbegleiter's own sick day", async () => {
+  it("withdraws nothing when the Schulbegleiter cancels the question", async () => {
+    const user = userEvent.setup();
+    renderDay({ events: [entry("morning")] });
+
+    const question = await askToDelete(
+      user,
+      card("Lina Beispielkind"),
+      "Eintrag löschen?",
+    );
+    await answer(user, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(actions.deleteEvent).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("names indirect work as such, and an entry without a child without one", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      events: [
+        entry("indirect", { type: "INDIRECT", times: ["13:00", "14:00"] }),
+        entry("pool", { child: null, times: ["15:00", "16:00"] }),
+      ],
+    });
+
+    const indirect = await askToDelete(
+      user,
+      card("Indirekt — Lina Beispielkind"),
+      "Indirekte Leistung löschen?",
+    );
+    expect(questionText(indirect)).toBe(
+      "Indirekte Leistung bei Lina Beispielkind am Mo 02.11.2026, 13:00–14:00 löschen?",
+    );
+    await answer(user, indirect, "Abbrechen");
+    await waitFor(() => expect(indirect).not.toBeInTheDocument());
+
+    const pool = await askToDelete(user, card("Arbeit"), "Eintrag löschen?");
+    expect(questionText(pool)).toBe(
+      "Eintrag am Mo 02.11.2026, 15:00–16:00 löschen?",
+    );
+    await answer(user, pool, "Löschen");
+    expect(actions.deleteEvent).toHaveBeenCalledWith("pool");
+  });
+
+  it("withdraws the Schulbegleiter's own sick day after asking", async () => {
     const user = userEvent.setup();
     renderDay({
       events: [
@@ -443,12 +524,17 @@ describe("TabDay: withdrawing an entry", () => {
     });
 
     expect(card("Krank · ganztägig")).toHaveTextContent("Arzttermin");
-    await user.click(
-      within(card("Krank · ganztägig")).getByRole("button", {
-        name: "Löschen",
-      }),
+    const question = await askToDelete(
+      user,
+      card("Krank · ganztägig"),
+      "Krankheitstag löschen?",
     );
 
+    expect(questionText(question)).toBe(
+      "Krankheitstag am Mo 02.11.2026 löschen?",
+    );
+    expect(actions.deleteEvent).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
     expect(actions.deleteEvent).toHaveBeenCalledWith("sick");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht."),
@@ -471,19 +557,19 @@ describe("TabDay: withdrawing an entry", () => {
     });
 
     expect(card("Krank · ganztägig")).toHaveTextContent(
-      "Bestätigung ausstehend",
+      "Unterschrift ausstehend",
     );
-    await user.click(
-      within(card("Krank · ganztägig")).getByRole("button", {
-        name: "Löschen",
-      }),
+    const question = await askToDelete(
+      user,
+      card("Krank · ganztägig"),
+      "Krankheitstag löschen?",
     );
+    await answer(user, question, "Löschen");
     expect(actions.deleteEvent).toHaveBeenCalledWith("sick");
   });
 
   it("offers Ablehnen instead of Löschen on an admin's change of a signed sick day, also in a handed-over month", async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     actions.rejectCorrection.mockResolvedValue({ ok: true, data: undefined });
     renderDay({
       events: [
@@ -501,46 +587,88 @@ describe("TabDay: withdrawing an entry", () => {
     });
 
     const sick = card("Krank · ganztägig");
-    expect(sick).toHaveTextContent("Bestätigung ausstehend");
+    expect(sick).toHaveTextContent("Unterschrift ausstehend");
     expect(
       within(sick).queryByRole("button", { name: "Löschen" }),
     ).not.toBeInTheDocument();
     await user.click(within(sick).getByRole("button", { name: "Ablehnen" }));
 
-    expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining("Korrektur ablehnen?"),
+    // The app's own dialog, never the browser's box (decided 2026-12-24).
+    const question = await findQuestion("Korrektur ablehnen?");
+    expect(questionText(question)).toBe(
+      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
     );
+    expect(actions.rejectCorrection).not.toHaveBeenCalled();
+    await answer(user, question, "Ablehnen");
     expect(actions.rejectCorrection).toHaveBeenCalledWith("sick-correction");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
         "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.",
       ),
     );
-    vi.mocked(window.confirm).mockRestore();
+    await waitFor(() => expect(question).not.toBeInTheDocument());
   });
 
-  it("shows no Bestätigung ausstehend on the Schulbegleiter's own, signed sick day", () => {
+  it("rejects nothing when the Schulbegleiter cancels the question", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      events: [
+        {
+          ...entry("sick-correction", {
+            type: "SICK",
+            times: null,
+            child: null,
+            signatureKey: null,
+          }),
+          replacesEventId: "sick-original",
+        },
+      ],
+    });
+
+    await user.click(
+      within(card("Krank · ganztägig")).getByRole("button", {
+        name: "Ablehnen",
+      }),
+    );
+    const question = await findQuestion("Korrektur ablehnen?");
+    await answer(user, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(actions.rejectCorrection).not.toHaveBeenCalled();
+  });
+
+  it("shows no Unterschrift ausstehend on the Schulbegleiter's own, signed sick day", () => {
     renderDay({
       events: [entry("sick", { type: "SICK", times: null, child: null })],
     });
 
     expect(card("Krank · ganztägig")).not.toHaveTextContent(
-      "Bestätigung ausstehend",
+      "Unterschrift ausstehend",
     );
   });
 
-  it("shows the server's message when withdrawing is refused", async () => {
+  it("shows the server's message when withdrawing is refused, and keeps the question open", async () => {
     actions.deleteEvent.mockResolvedValue({ ok: false, error: LOCKED_MESSAGE });
     const user = userEvent.setup();
     renderDay({ events: [entry("morning")] });
+    const withdraw = screen.getByRole("button", { name: "Löschen" });
 
-    await user.click(screen.getByRole("button", { name: "Löschen" }));
+    const question = await askToDelete(
+      user,
+      card("Lina Beispielkind"),
+      "Eintrag löschen?",
+    );
+    await answer(user, question, "Löschen");
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(LOCKED_MESSAGE),
     );
     expect(toast.success).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Löschen" })).toBeEnabled();
+    expect(question).toBeInTheDocument();
+    expect(
+      within(question).getByRole("button", { name: "Löschen" }),
+    ).toBeEnabled();
+    expect(withdraw).toBeEnabled();
   });
 });
 
@@ -578,9 +706,13 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(vertretung).toHaveTextContent(
       "VertretungMia Vertretungskind08:00–10:00, 11:00–12:00inkl. Vorviertelstunde · ab 07:45",
     );
-    await user.click(
-      within(vertretung).getByRole("button", { name: "Löschen" }),
+    const question = await askToDelete(user, vertretung, "Vertretung löschen?");
+
+    expect(questionText(question)).toBe(
+      "Vertretung bei Mia Vertretungskind am Mo 02.11.2026, 08:00–10:00, 11:00–12:00 löschen?",
     );
+    expect(actions.deleteOwnVertretung).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
 
     expect(actions.deleteOwnVertretung).toHaveBeenCalledTimes(1);
     expect(actions.deleteOwnVertretung).toHaveBeenCalledWith("request-1");
@@ -617,9 +749,12 @@ describe("TabDay: Vertretungen and requests", () => {
     });
 
     expect(deleteButtons()).toHaveLength(2);
-    await user.click(
-      within(card("11:00–12:00")).getByRole("button", { name: "Löschen" }),
+    const question = await askToDelete(
+      user,
+      card("11:00–12:00"),
+      "Vertretung löschen?",
     );
+    await answer(user, question, "Löschen");
 
     expect(actions.deleteOwnVertretung).toHaveBeenCalledExactlyOnceWith(
       "of-block-2",
@@ -635,6 +770,21 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(deleteButtons()).toHaveLength(0);
   });
 
+  it("undoes nothing when the Schulbegleiter cancels the question", async () => {
+    const user = userEvent.setup();
+    renderDay({ substituteOn: MIA_BLOCKS });
+
+    const question = await askToDelete(
+      user,
+      card("Mia Vertretungskind"),
+      "Vertretung löschen?",
+    );
+    await answer(user, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(actions.deleteOwnVertretung).not.toHaveBeenCalled();
+  });
+
   it("shows the server's message when undoing a Vertretung is refused", async () => {
     actions.deleteOwnVertretung.mockResolvedValue({
       ok: false,
@@ -643,12 +793,18 @@ describe("TabDay: Vertretungen and requests", () => {
     const user = userEvent.setup();
     renderDay({ substituteOn: MIA_BLOCKS });
 
-    await user.click(screen.getByRole("button", { name: "Löschen" }));
+    const question = await askToDelete(
+      user,
+      card("Mia Vertretungskind"),
+      "Vertretung löschen?",
+    );
+    await answer(user, question, "Löschen");
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(LOCKED_MESSAGE),
     );
     expect(toast.success).not.toHaveBeenCalled();
+    expect(question).toBeInTheDocument();
   });
 
   it("shows a Vertretung by a typed name as waiting for the admin, and withdraws it", async () => {
@@ -686,7 +842,14 @@ describe("TabDay: Vertretungen and requests", () => {
     expect(request).toHaveTextContent(
       "Die Verwaltung prüft den eingegebenen Namen und ordnet den Eintrag einem Kind zu. Bis dahin lässt sich der Monat nicht an die Lehrkraft übergeben. Haben Sie sich beim Namen vertippt, löschen Sie den Eintrag und erfassen Sie ihn neu.",
     );
-    await user.click(within(request).getByRole("button", { name: "Löschen" }));
+    const question = await askToDelete(user, request, "Vertretung löschen?");
+
+    // The name as the Schulbegleiter typed it, in quotes.
+    expect(questionText(question)).toBe(
+      "Vertretung bei „Max Muster“ am Mo 02.11.2026, 08:00–12:00 löschen?",
+    );
+    expect(actions.deleteOwnVertretungRequest).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
 
     expect(actions.deleteOwnVertretungRequest).toHaveBeenCalledWith(
       "vertretung-request",
@@ -720,7 +883,16 @@ describe("TabDay: Vertretungen and requests", () => {
       "Indirekte LeistungMax Muster14:00–15:00Elterngespräch",
     );
     expect(request).toHaveTextContent("Erfasst, die Verwaltung prüft");
-    await user.click(within(request).getByRole("button", { name: "Löschen" }));
+    const question = await askToDelete(
+      user,
+      request,
+      "Indirekte Leistung löschen?",
+    );
+
+    expect(questionText(question)).toBe(
+      "Indirekte Leistung bei „Max Muster“ am Mo 02.11.2026, 14:00–15:00 löschen?",
+    );
+    await answer(user, question, "Löschen");
 
     expect(actions.deleteOwnVertretungRequest).toHaveBeenCalledWith(
       "indirect-request",
@@ -728,6 +900,33 @@ describe("TabDay: Vertretungen and requests", () => {
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Antrag nicht gefunden."),
     );
+    expect(question).toBeInTheDocument();
+  });
+
+  it("withdraws no request when the Schulbegleiter cancels the question", async () => {
+    const user = userEvent.setup();
+    renderDay({
+      pendingIndirectRequests: [
+        {
+          id: "indirect-request",
+          date: MONDAY,
+          childNameText: "Max Muster",
+          startTime: "14:00",
+          endTime: "15:00",
+          note: null,
+        },
+      ],
+    });
+
+    const question = await askToDelete(
+      user,
+      card("Max Muster"),
+      "Indirekte Leistung löschen?",
+    );
+    await answer(user, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(actions.deleteOwnVertretungRequest).not.toHaveBeenCalled();
   });
 });
 
@@ -747,7 +946,7 @@ describe("TabDay: a child's sick report", () => {
     createdByUserId: "user-2",
   };
 
-  it("takes back the Schulbegleiter's own report, by the report's id", async () => {
+  it("takes back the Schulbegleiter's own report, by the report's id, after asking", async () => {
     const user = userEvent.setup();
     renderDay({ childAbsences: [OWN, COLLEAGUE] });
 
@@ -759,6 +958,12 @@ describe("TabDay: a child's sick report", () => {
     expect(withdraw[0].parentElement).toHaveTextContent("Lina Beispielkind");
 
     await user.click(withdraw[0]);
+    // The app's own dialog, naming the child and the day (decided
+    // 2026-12-24).
+    const question = await findQuestion("Krankmeldung zurücknehmen?");
+    expect(questionText(question)).toBe("Lina Beispielkind, Mo 02.11.2026");
+    expect(actions.cancelChildSick).not.toHaveBeenCalled();
+    await answer(user, question, "Zurücknehmen");
 
     expect(actions.cancelChildSick).toHaveBeenCalledTimes(1);
     expect(actions.cancelChildSick).toHaveBeenCalledWith("absence-own");
@@ -767,6 +972,22 @@ describe("TabDay: a child's sick report", () => {
         "Krankmeldung zurückgenommen.",
       ),
     );
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+  });
+
+  it("takes back nothing when the Schulbegleiter cancels the question", async () => {
+    const user = userEvent.setup();
+    renderDay({ childAbsences: [OWN] });
+
+    await user.click(screen.getByRole("button", { name: "Zurücknehmen" }));
+    const question = await findQuestion("Krankmeldung zurücknehmen?");
+    await answer(user, question, "Abbrechen");
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(actions.cancelChildSick).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Lina Beispielkind ist krank gemeldet"),
+    ).toBeVisible();
   });
 
   it("shows the server's message when the report can no longer be taken back", async () => {
@@ -781,7 +1002,10 @@ describe("TabDay: a child's sick report", () => {
       screen.getByText("Lina Beispielkind ist krank gemeldet"),
     ).toBeVisible();
     expect(screen.getByText("Fieber")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Zurücknehmen" }));
+    const withdraw = screen.getByRole("button", { name: "Zurücknehmen" });
+    await user.click(withdraw);
+    const question = await findQuestion("Krankmeldung zurücknehmen?");
+    await answer(user, question, "Zurücknehmen");
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
@@ -789,7 +1013,12 @@ describe("TabDay: a child's sick report", () => {
       ),
     );
     expect(toast.success).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Zurücknehmen" })).toBeEnabled();
+    // The question stays open, like every refused question in the app.
+    expect(question).toBeInTheDocument();
+    expect(
+      within(question).getByRole("button", { name: "Zurücknehmen" }),
+    ).toBeEnabled();
+    expect(withdraw).toBeEnabled();
   });
 });
 
@@ -944,6 +1173,21 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     const stundenplan = () =>
       card("Stundenplan der Kinder").querySelectorAll("li");
 
+    it("shows no Stundenplan on the own sick day, as in the week", () => {
+      const plan = {
+        schedules: SCHEDULES,
+        assignedChildIdsByDate: ASSIGNMENTS,
+      };
+      renderDay(plan);
+      expect(stundenplan()).toHaveLength(2);
+      cleanup();
+      renderDay({
+        ...plan,
+        events: [entry("sick", { type: "SICK", times: null, child: null })],
+      });
+      expect(screen.queryByText("Stundenplan der Kinder")).toBeNull();
+    });
+
     it("lists the Monday blocks of the children assigned on Mondays, with the quarter hours once per day", () => {
       renderDay({ schedules: SCHEDULES, assignedChildIdsByDate: ASSIGNMENTS });
 
@@ -984,8 +1228,8 @@ describe.each(NON_BERLIN_TIME_ZONES)(
         ],
       });
 
-      expect(card("Heute sind Schulferien")).toHaveTextContent(
-        "Heute sind SchulferienLina Beispielkind · Herbstferien · bis 06.11.2026",
+      expect(card("Schulferien")).toHaveTextContent(
+        "SchulferienLina Beispielkind · Herbstferien · bis 06.11.2026",
       );
       const rows = Array.from(stundenplan()).map((li) => li.textContent);
       expect(rows).toEqual(["Tom Testkind09:00–12:00"]);
@@ -1011,9 +1255,7 @@ describe.each(NON_BERLIN_TIME_ZONES)(
         ],
       });
 
-      const holidays = within(card("Heute sind Schulferien")).getAllByRole(
-        "listitem",
-      );
+      const holidays = within(card("Schulferien")).getAllByRole("listitem");
       expect(holidays.map((li) => li.textContent)).toEqual([
         "Lina Beispielkind · Herbstferien · bis 06.11.2026",
         "Tom Testkind · bis 02.11.2026",

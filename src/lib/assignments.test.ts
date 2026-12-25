@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  addBackToDay,
+  addBackToSchedule,
   coverDay,
   coverageOn,
   effectiveTime,
-  fitToSchedule,
   resolveAssignmentRange,
   resolveAssignmentsOn,
+  scheduleCovering,
   splitByBlocks,
+  timeBeyond,
+  weeklyTimeLeftOut,
   windowsOverlap,
+  windowsWithout,
   type AssignmentSource,
   type CoverVertretung,
 } from "./assignments";
@@ -191,49 +196,240 @@ describe("windowsOverlap", () => {
   });
 });
 
-describe("fitToSchedule", () => {
-  const schedule = { blocks: [span("08:00", "10:00"), span("10:30", "13:00")] };
+describe("timeBeyond", () => {
+  const blocks = [span("08:00", "10:00"), span("10:30", "13:00")];
 
-  it("names windows outside the Stundenplan and those reaching beyond it", () => {
+  it("names the time outside the blocks: before, after and in a break", () => {
     expect(
-      fitToSchedule(
+      timeBeyond(
         [
-          span("08:00", "10:00"),
-          span("09:00", "11:00"),
-          span("14:00", "15:00"),
-          WHOLE,
+          span("07:30", "09:00"),
+          span("09:30", "11:00"),
+          span("12:00", "14:00"),
         ],
-        schedule,
+        blocks,
       ),
-    ).toEqual({
-      outside: [span("14:00", "15:00")],
-      trimmed: [span("09:00", "11:00")],
-      effective: schedule.blocks,
-    });
-  });
-
-  it("counts a window over a break as reaching beyond the Stundenplan", () => {
-    expect(fitToSchedule([span("09:00", "11:00")], schedule).trimmed).toEqual([
-      span("09:00", "11:00"),
+    ).toEqual([
+      span("07:30", "08:00"),
+      span("10:00", "10:30"),
+      span("13:00", "14:00"),
     ]);
   });
 
-  it("finds every window outside on a day without school, except the whole day", () => {
-    expect(
-      fitToSchedule([span("08:00", "12:00"), WHOLE], { blocks: [] }),
-    ).toEqual({
-      outside: [span("08:00", "12:00")],
-      trimmed: [],
-      effective: [],
-    });
+  it("names none for windows inside, and none for the whole day", () => {
+    expect(timeBeyond([span("08:00", "10:00"), WHOLE], blocks)).toEqual([]);
   });
 
-  it("checks nothing without any Stundenplan", () => {
-    expect(fitToSchedule([span("14:00", "15:00")], null)).toEqual({
-      outside: [],
-      trimmed: [],
-      effective: [span("14:00", "15:00")],
-    });
+  it("names all of a window on a day without school", () => {
+    expect(timeBeyond([span("08:00", "12:00")], [])).toEqual([
+      span("08:00", "12:00"),
+    ]);
+  });
+});
+
+describe("scheduleCovering", () => {
+  it("extends the block that ends where the window goes on", () => {
+    expect(
+      scheduleCovering([span("08:00", "13:00")], [span("09:00", "14:00")]),
+    ).toEqual([span("08:00", "14:00")]);
+  });
+
+  it("extends the block that starts where the window ends", () => {
+    expect(
+      scheduleCovering([span("08:00", "13:00")], [span("07:00", "09:00")]),
+    ).toEqual([span("07:00", "13:00")]);
+  });
+
+  it("fills a break, keeping two blocks that touch", () => {
+    expect(
+      scheduleCovering(
+        [span("08:00", "10:00"), span("10:30", "13:00")],
+        [span("09:00", "11:00")],
+      ),
+    ).toEqual([span("08:00", "10:30"), span("10:30", "13:00")]);
+  });
+
+  it("adds a block for time apart from every block, and on a day without school", () => {
+    expect(
+      scheduleCovering([span("08:00", "12:00")], [span("14:00", "15:00")]),
+    ).toEqual([span("08:00", "12:00"), span("14:00", "15:00")]);
+    expect(scheduleCovering([], [span("08:00", "12:00")])).toEqual([
+      span("08:00", "12:00"),
+    ]);
+  });
+
+  it("keeps the blocks as they are for windows inside, and for the whole day", () => {
+    const blocks = [span("08:00", "10:00"), span("10:00", "12:00")];
+    expect(scheduleCovering(blocks, [span("09:00", "11:00"), WHOLE])).toEqual(
+      blocks,
+    );
+  });
+});
+
+// Decided 2026-12-24: where a day differs from the weekly plan, the weekly
+// one shows as a ghost, and "Wieder hinzufügen" adds back only its time.
+describe("weeklyTimeLeftOut", () => {
+  const schedule = { blocks: [span("08:00", "14:00")] };
+
+  it("is the weekly time the day's own change leaves out, within the Stundenplan", () => {
+    expect(
+      weeklyTimeLeftOut(
+        [span("08:00", "12:00")],
+        [span("08:00", "10:00"), span("13:00", "14:00")],
+        schedule,
+      ),
+    ).toEqual([span("10:00", "12:00")]);
+    // Taken off the day entirely.
+    expect(weeklyTimeLeftOut([WHOLE], [], schedule)).toEqual([
+      span("08:00", "14:00"),
+    ]);
+    // Only time within the Stundenplan.
+    expect(
+      weeklyTimeLeftOut([span("07:00", "15:00")], [], {
+        blocks: [span("08:00", "12:00")],
+      }),
+    ).toEqual([span("08:00", "12:00")]);
+  });
+
+  it("is nothing when the day is not changed, and the windows themselves without a Stundenplan", () => {
+    expect(weeklyTimeLeftOut([span("08:00", "12:00")], null, schedule)).toEqual(
+      [],
+    );
+    expect(
+      weeklyTimeLeftOut(
+        [span("08:00", "12:00")],
+        [span("08:00", "09:00")],
+        null,
+      ),
+    ).toEqual([span("09:00", "12:00")]);
+  });
+});
+
+describe("addBackToDay", () => {
+  const schedule = { blocks: [span("08:00", "14:00")] };
+
+  it("adds back only the ghost's time, and keeps the rest of the day", () => {
+    // Weekly 08–12; that day 08–10 and 13–14: the ghost 10–12 comes back,
+    // 13–14 stays.
+    expect(
+      addBackToDay(
+        [span("08:00", "10:00"), span("13:00", "14:00")],
+        [span("08:00", "12:00")],
+        span("10:00", "12:00"),
+        schedule,
+      ),
+    ).toEqual([span("08:00", "12:00"), span("13:00", "14:00")]);
+  });
+
+  it("is null once the day has the weekly time again: its own change can go", () => {
+    expect(
+      addBackToDay(
+        [span("08:00", "10:00")],
+        [span("08:00", "12:00")],
+        span("10:00", "12:00"),
+        schedule,
+      ),
+    ).toBeNull();
+    // "Ganzer Tag" weekly: the same time as the whole Stundenplan.
+    expect(
+      addBackToDay(
+        [span("08:00", "11:00")],
+        [WHOLE],
+        span("11:00", "14:00"),
+        schedule,
+      ),
+    ).toBeNull();
+    expect(
+      addBackToDay([], [span("09:00", "11:00")], span("09:00", "11:00"), null),
+    ).toBeNull();
+  });
+});
+
+describe("windowsWithout", () => {
+  const schedule = { blocks: [span("08:00", "12:00"), span("13:00", "15:00")] };
+
+  it("shortens a window by the time taken over, at either end or in the middle", () => {
+    expect(
+      windowsWithout(
+        [span("08:00", "12:00")],
+        span("08:00", "10:00"),
+        schedule,
+      ),
+    ).toEqual([span("10:00", "12:00")]);
+    expect(
+      windowsWithout(
+        [span("08:00", "12:00")],
+        span("10:00", "12:00"),
+        schedule,
+      ),
+    ).toEqual([span("08:00", "10:00")]);
+    expect(
+      windowsWithout(
+        [span("08:00", "12:00")],
+        span("09:00", "10:00"),
+        schedule,
+      ),
+    ).toEqual([span("08:00", "09:00"), span("10:00", "12:00")]);
+  });
+
+  it("removes a window the time covers, and keeps the others", () => {
+    expect(
+      windowsWithout(
+        [span("13:00", "15:00"), span("08:00", "10:00")],
+        span("08:00", "10:00"),
+        schedule,
+      ),
+    ).toEqual([span("13:00", "15:00")]);
+  });
+
+  it("cuts a window without times out of the whole Stundenplan", () => {
+    expect(windowsWithout([WHOLE], span("08:00", "10:00"), schedule)).toEqual([
+      span("10:00", "12:00"),
+      span("13:00", "15:00"),
+    ]);
+  });
+
+  it("keeps a window without times when no Stundenplan says when", () => {
+    expect(windowsWithout([WHOLE], span("08:00", "10:00"), null)).toEqual([
+      WHOLE,
+    ]);
+  });
+
+  it("takes everything for a time without times (the whole day)", () => {
+    expect(windowsWithout([span("08:00", "12:00")], WHOLE, schedule)).toEqual(
+      [],
+    );
+  });
+});
+
+describe("addBackToSchedule", () => {
+  it("adds back only the missing time, joined to a block it touches, and keeps the rest of the day", () => {
+    // Weekly 08–12 and 13–15; that day 07:30–12:00 (extended for a
+    // Zuweisung) without the afternoon.
+    expect(
+      addBackToSchedule(
+        [span("07:30", "12:00")],
+        [span("08:00", "12:00"), span("13:00", "15:00")],
+        [span("13:00", "15:00")],
+      ),
+    ).toEqual([span("07:30", "12:00"), span("13:00", "15:00")]);
+    expect(
+      addBackToSchedule(
+        [span("08:00", "10:00"), span("13:00", "15:00")],
+        [span("08:00", "12:00"), span("13:00", "15:00")],
+        [span("10:00", "11:00")],
+      ),
+    ).toEqual([span("08:00", "11:00"), span("13:00", "15:00")]);
+  });
+
+  it("is null once the day has the weekly time again: its own Stundenplan can go", () => {
+    expect(
+      addBackToSchedule(
+        [span("08:00", "11:00")],
+        [span("08:00", "12:00")],
+        [span("11:00", "12:00")],
+      ),
+    ).toBeNull();
   });
 });
 
@@ -373,6 +569,23 @@ describe("coverDay", () => {
     expect(on("09:30", "13:00", forAnna(span("08:00", "09:30")))).toMatchObject(
       { spans: [], empty: true },
     );
+  });
+
+  it("gives a Vertretung left with nothing to cover no time, even with its own times in the Stundenplan", () => {
+    // Anna's day was changed to 10–12; Carl's Vertretung 08–10 is left over.
+    const d = coverDay({
+      schedule: { blocks: [span("08:00", "12:00")] },
+      slots: [{ profileId: "anna", ...span("10:00", "12:00") }],
+      vertretungen: [forAnna(span("08:00", "10:00"))],
+    });
+
+    expect(d.coverers[1]).toMatchObject({
+      profileId: "carl",
+      spans: [],
+      empty: true,
+    });
+    expect(d.covered).toEqual([span("10:00", "12:00")]);
+    expect(d.open).toEqual([span("08:00", "10:00")]);
   });
 
   it("has no known time for a substitute when the replaced one has none", () => {

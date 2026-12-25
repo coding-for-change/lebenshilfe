@@ -60,6 +60,41 @@ export async function saveAssignmentPlanVersion(
 }
 
 /**
+ * Inserts one Schulbegleiter's Zuweisung with one child on one weekday from
+ * `validFrom`, running until their next version, which stays (decided by the
+ * developer 2026-12-24: a plan version runs until the next one). Only a
+ * version starting on that very date is replaced. Used for the person
+ * someone replaces ("ersetzen" from a date).
+ */
+export async function insertAssignmentPlanVersion(
+  data: {
+    childId: string;
+    profileId: string;
+    weekday: number;
+    validFrom: string;
+    blocks: { startTime: string | null; endTime: string | null }[];
+  },
+  db?: Db,
+) {
+  const { childId, profileId, weekday } = data;
+  const validFrom = isoToDate(data.validFrom);
+  return withTransaction(db, async (tx) => {
+    await tx.assignmentPlan.deleteMany({
+      where: { childId, profileId, weekday, validFrom },
+    });
+    return tx.assignmentPlan.create({
+      data: {
+        childId,
+        profileId,
+        weekday,
+        validFrom,
+        blocks: { create: data.blocks },
+      },
+    });
+  });
+}
+
+/**
  * Start dates of one Schulbegleiter's Zuweisung versions with a child for one
  * weekday on or after a date (replaced when saving from it).
  */

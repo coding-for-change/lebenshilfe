@@ -11,6 +11,11 @@ import {
   drawSignature,
 } from "../../../../tests/setup-dom";
 import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../tests/confirm-dialog";
+import {
   ConfirmChangesDialog,
   type PendingConfirmEvent,
 } from "./confirm-changes-dialog";
@@ -148,11 +153,16 @@ describe("ConfirmChangesDialog", () => {
     );
   });
 
-  it("speaks of one entry in the singular", () => {
+  it("speaks of one entry in the singular", async () => {
+    const user = userEvent.setup();
     renderDialog([CORRECTION]);
 
     expect(confirmDialog()).toHaveAccessibleDescription(
       "Ein Eintrag wurde von der Verwaltung erstellt, geändert oder wiederhergestellt. Bitte prüfen und signieren Sie ihn, um ihn zu bestätigen.",
+    );
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    expect(signatureDialog()).toHaveAccessibleDescription(
+      "Mit Ihrer Unterschrift bestätigen Sie einen Eintrag.",
     );
   });
 
@@ -161,8 +171,10 @@ describe("ConfirmChangesDialog", () => {
     const { onConfirmed, onLater } = renderDialog();
 
     await user.click(screen.getByRole("button", { name: "Signieren" }));
+    // The pad says how many entries the signature covers, as the hand-over's
+    // pad shows its totals.
     expect(signatureDialog()).toHaveAccessibleDescription(
-      "Mit Ihrer Unterschrift bestätigen Sie die aufgeführten Einträge.",
+      "Mit Ihrer Unterschrift bestätigen Sie 2 Einträge.",
     );
     expect(
       within(signatureDialog()).getByText("Testperson Eins (Mitarbeiter)"),
@@ -246,22 +258,81 @@ describe("ConfirmChangesDialog", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  // "Ablehnen" asks in the app's own dialog, over this one, never in the
+  // browser's box (decided 2026-12-24).
+  it("asks before rejecting, over the list, and rejects once confirmed", async () => {
+    rejectCorrection.mockResolvedValue({ ok: true, data: undefined });
+    const user = userEvent.setup();
+    const { onLater } = renderDialog([{ ...CORRECTION, isCorrection: true }]);
+
+    await user.click(
+      within(confirmDialog()).getByRole("button", { name: "Ablehnen" }),
+    );
+
+    const question = await findQuestion("Korrektur ablehnen?");
+    expect(questionText(question)).toBe(
+      "Die Änderung der Verwaltung wird verworfen. Ihr ursprünglicher, unterschriebener Eintrag gilt wieder.",
+    );
+    expect(rejectCorrection).not.toHaveBeenCalled();
+    await answer(user, question, "Ablehnen");
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Korrektur abgelehnt. Ihr ursprünglicher Eintrag gilt wieder.",
+      ),
+    );
+    expect(rejectCorrection).toHaveBeenCalledExactlyOnceWith("event-1");
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    // The list is the page's to close, once the entry is gone from it.
+    expect(onLater).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "Abbrechen",
+      (user: ReturnType<typeof userEvent.setup>, question: HTMLElement) =>
+        answer(user, question, "Abbrechen"),
+    ],
+    [
+      "Escape",
+      (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}"),
+    ],
+  ])("rejects nothing on %s, and leaves the list open", async (_, cancel) => {
+    const user = userEvent.setup();
+    const { onLater } = renderDialog([{ ...CORRECTION, isCorrection: true }]);
+
+    await user.click(
+      within(confirmDialog()).getByRole("button", { name: "Ablehnen" }),
+    );
+    const question = await findQuestion("Korrektur ablehnen?");
+    await cancel(user, question);
+
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(rejectCorrection).not.toHaveBeenCalled();
+    expect(onLater).not.toHaveBeenCalled();
+    expect(confirmDialog()).toBeVisible();
+  });
+
   // After any refused "Ablehnen" the list is loaded again, so a correction
-  // that can no longer be rejected is gone or shows its current state.
+  // that can no longer be rejected is gone or shows its current state. The
+  // question closes, as the correction may no longer be there.
   it("loads the entries again after a refused rejection and shows the reason", async () => {
     const reason =
       "Die Korrektur kann nicht abgelehnt werden: Die Korrektur wurde bereits zurückgenommen.";
     rejectCorrection.mockResolvedValue({ ok: false, error: reason });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const user = userEvent.setup();
     renderDialog([{ ...CORRECTION, isCorrection: true }]);
 
     await user.click(screen.getByRole("button", { name: "Ablehnen" }));
+    const question = await findQuestion("Korrektur ablehnen?");
+    await answer(user, question, "Ablehnen");
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(reason));
     expect(rejectCorrection).toHaveBeenCalledWith("event-1");
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(toast.success).not.toHaveBeenCalled();
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    expect(confirmDialog()).toBeVisible();
   });
 
   it("lets the Schulbegleiter put it off without signing", async () => {
@@ -273,6 +344,150 @@ describe("ConfirmChangesDialog", () => {
     expect(onLater).toHaveBeenCalledTimes(1);
     expect(onConfirmed).not.toHaveBeenCalled();
     expect(confirmWorkEvents).not.toHaveBeenCalled();
+  });
+});
+
+// AutoRefresh loads the page's data again every 60 s and on coming back to
+// the app, also while the signature pad is open. The signature covers the
+// entries as the list showed them when "Signieren" was pressed: an entry an
+// admin added or changed meanwhile is not signed with them. The server then
+// refuses, as the entries awaiting confirmation are no longer the ones
+// shown, and the Schulbegleiter checks the new list and signs again
+// (DECISIONS.md, "A refresh never costs typed input").
+describe("ConfirmChangesDialog while the page loads its data again", () => {
+  function dialog(events: PendingConfirmEvent[]) {
+    return (
+      <ConfirmChangesDialog
+        open
+        onLater={vi.fn()}
+        onConfirmed={vi.fn()}
+        events={events}
+        signerLabel="Testperson Eins (Mitarbeiter)"
+      />
+    );
+  }
+
+  /**
+   * Opens the signature pad on `shown`, draws, lets the page load `reloaded`
+   * and confirms.
+   */
+  async function signWhileReloaded(
+    shown: PendingConfirmEvent[],
+    reloaded: PendingConfirmEvent[],
+  ) {
+    const user = userEvent.setup();
+    const view = render(dialog(shown));
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    await drawSignature();
+    view.rerender(dialog(reloaded));
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+    await waitFor(() => expect(confirmWorkEvents).toHaveBeenCalledTimes(1));
+    return { user };
+  }
+
+  it.each([
+    {
+      shown: [CORRECTION],
+      reloaded: [CORRECTION, INDIRECT],
+      subtitle: "Mit Ihrer Unterschrift bestätigen Sie einen Eintrag.",
+    },
+    {
+      shown: [CORRECTION, INDIRECT],
+      reloaded: [CORRECTION],
+      subtitle: "Mit Ihrer Unterschrift bestätigen Sie 2 Einträge.",
+    },
+  ])(
+    "counts on the pad the entries shown at Signieren ($shown.length), not those the page loaded since ($reloaded.length)",
+    async ({ shown, reloaded, subtitle }) => {
+      const user = userEvent.setup();
+      const view = render(dialog(shown));
+      await user.click(screen.getByRole("button", { name: "Signieren" }));
+      expect(signatureDialog()).toHaveAccessibleDescription(subtitle);
+
+      view.rerender(dialog(reloaded));
+
+      // The list behind the pad (hidden from assistive technology while the
+      // pad is open) shows what the page loaded since.
+      const list = screen
+        .getByRole("heading", { name: "Änderungen bestätigen", hidden: true })
+        .closest<HTMLElement>('[role="dialog"]');
+      expect(
+        within(list!).getAllByRole("listitem", { hidden: true }),
+      ).toHaveLength(reloaded.length);
+      expect(signatureDialog()).toHaveAccessibleDescription(subtitle);
+    },
+  );
+
+  it("signs only the entries shown, not one an admin added while the pad was open", async () => {
+    await signWhileReloaded([CORRECTION], [CORRECTION, INDIRECT]);
+
+    expect(confirmWorkEvents).toHaveBeenCalledWith({
+      entries: [{ id: "event-1", version: "2026-12-18T09:15:00.123Z" }],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
+  });
+
+  it("signs an entry in the version shown, not in the one an admin saved while the pad was open", async () => {
+    await signWhileReloaded(
+      [CORRECTION],
+      [
+        {
+          ...CORRECTION,
+          version: "2026-12-23T10:00:00.000Z",
+          endTime: "14:00",
+        },
+      ],
+    );
+
+    expect(confirmWorkEvents).toHaveBeenCalledWith({
+      entries: [{ id: "event-1", version: "2026-12-18T09:15:00.123Z" }],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
+  });
+
+  it("signs the entries shown when the page loads the same data", async () => {
+    await signWhileReloaded(
+      [CORRECTION, INDIRECT],
+      structuredClone([CORRECTION, INDIRECT]),
+    );
+
+    expect(confirmWorkEvents).toHaveBeenCalledWith({
+      entries: [
+        { id: "event-1", version: "2026-12-18T09:15:00.123Z" },
+        { id: "event-2", version: "2026-12-17T14:02:30.456Z" },
+      ],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
+  });
+
+  it("signs the new list once the refused confirmation sent the Schulbegleiter back to it", async () => {
+    confirmWorkEvents.mockResolvedValueOnce({
+      ok: false,
+      error: CONFIRMATION_OUTDATED,
+    });
+    const { user } = await signWhileReloaded(
+      [CORRECTION],
+      [CORRECTION, INDIRECT],
+    );
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(within(confirmDialog()).getAllByRole("listitem")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Signieren" }));
+    await drawSignature();
+    await user.click(
+      within(signatureDialog()).getByRole("button", { name: "Bestätigen" }),
+    );
+
+    await waitFor(() => expect(confirmWorkEvents).toHaveBeenCalledTimes(2));
+    expect(confirmWorkEvents).toHaveBeenLastCalledWith({
+      entries: [
+        { id: "event-1", version: "2026-12-18T09:15:00.123Z" },
+        { id: "event-2", version: "2026-12-17T14:02:30.456Z" },
+      ],
+      signaturePngBase64: CANVAS_PNG_DATA_URL,
+    });
   });
 });
 

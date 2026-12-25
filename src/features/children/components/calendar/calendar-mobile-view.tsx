@@ -1,6 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 import { savePlanChange } from "../../emptied-vertretungen";
+import { useConfirm } from "@/components/use-confirm";
 
 import { useMemo, useState } from "react";
 import {
@@ -9,14 +10,13 @@ import {
   ChevronRight,
   Pencil,
   Plus,
-  Trash2,
+  Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { MobileSheet } from "@/components/mobile-sheet";
 import { cn, formatDate } from "@/lib/utils";
 import {
-  minutesInBerlin,
   parseIsoDate,
   todayBerlinUtcMidnight,
   todayIsoBerlin,
@@ -30,44 +30,56 @@ import {
   type PlanVersion,
 } from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
-import { PersonMissingLines, UnassignedLine } from "./plan-block-box";
-import { buildChildDay } from "../../child-day";
-import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
-import { pastUntilFor } from "@/lib/calendar-fill";
+import type { PlaceStart, Placing } from "./placing";
+import { blockMarkWords } from "./plan-block-box";
 import {
-  DayNumber,
-  DeviationAlert,
+  BlockPanel,
+  PersonMissingLines,
+  SickOpenLine,
+  cardKey,
+} from "./block-panel";
+import { BlockSectionRow, type DayContext } from "./block-sections";
+import { useDeleteEntry } from "./use-delete-entry";
+import { formLessons, weeklyBlocksOn } from "../../day-lessons";
+import { holidayTitle } from "@/components/calendar/holiday-title";
+import type { BlockSection, ChildDay } from "../../child-day";
+import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
+import { overlaps } from "@/lib/calendar-fill";
+import {
+  Badge,
+  DayChip,
   FillDeviationLines,
   ENTRY_ONLY_FRAME,
   EntryList,
-  FILL_CLASSES,
-  FillLayer,
-  PLAN_FRAME,
+  EntryRemarks,
+  GHOST_FRAME,
   TINT_HEADER,
-  VERTRETUNG_MARK,
 } from "@/components/calendar/plan-boxes";
-import { TimeRangeFields } from "./event-form-shell";
+import { ADD_BESIDE_DATE } from "@/components/calendar/week-head";
+import { DayStrip } from "@/components/calendar/day-strip";
+import { weekMarks } from "../../week-check";
+import { ScheduleFormSheet } from "./schedule-form-sheet";
 import {
   DAY_LABELS_DE,
-  DAY_SHORT_DE,
   dayMonthLabel,
   germanWeekRangeLabel,
   weekIsoDates,
 } from "@/components/calendar/week-utils";
 import { resetDayScheduleAction, setDayScheduleAction } from "../../actions";
+import { addBackScheduleTime } from "./add-back-schedule";
 import type {
   SerializedAbsence,
   SerializedAssignment,
   SerializedAssignmentSource,
   SerializedSchoolHoliday,
   SerializedVertretung,
-  SerializedWorkEvent,
 } from "../../serialize";
 
 type SchoolAssistantOption = { id: string; name: string };
 
 type Props = {
   childId: string;
+  childName: string;
   /** Monday of the shown week, UTC midnight of its date (see week-utils.ts). */
   weekStart: Date;
   onPrevWeek: () => void;
@@ -82,13 +94,16 @@ type Props = {
   assignmentSources: SerializedAssignmentSource[];
   absences: SerializedAbsence[];
   vertretungen: SerializedVertretung[];
-  workEventsByDate: Map<string, SerializedWorkEvent[]>;
-  /** False until the week's entries are loaded: then none counts as missing. */
-  entriesKnown: boolean;
+  /** The days Mo … So as the calendar draws them. */
+  days: ChildDay[];
   /** Schulbegleiter reported sick per date. */
   sickByDate: Map<string, Set<string>>;
   holidays: SerializedSchoolHoliday[];
   schoolAssistantOptions: SchoolAssistantOption[];
+  /** Tap-to-place in progress (the calendar shows its banner). */
+  placing?: Placing;
+  /** "+" → Zuweisung or Vertretung: start placing on that date. */
+  onPlace: (date: string, start: PlaceStart) => void;
   onChanged: () => void;
 };
 
@@ -104,6 +119,7 @@ type ScheduleSheetState =
  */
 export function CalendarMobileView({
   childId,
+  childName,
   weekStart,
   onPrevWeek,
   onNextWeek,
@@ -114,11 +130,12 @@ export function CalendarMobileView({
   assignmentSources,
   absences,
   vertretungen,
-  workEventsByDate,
-  entriesKnown,
+  days,
   sickByDate,
   holidays,
   schoolAssistantOptions,
+  placing,
+  onPlace,
   onChanged,
 }: Props) {
   const todayIso = todayIsoBerlin();
@@ -129,6 +146,13 @@ export function CalendarMobileView({
   // The dates of the days Mo … So; a day shows and saves exactly its date.
   const weekDates = useMemo(() => weekIsoDates(weekStart), [weekStart]);
   const [scheduleSheet, setScheduleSheet] = useState<ScheduleSheetState>(null);
+  // A block's panel (decided by the developer 2026-12-24, see BlockPanel):
+  // the card opened first, and while placing the section tapped.
+  const [blockSheet, setBlockSheet] = useState<{
+    blockId: string;
+    focus: string | null;
+    section: BlockSection | null;
+  } | null>(null);
 
   // The Stundenplan of each date of the visible week (the date's own, or the
   // weekly plan version in effect).
@@ -168,26 +192,9 @@ export function CalendarMobileView({
     return map;
   }, [vertretungen, weekDates]);
 
-  const dayDots = useMemo(() => {
-    const out: string[][] = [];
-    for (let wd = 0; wd < 7; wd++) {
-      const iso = weekDates[wd];
-      const dots: string[] = [];
-      if (dayPlans[wd].blocks.length) dots.push("bg-sky-500");
-      if (assignmentsByWeekday.get(wd)?.length) dots.push("bg-primary");
-      if (vertretungenByDate.get(iso)?.length) dots.push("bg-amber-500");
-      if (absencesByWeekday.get(wd)) dots.push("bg-red-500");
-      out.push(dots);
-    }
-    return out;
-  }, [
-    weekDates,
-    dayPlans,
-    assignmentsByWeekday,
-    vertretungenByDate,
-    absencesByWeekday,
-  ]);
+  const marks = useMemo(() => weekMarks(days), [days]);
 
+  const { ask, dialog: confirmDialog } = useConfirm();
   const selectedIso = weekDates[selectedWeekday];
   const dayPlan = dayPlans[selectedWeekday];
   const daySchedules = dayPlan.blocks.map((b) => ({
@@ -197,8 +204,10 @@ export function CalendarMobileView({
 
   async function resetDay() {
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(resetDayScheduleAction(childId, dayPlan.date, confirmed)),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(resetDayScheduleAction(childId, dayPlan.date, confirmed)),
+        ask,
       );
       if (!saved) return;
       toast.success("Wochenstundenplan gilt wieder.");
@@ -209,6 +218,32 @@ export function CalendarMobileView({
       );
     }
   }
+  // "Block an diesem Tag entfernen" from a block's panel.
+  async function deleteBlock(id: string) {
+    try {
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            setDayScheduleAction({
+              confirmed,
+              childId,
+              date: dayPlan.date,
+              blocks: dayPlan.blocks
+                .filter((b) => b.id !== id)
+                .map(({ startTime, endTime }) => ({ startTime, endTime })),
+            }),
+          ),
+        ask,
+      );
+      if (!saved) return;
+      toast.success("Block für diesen Tag entfernt.");
+      onChanged();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
+      );
+    }
+  }
   const dayAssignments = assignmentsByWeekday.get(selectedWeekday) ?? [];
   const dayAbsence = absencesByWeekday.get(selectedWeekday) ?? null;
   const dayVertretungen = vertretungenByDate.get(selectedIso) ?? [];
@@ -216,24 +251,42 @@ export function CalendarMobileView({
     holidays.find(
       (h) => selectedIso >= h.startDate && selectedIso <= h.endDate,
     ) ?? null;
-  const childDay = buildChildDay({
-    blocks: dayPlan.blocks,
-    assignments: dayAssignments,
-    vertretungen: dayVertretungen,
-    entries: workEventsByDate.get(selectedIso) ?? [],
-    sickUserIds: sickByDate.get(selectedIso) ?? new Set(),
-    absent: dayAbsence !== null,
-    holiday: dayHolidayEntry !== null,
-    pastUntil: entriesKnown
-      ? pastUntilFor(selectedIso, todayIso, minutesInBerlin())
-      : 0,
-  });
+  const weeklyAssignments = weeklyAssignmentsOn(assignmentSources, selectedIso);
+  const childDay = days[selectedWeekday];
   const planBoxById = new Map(childDay.planBoxes.map((p) => [p.block.id, p]));
+  const lessons = formLessons(schedulePlans, dayPlan);
+  const context: DayContext = {
+    childId,
+    childName,
+    isoDate: selectedIso,
+    lessons,
+    hasPlan: hasStundenplan(dayPlan),
+    blocks: dayPlan.blocks.map((b) => ({ start: b.startTime, end: b.endTime })),
+    assignments: dayAssignments,
+    weeklyAssignments,
+    vertretungen: dayVertretungen,
+    sickUserIds: sickByDate.get(selectedIso),
+    entries: childDay.entries,
+    schoolAssistantOptions,
+    placing,
+    onChanged,
+  };
+  // While placing, only the day's sections (and chips) can be tapped.
+  const still = placing !== undefined;
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(onChanged);
 
   return (
     <div className="flex flex-col gap-3">
+      {confirmDialog}
+      {entryDialog}
       {/* Week navigation */}
-      <div className="flex items-center justify-between gap-2">
+      <div
+        inert={still}
+        className={cn(
+          "flex items-center justify-between gap-2",
+          still && "opacity-40",
+        )}
+      >
         <Button
           variant="outline"
           size="icon"
@@ -264,76 +317,57 @@ export function CalendarMobileView({
         </Button>
       </div>
 
-      {/* Week strip */}
-      <div className="grid grid-cols-7 gap-1">
-        {DAY_SHORT_DE.map((label, wd) => {
-          const iso = weekDates[wd];
-          const isSelected = wd === selectedWeekday;
-          const isToday = iso === todayIso;
-          return (
-            <button
-              key={label}
-              type="button"
-              onClick={() => setSelectedWeekday(wd)}
-              aria-pressed={isSelected}
-              className={cn(
-                "flex min-h-[3.25rem] flex-col items-center gap-1 rounded-lg border py-1.5 text-xs transition-colors",
-                isSelected
-                  ? "border-primary bg-primary/10"
-                  : "border-transparent hover:bg-accent",
-                isToday && !isSelected && "text-primary",
-              )}
-            >
-              <span className="uppercase text-muted-foreground">{label}</span>
-              <DayNumber
-                isoDate={iso}
-                today={isToday}
-              />
-              <span className="flex h-1.5 items-center gap-0.5">
-                {dayDots[wd].map((c, i) => (
-                  <span
-                    key={i}
-                    className={cn("size-1.5 rounded-full", c)}
-                  />
-                ))}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <DayStrip
+        days={weekDates.map((isoDate, wd) => ({
+          isoDate,
+          mark: marks[wd],
+          tint: days[wd].tint,
+        }))}
+        selected={selectedWeekday}
+        today={todayIso}
+        inert={still}
+        onSelect={setSelectedWeekday}
+      />
 
-      <div className="text-sm font-semibold">
-        {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
-      </div>
-
-      {/* Whole-day items: assignments, substitutions, sick days. None in
-          the holidays: nothing is planned then. */}
-      {dayHolidayEntry ? null : (
-        <section className="rounded-lg border p-3">
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Ganztägig
-          </h4>
+      {/* The day: "+" beside its date; below, a sick day and what has no place
+          in a block. No "+" in the holidays: nothing is planned then. */}
+      <div className="relative flex flex-col gap-2">
+        <span className="flex min-h-9 items-center text-base font-semibold">
+          {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
+        </span>
+        {dayHolidayEntry ? (
+          <DayChip
+            kind="holiday"
+            title={holidayTitle(dayHolidayEntry)}
+            className="w-auto self-start"
+          />
+        ) : (
           <DayQuickAddSection
             isoDate={selectedIso}
             childId={childId}
+            childName={childName}
+            lessons={lessons}
             assignments={dayAssignments}
             absence={dayAbsence}
             vertretungen={dayVertretungen}
-            weeklyAssignments={weeklyAssignmentsOn(
-              assignmentSources,
-              selectedIso,
-            )}
+            unplaced={childDay.unplaced}
+            entries={childDay.entries}
+            weeklyAssignments={weeklyAssignments}
             daySchedules={daySchedules}
             hasPlan={hasStundenplan(dayPlan)}
             sickUserIds={sickByDate.get(selectedIso)}
             schoolAssistantOptions={schoolAssistantOptions}
+            onPlace={(start) => onPlace(selectedIso, start)}
+            placing={placing}
+            onOpenWeeklyPlan={onOpenWeeklyPlan}
             onChanged={onChanged}
+            addClassName={ADD_BESIDE_DATE}
           />
-        </section>
-      )}
+        )}
+      </div>
 
-      {/* Why nothing is planned / Vertretung: tinted like the desktop column. */}
-      {childDay.tint ? (
+      {/* Why nothing is planned, tinted like the desktop column. */}
+      {childDay.tint === "sick" || childDay.tint === "holiday" ? (
         <p
           className={cn(
             "rounded-lg px-3 py-2 text-sm",
@@ -342,38 +376,84 @@ export function CalendarMobileView({
         >
           {childDay.tint === "sick"
             ? "Kind krank – kein Einsatz geplant, Stundenplan nicht änderbar."
-            : childDay.tint === "holiday"
-              ? `${dayHolidayEntry?.name ?? "Ferien"} – kein Einsatz geplant, Stundenplan nicht änderbar.`
-              : "Vertretung an diesem Tag."}
+            : `${dayHolidayEntry?.name ?? "Ferien"} – kein Einsatz geplant, Stundenplan nicht änderbar.`}
         </p>
       ) : null}
 
       {/* Stundenplan of this date: fill = Zuweisung / Eintrag. */}
       <section className="rounded-lg border p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Stundenplan
-          </h4>
+          <h4 className="text-sm font-semibold">Stundenplan</h4>
           <Button
             size="sm"
             variant="outline"
             // Nothing is planned on sick days or in the holidays (see the
             // note above), so the hidden Stundenplan can't be changed.
-            disabled={childDay.tint === "sick" || childDay.tint === "holiday"}
+            disabled={
+              still || childDay.tint === "sick" || childDay.tint === "holiday"
+            }
             onClick={() => setScheduleSheet({ mode: "create" })}
           >
             <Plus /> Block
           </Button>
         </div>
-        {dayPlan.source === "day" ? (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-900 dark:text-sky-200">
+        {/* The weekly Stundenplan where this date's leaves it out: faint,
+            with "Wieder hinzufügen" (decided 2026-12-24). */}
+        {childDay.scheduleGhosts.length > 0 ? (
+          <ul
+            inert={still}
+            className={cn("mb-2 flex flex-col gap-2", still && "opacity-30")}
+          >
+            {childDay.scheduleGhosts.map((g) => (
+              <li
+                key={g.key}
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
+                  GHOST_FRAME,
+                )}
+              >
+                <span className="text-muted-foreground">
+                  Laut Wochenstundenplan{" "}
+                  <span className="tabular-nums">
+                    {g.start}–{g.end}
+                  </span>
+                  ; an diesem Tag nicht:{" "}
+                  <span className="tabular-nums">
+                    {g.missing.map((m) => `${m.start}–${m.end}`).join(", ")}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    addBackScheduleTime({
+                      childId,
+                      date: dayPlan.date,
+                      blocks: dayPlan.blocks,
+                      weeklyBlocks:
+                        weeklyBlocksOn(schedulePlans, dayPlan.date) ?? [],
+                      missing: g.missing,
+                      onChanged,
+                      ask,
+                    })
+                  }
+                >
+                  <Undo2 />
+                  Wieder hinzufügen
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : dayPlan.source === "day" ? (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-cal-plan/30 bg-cal-plan-soft px-2 py-1 text-xs text-cal-plan">
             <span>Nur für diesen Tag geändert.</span>
             <button
               type="button"
               className="font-medium underline-offset-2 hover:underline"
+              title="Setzt den ganzen Tag zurück: Alle Änderungen am Stundenplan dieses Tages gehen verloren."
               onClick={resetDay}
             >
-              Zurücksetzen
+              Wieder den Wochenstundenplan verwenden
             </button>
           </div>
         ) : null}
@@ -386,52 +466,81 @@ export function CalendarMobileView({
             {daySchedules.map((s) => {
               const box = planBoxById.get(s.id);
               return (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setScheduleSheet({ mode: "edit", schedule: s })
-                    }
-                    className={cn(
-                      "flex w-full gap-2 rounded-md border p-2 text-left transition-colors active:brightness-95",
-                      box ? PLAN_FRAME : "border-border text-muted-foreground",
-                      box?.coverers.some((c) => c.vertretung) &&
-                        VERTRETUNG_MARK,
-                    )}
-                  >
-                    <span
-                      aria-hidden
-                      className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
+                <li
+                  key={s.id}
+                  className={cn(
+                    "flex gap-2 rounded-md border p-2",
+                    !box && "text-muted-foreground",
+                  )}
+                >
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <button
+                      type="button"
+                      disabled={still}
+                      aria-label={`Stundenplan ${s.startTime}–${s.endTime}${box ? blockMarkWords(box) : ""}`}
+                      onClick={() =>
+                        box
+                          ? setBlockSheet({
+                              blockId: s.id,
+                              focus: null,
+                              section: null,
+                            })
+                          : setScheduleSheet({ mode: "edit", schedule: s })
+                      }
+                      className="flex items-center justify-between gap-2 text-left active:brightness-95"
                     >
-                      {box ? (
-                        <FillLayer
-                          start={box.start}
-                          end={box.end}
-                          fills={box.fills}
-                        />
-                      ) : null}
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col gap-1">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5">
-                          <span className="font-medium tabular-nums">
-                            {s.startTime}–{s.endTime}
-                          </span>
-                          {box?.alert ? <DeviationAlert /> : null}
-                        </span>
-                        <Pencil className="size-4 text-muted-foreground" />
+                      {/* What is off stands once, below (its label says it). */}
+                      <span className="font-medium tabular-nums">
+                        {s.startTime}–{s.endTime}
                       </span>
-                      {!box ? (
-                        <span className="text-xs">Kein Einsatz geplant</span>
-                      ) : box.coverers.length === 0 ? (
-                        <span className="text-xs">Keine Zuweisung</span>
-                      ) : null}
-                      {box ? <FillDeviationLines fills={box.fills} /> : null}
-                      {box ? <PersonMissingLines people={box.people} /> : null}
-                      {box ? <UnassignedLine spans={box.unassigned} /> : null}
-                      {box ? <EntryList entries={box.entries} /> : null}
-                    </span>
-                  </button>
+                      {box ? (
+                        <ChevronRight className="size-4 text-muted-foreground" />
+                      ) : (
+                        <Pencil className="size-4 text-muted-foreground" />
+                      )}
+                    </button>
+                    {!box ? (
+                      <span className="text-xs">Kein Einsatz geplant</span>
+                    ) : (
+                      <ul className="flex flex-col gap-1">
+                        {box.sections.map((section) => (
+                          <li key={section.key}>
+                            <BlockSectionRow
+                              section={section}
+                              fills={box.fills}
+                              context={context}
+                              onPick={(picked) =>
+                                setBlockSheet({
+                                  blockId: s.id,
+                                  focus: cardKey(picked),
+                                  section: still ? picked : null,
+                                })
+                              }
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {box ? <FillDeviationLines fills={box.fills} /> : null}
+                    {box ? <PersonMissingLines people={box.people} /> : null}
+                    {box ? <SickOpenLine spans={box.sickOpen} /> : null}
+                    {box ? (
+                      <EntryRemarks
+                        entries={childDay.entries.filter((e) =>
+                          overlaps(e, {
+                            start: box.block.startTime,
+                            end: box.block.endTime,
+                          }),
+                        )}
+                      />
+                    ) : null}
+                    {box ? (
+                      <EntryList
+                        entries={box.entries}
+                        onDelete={deleteEntry}
+                      />
+                    ) : null}
+                  </div>
                 </li>
               );
             })}
@@ -439,31 +548,73 @@ export function CalendarMobileView({
         )}
       </section>
 
-      {/* Recorded time outside the Stundenplan: transparent red. */}
+      {/* Recorded time outside the Stundenplan: Überstunden, amber. */}
       {childDay.extraBoxes.length > 0 ? (
-        <section
-          className={cn(
-            "rounded-lg p-3",
-            FILL_CLASSES.entryOnly,
-            ENTRY_ONLY_FRAME,
-          )}
-        >
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-red-700 dark:text-red-300">
-            Einträge ohne Stundenplan
+        <section className={cn("rounded-lg p-3", ENTRY_ONLY_FRAME)}>
+          <h4 className="mb-2 text-xs font-semibold text-cal-check-text">
+            Einträge ohne Stundenplan (Überstunden, +)
           </h4>
           <ul className="flex flex-col gap-2">
             {childDay.extraBoxes.map((x) => (
               <li key={x.key}>
                 <div className="flex items-center gap-1.5 text-xs font-medium tabular-nums">
                   {x.start}–{x.end}
-                  <DeviationAlert />
+                  <Badge
+                    kind="plus"
+                    labelled
+                  />
                 </div>
-                <EntryList entries={x.entries} />
+                <EntryRemarks entries={x.entries} />
+                <EntryList
+                  entries={x.entries}
+                  onDelete={deleteEntry}
+                />
               </li>
             ))}
           </ul>
         </section>
       ) : null}
+
+      {(() => {
+        const box = blockSheet ? planBoxById.get(blockSheet.blockId) : null;
+        if (!blockSheet || !box) return null;
+        const block = dayPlan.blocks.find((b) => b.id === blockSheet.blockId);
+        return (
+          <MobileSheet
+            open
+            onOpenChange={(open) => {
+              if (!open) setBlockSheet(null);
+            }}
+            title={`Stundenplan ${box.block.startTime}–${box.block.endTime}`}
+            description={`${DAY_LABELS_DE[selectedWeekday]}, ${formatDate(parseIsoDate(dayPlan.date))}`}
+          >
+            <BlockPanel
+              key={`${blockSheet.focus}|${blockSheet.section?.key ?? ""}`}
+              box={{
+                block: { start: box.block.startTime, end: box.block.endTime },
+                fills: box.fills,
+                sections: box.sections,
+                people: box.people,
+                unassigned: box.unassigned,
+                sickOpen: box.sickOpen,
+                entries: box.entries,
+              }}
+              dayChanged={dayPlan.source === "day"}
+              onResetDay={resetDay}
+              onEditSchedule={
+                block
+                  ? () => setScheduleSheet({ mode: "edit", schedule: block })
+                  : undefined
+              }
+              onDelete={() => deleteBlock(blockSheet.blockId)}
+              context={context}
+              focus={blockSheet.focus}
+              placing={blockSheet.section}
+              onClose={() => setBlockSheet(null)}
+            />
+          </MobileSheet>
+        );
+      })()}
 
       {scheduleSheet ? (
         <ScheduleFormSheet
@@ -484,156 +635,12 @@ export function CalendarMobileView({
 
       <Button
         variant="outline"
+        disabled={still}
         onClick={onOpenWeeklyPlan}
       >
         <CalendarCog />
         Wochenstundenplan bearbeiten
       </Button>
     </div>
-  );
-}
-
-function ScheduleFormSheet({
-  open,
-  onOpenChange,
-  childId,
-  date,
-  dayBlocks,
-  dayLabel,
-  schedule,
-  onChanged,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  childId: string;
-  /** Only this date's Stundenplan changes. */
-  date: string;
-  dayBlocks: DayBlock[];
-  dayLabel: string;
-  schedule: DayBlock | null;
-  onChanged: () => void;
-}) {
-  const isEdit = schedule != null;
-  const [start, setStart] = useState(schedule?.startTime ?? "08:00");
-  const [end, setEnd] = useState(schedule?.endTime ?? "13:00");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleSave() {
-    setError(null);
-    setBusy(true);
-    try {
-      const blocks = schedule
-        ? dayBlocks.map((b) =>
-            b.id === schedule.id ? { ...b, startTime: start, endTime: end } : b,
-          )
-        : [...dayBlocks, { id: "new", startTime: start, endTime: end }];
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          setDayScheduleAction({
-            confirmed,
-            childId,
-            date,
-            blocks: blocks.map(({ startTime, endTime }) => ({
-              startTime,
-              endTime,
-            })),
-          }),
-        ),
-      );
-      if (!saved) return;
-      toast.success(schedule ? "Block geändert." : "Block hinzugefügt.", {
-        description: "Nur für diesen Tag – andere Tage bleiben unverändert.",
-      });
-      onChanged();
-      onOpenChange(false);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDelete() {
-    if (!schedule) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          setDayScheduleAction({
-            confirmed,
-            childId,
-            date,
-            blocks: dayBlocks
-              .filter((b) => b.id !== schedule.id)
-              .map(({ startTime, endTime }) => ({ startTime, endTime })),
-          }),
-        ),
-      );
-      if (!saved) return;
-      toast.success("Block für diesen Tag entfernt.");
-      onChanged();
-      onOpenChange(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Löschen fehlgeschlagen.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <MobileSheet
-      open={open}
-      onOpenChange={onOpenChange}
-      title={isEdit ? "Block bearbeiten" : "Block hinzufügen"}
-      description={dayLabel}
-      footer={
-        <>
-          {isEdit ? (
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={handleDelete}
-              disabled={busy}
-              className="mr-auto"
-            >
-              <Trash2 /> Löschen
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-            disabled={busy}
-          >
-            Abbrechen
-          </Button>
-          <Button
-            type="button"
-            onClick={handleSave}
-            disabled={busy}
-          >
-            {busy ? "Speichert…" : isEdit ? "Speichern" : "Anlegen"}
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <TimeRangeFields
-          start={start}
-          end={end}
-          onStartChange={setStart}
-          onEndChange={setEnd}
-        />
-        <p className="text-xs text-muted-foreground">
-          Gilt nur für diesen Tag. Den Stundenplan für alle Wochen ändern Sie
-          unter „Wochenstundenplan bearbeiten“.
-        </p>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      </div>
-    </MobileSheet>
   );
 }

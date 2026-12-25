@@ -11,6 +11,8 @@ vi.hoisted(() => {
 const {
   formatDate,
   formatDateInBerlin,
+  formatDateWithWeekday,
+  formatEntryDayAndTime,
   formatIsoDateUtc,
   formatMonthYearLong,
   formatShortDateWithWeekday,
@@ -38,6 +40,50 @@ describe("calendar dates show the same date on every device", () => {
   it.each(MONDAY)("formatShortDateWithWeekday of %s", (_, value) => {
     expect(formatShortDateWithWeekday(value)).toBe("Mo., 01.02.");
   });
+
+  it.each(MONDAY)("formatDateWithWeekday of %s", (_, value) => {
+    expect(formatDateWithWeekday(value)).toBe("Mo 01.02.2027");
+  });
+
+  it.each(MONDAY)("formatEntryDayAndTime of %s", (_, value) => {
+    expect(formatEntryDayAndTime(value, "08:00", "12:00")).toBe(
+      "Mo 01.02.2027, 08:00–12:00",
+    );
+  });
+});
+
+describe("formatEntryDayAndTime: the day of an entry, and its times", () => {
+  it("names every weekday", () => {
+    // 1 to 7 February 2027: Monday to Sunday.
+    const dates: IsoDate[] = [
+      "2027-02-01",
+      "2027-02-02",
+      "2027-02-03",
+      "2027-02-04",
+      "2027-02-05",
+      "2027-02-06",
+      "2027-02-07",
+    ];
+    const days = dates.map((date) => formatEntryDayAndTime(date, null, null));
+    expect(days).toEqual([
+      "Mo 01.02.2027",
+      "Di 02.02.2027",
+      "Mi 03.02.2027",
+      "Do 04.02.2027",
+      "Fr 05.02.2027",
+      "Sa 06.02.2027",
+      "So 07.02.2027",
+    ]);
+  });
+
+  it("names no time when one of the two is missing", () => {
+    expect(formatEntryDayAndTime("2026-12-14", "08:00", null)).toBe(
+      "Mo 14.12.2026",
+    );
+    expect(formatEntryDayAndTime("2026-12-14", undefined, "12:00")).toBe(
+      "Mo 14.12.2026",
+    );
+  });
 });
 
 describe("calendar date formatters refuse anything that is not a calendar date", () => {
@@ -47,6 +93,7 @@ describe("calendar date formatters refuse anything that is not a calendar date",
     ["formatDate", formatDate],
     ["formatMonthYearLong", formatMonthYearLong],
     ["formatShortDateWithWeekday", formatShortDateWithWeekday],
+    ["formatDateWithWeekday", formatDateWithWeekday],
   ] as const;
 
   it.each(FORMATTERS)("%s: a date-time without a zone", (_, format) => {

@@ -6,11 +6,12 @@ import type { ActionResult } from "@/lib/action-result";
 import type { ChildOption, QueueRow } from "../schemas";
 
 // The admin's lists of Vertretung and indirect-service requests on the
-// Handlungsbedarf page (decided 2026-12-23): open requests, requests whose
-// typed name was matched to a child on submission, and entries saved on a
-// child whose name another child has too ("Gleicher Name"), in one list by
-// date. Each matched child, and each child in the picker, shows what tells
-// it apart from a child of the same name (#400). Every name is made up.
+// Handlungsbedarf page (decided 2026-12-23): open requests and requests whose
+// typed name was matched to a child on submission, in one list by date. Each
+// matched child, and each child in the picker, shows what tells it apart
+// from a child of the same name (#400). Since 2026-12-24 there are no
+// "Gleicher Name" notes: the entry form asks the Schulbegleiter instead.
+// Every name is made up.
 
 type Resolve = (
   id: string,
@@ -19,7 +20,6 @@ type Resolve = (
 type Decline = (id: string) => Promise<ActionResult<void>>;
 type Check = (input: {
   ids?: string[];
-  sharedNameIds?: string[];
 }) => Promise<ActionResult<{ checked: number }>>;
 const actions = vi.hoisted(() => ({
   resolveVertretungRequestAction: vi.fn<Resolve>(),
@@ -101,17 +101,17 @@ const match: QueueRow = {
   child: lenaAmSee,
 };
 
-const sharedName: QueueRow = {
-  id: "note-1",
-  state: "sharedName",
+const secondMatch: QueueRow = {
+  id: "request-match-2",
+  state: "match",
   date: "2026-11-04",
   startTime: "10:00",
   endTime: "11:00",
   substituteUserName: "Sam Muster",
-  childNameText: null,
+  childNameText: "Tom Weber",
   matchingChildCount: null,
   note: null,
-  child: lenaAmPark,
+  child: tom,
 };
 
 const kinds = [
@@ -156,16 +156,16 @@ describe.each(kinds)(
       expect(screen.queryByRole("button")).toBeNull();
     });
 
-    it("shows open requests, matches and notes in one list, each with the day, the Schulbegleiter and what it is", () => {
+    it("shows open requests and matches in one list, each with the day, the Schulbegleiter and what it is", () => {
       render(
         <RequestQueue
           kind={kind}
-          rows={[open("open-1", "Mila Unbekannt"), match, sharedName]}
+          rows={[open("open-1", "Mila Unbekannt"), match]}
           childOptions={childOptions}
         />,
       );
 
-      const [first, second, third] = screen
+      const [first, second] = screen
         .getAllByRole("listitem")
         .filter((li) => li.parentElement?.tagName === "UL");
       expect(first).toHaveTextContent(
@@ -173,9 +173,6 @@ describe.each(kinds)(
       );
       expect(second).toHaveTextContent(
         "03.11.2026, 09:00–13:00· Sam MusterZugeordnetEingegebener Name: „Lena Schmidt“Zugeordnet: Lena Schmidt · Schule am See · Kostenträger: Bezirk Süd · Schulbegleitung: Cem Demir",
-      );
-      expect(third).toHaveTextContent(
-        "04.11.2026, 10:00–11:00· Sam MusterGleicher NameGespeichert bei: Lena Schmidt · Schule am Park · Kostenträger: Bezirk Nord · Pool: Pool Park · Schulbegleitung: Anna Adler, Ben Kurz",
       );
       // What each can do.
       const buttons = (row: HTMLElement) =>
@@ -191,7 +188,16 @@ describe.each(kinds)(
         "Anderes Kind",
         "Ablehnen",
       ]);
-      expect(buttons(third)).toEqual(["Bestätigen"]);
+      // What "Offen" and "Zugeordnet" mean, "Offen" also for a name the
+      // Schulbegleiter said is not their own child's; nothing about a
+      // "Gleicher Name".
+      expect(
+        screen.getByText(/^„Offen“: Der eingegebene Name passt zu keinem Kind/),
+      ).toHaveTextContent(
+        "„Offen“: Der eingegebene Name passt zu keinem Kind oder zu mehreren, oder die Schulbegleitung meint ein anderes Kind als ihr eigenes mit diesem Namen. Ordnen Sie ein Kind zu, oder lehnen Sie den Antrag ab.",
+      );
+      expect(screen.getByText(/^„Zugeordnet“:/)).toBeVisible();
+      expect(screen.queryByText(/Gleicher Name/)).toBeNull();
     });
 
     it("hints at a typed name that matches several children, not at one that matches one or none", () => {
@@ -371,32 +377,7 @@ describe.each(kinds)(
       expect(toast.success).toHaveBeenCalledWith("Antrag abgelehnt.");
     });
 
-    it("confirms a shared-name note", async () => {
-      actions.markRequestsCheckedAction.mockResolvedValue({
-        ok: true,
-        data: { checked: 1 },
-      });
-      const user = userEvent.setup();
-      render(
-        <RequestQueue
-          kind={kind}
-          rows={[sharedName]}
-          childOptions={childOptions}
-        />,
-      );
-
-      await user.click(
-        screen.getByRole("button", {
-          name: "Bestätigen: Lena Schmidt, 04.11.2026",
-        }),
-      );
-
-      expect(actions.markRequestsCheckedAction).toHaveBeenCalledWith({
-        sharedNameIds: ["note-1"],
-      });
-    });
-
-    it("confirms every match and note at once, and leaves open requests alone", async () => {
+    it("confirms every match at once, and leaves open requests alone", async () => {
       actions.markRequestsCheckedAction.mockResolvedValue({
         ok: true,
         data: { checked: 2 },
@@ -405,7 +386,7 @@ describe.each(kinds)(
       render(
         <RequestQueue
           kind={kind}
-          rows={[open("open-1", "Mila Unbekannt"), match, sharedName]}
+          rows={[open("open-1", "Mila Unbekannt"), match, secondMatch]}
           childOptions={childOptions}
         />,
       );
@@ -415,8 +396,7 @@ describe.each(kinds)(
       );
 
       expect(actions.markRequestsCheckedAction).toHaveBeenCalledWith({
-        ids: ["request-match"],
-        sharedNameIds: ["note-1"],
+        ids: ["request-match", "request-match-2"],
       });
       await waitFor(() =>
         expect(toast.success).toHaveBeenCalledWith("2 Zuordnungen bestätigt."),

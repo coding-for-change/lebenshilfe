@@ -70,7 +70,7 @@ export function ChildrenFilter({
         className="w-64 p-0"
         align="start"
       >
-        <div className="px-3 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider">
+        <div className="px-3 py-2 text-xs font-medium text-muted-foreground">
           {label}
         </div>
         <Separator />

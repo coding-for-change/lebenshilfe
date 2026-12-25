@@ -72,3 +72,90 @@ describe("the Alpine packages of the Docker image", () => {
     expect(userSwitch).toBeGreaterThan(upgrade);
   });
 });
+
+/**
+ * The apk commands of the Dockerfile's RUN instructions (shell form), one
+ * per command: lines continued with `\` are joined, and `&&`, `||`, `;` and
+ * `|` separate commands.
+ */
+function apkCommands(dockerfile: string): string[] {
+  return dockerfile
+    .replace(/\\\r?\n/g, " ")
+    .split("\n")
+    .filter((line) => /^\s*RUN\s/i.test(line))
+    .flatMap((line) => line.replace(/^\s*RUN\s+/i, "").split(/&&|\|\||;|\|/))
+    .map((command) => command.trim())
+    .filter((command) => /^apk(?:\s|$)/.test(command));
+}
+
+/**
+ * What in an apk command keeps a package from Alpine's newest release: a
+ * version pin (`foo=1.0-r0`, `foo~1.0`, `foo<2`) or another repository
+ * (`-X`, `--repository`, `--repositories-file`).
+ */
+function apkPinsAndRepositories(command: string): string[] {
+  return command
+    .split(/\s+/)
+    .slice(1)
+    .filter((word) =>
+      word.startsWith("-")
+        ? /^(?:-X|--repository|--repositories-file)(?:=|$)/.test(word)
+        : // A redirection (`>`, `2>&1`) is no pin.
+          !/^\d*[<>]/.test(word) && /[=~<>]/.test(word),
+    );
+}
+
+// The image scan (scripts/check-image-scan.mjs) reads an Alpine finding that
+// has a fix as "Alpine's mirror did not serve the fix when the image was
+// built; the next build installs it". That holds only while every build
+// installs Alpine's newest packages from the image's own repositories: no
+// apk command pins a version or adds a repository, and no RUN line changes
+// /etc/apk/repositories (DECISIONS.md, "The container image is scanned on
+// every pull request and every week").
+describe("the apk commands of the Dockerfile", () => {
+  it("pin no version and add no repository", () => {
+    const dockerfile = readFileSync(path.join(rootDir, "Dockerfile"), "utf8");
+    const commands = apkCommands(dockerfile);
+    expect(commands).toContain("apk upgrade --no-cache");
+    expect(
+      commands.flatMap((command) =>
+        apkPinsAndRepositories(command).map((word) => `${command}: ${word}`),
+      ),
+    ).toEqual([]);
+    expect(
+      dockerfile
+        .split("\n")
+        .filter(
+          (line) =>
+            !/^\s*#/.test(line) && line.includes("/etc/apk/repositories"),
+        ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["RUN apk add --no-cache foo=1.0-r0", ["foo=1.0-r0"]],
+    ["RUN apk add foo~1.0 bar", ["foo~1.0"]],
+    ["RUN apk add 'foo<2'", ["'foo<2'"]],
+    [
+      "RUN apk --repository https://example.org/v3.1/main add foo",
+      ["--repository"],
+    ],
+    ["RUN set -eux; apk add -X https://example.org/main foo", ["-X"]],
+    [
+      "RUN apk add --repositories-file=/tmp/repos foo",
+      ["--repositories-file=/tmp/repos"],
+    ],
+    [
+      "RUN apk update && \\\n    apk add --no-cache \\\n    foo=2.0",
+      ["foo=2.0"],
+    ],
+    ["RUN apk add --no-cache --virtual .build-deps foo bar", []],
+    ["RUN apk upgrade --no-cache", []],
+    ["RUN apk add foo > /dev/null 2>&1", []],
+    ["RUN echo apk=1 > /tmp/x", []],
+  ])("finds the pins and repositories of %j", (dockerfile, expected) => {
+    expect(apkCommands(dockerfile).flatMap(apkPinsAndRepositories)).toEqual(
+      expected,
+    );
+  });
+});

@@ -52,11 +52,14 @@ test("an overlapping Direkt entry is refused, and an indirect service with a not
   });
   await form.getByLabel("Start").fill("13:00");
   await form.getByLabel("Ende").fill("14:00");
-  // The note is required for an indirect service.
+  // The note is required for an indirect service. The filled-in child is
+  // picked from the Schulbegleiter's own list, so the form doesn't ask
+  // whether they mean it.
   await expect(saveButton).toBeDisabled();
   await form
     .getByLabel("Notiz (Pflicht)")
     .fill("Gespräch mit der Klassenlehrerin");
+  await expect(form.getByRole("radiogroup")).toHaveCount(0);
   await saveButton.click();
   await signDialog(page, "Indirekte Leistung bestätigen");
   await expect(page.getByText("Indirekte Leistung gespeichert")).toBeVisible();
@@ -71,7 +74,7 @@ test("an overlapping Direkt entry is refused, and an indirect service with a not
     .getByRole("listitem")
     .filter({ hasText: `Indirekt — ${CHILD_NAME}` });
   await expect(indirect).toContainText("13:00–14:00");
-  await expect(indirect).toContainText("Signiert");
+  await expect(indirect).toContainText("Unterschrieben");
   await expect(indirect).toContainText("Gespräch mit der Klassenlehrerin");
   await expect(
     entries

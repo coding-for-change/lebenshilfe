@@ -1165,6 +1165,61 @@ describeDb("Handlungsbedarf", () => {
       ]);
     });
 
+    // Decided 2026-12-24: a Vertretung a plan change left with nothing to
+    // cover counts nowhere; its substitute is no longer sent there.
+    it("names the time of a Vertretung left with nothing to cover, even with its times in the Stundenplan", async () => {
+      const anna = await createSchoolAssistant();
+      const ben = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      await createSchedule(mia.id); // Mondays 08:00-12:00
+      await assign(mia.id, anna.profile.id, 0);
+      await createVertretung(mia.id, ben.profile.id, {
+        date: MON,
+        replacedProfileId: anna.profile.id,
+        startTime: "08:00",
+        endTime: "10:00",
+      });
+      const open = async () =>
+        ofKind(
+          await HandlungsbedarfFacade.listOtherFlags(WEEK, BEFORE_WINDOWS),
+          "SCHEDULE_BLOCK_UNASSIGNED",
+        ).map((f) => `${f.date} ${f.startTime}-${f.endTime}`);
+      expect(await open()).toEqual([]);
+
+      // Anna is changed to 10–12 that Monday: nobody comes 08–10.
+      await assignmentDay(mia.id, anna.profile.id, MON, [
+        { startTime: "10:00", endTime: "12:00" },
+      ]);
+      expect(await open()).toEqual([`${MON} 08:00-10:00`]);
+    });
+
+    it("decides who is there for the whole day, not block by block", async () => {
+      // Anna is there 10:00–12:00, in the second of two blocks; Ben stands
+      // in for her 08:00–12:00, so he is there in both blocks.
+      const anna = await createSchoolAssistant();
+      const ben = await createSchoolAssistant();
+      const mia = await child("Mia", "Beispiel");
+      await createSchedule(mia.id, { startTime: "08:00", endTime: "09:30" });
+      await createSchedule(mia.id, { startTime: "10:00", endTime: "12:00" });
+      await assign(mia.id, anna.profile.id, 0, {
+        startTime: "10:00",
+        endTime: "12:00",
+      });
+      await createVertretung(mia.id, ben.profile.id, {
+        date: MON,
+        replacedProfileId: anna.profile.id,
+        startTime: "08:00",
+        endTime: "12:00",
+      });
+
+      expect(
+        ofKind(
+          await HandlungsbedarfFacade.listOtherFlags(WEEK, BEFORE_WINDOWS),
+          "SCHEDULE_BLOCK_UNASSIGNED",
+        ).flatMap((f) => f.dates),
+      ).not.toContain(MON);
+    });
+
     it("skips the holidays of the child's school, both ends included", async () => {
       const plan = await createHolidayPlan({
         holidays: [

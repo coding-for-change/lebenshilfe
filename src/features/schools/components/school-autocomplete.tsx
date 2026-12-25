@@ -121,7 +121,19 @@ function ReadyAutocomplete({ value, onChange, id, ariaInvalid }: Props) {
   });
 
   const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
+  // The keyboard highlight belongs to the list it was made in: a fresh fetch
+  // (a new list) starts without one.
+  const [highlight, setHighlight] = useState({ suggestions, index: -1 });
+  const activeIndex =
+    highlight.suggestions === suggestions ? highlight.index : -1;
+  const setActiveIndex = (next: number | ((index: number) => number)) =>
+    setHighlight((prev) => {
+      const index = prev.suggestions === suggestions ? prev.index : -1;
+      return {
+        suggestions,
+        index: typeof next === "function" ? next(index) : next,
+      };
+    });
   const [portalContainer, setPortalContainer] = useState<HTMLElement | null>(
     null,
   );
@@ -144,11 +156,6 @@ function ReadyAutocomplete({ value, onChange, id, ariaInvalid }: Props) {
     if (value.name && !query) setQuery(value.name, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value.name]);
-
-  // A fresh fetch invalidates the previous keyboard highlight.
-  useEffect(() => {
-    setActiveIndex(-1);
-  }, [suggestions]);
 
   // The list only opens once the user is looking at it AND there are results,
   // so an empty popover never flashes over the field.

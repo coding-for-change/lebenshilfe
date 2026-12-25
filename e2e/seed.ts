@@ -63,6 +63,9 @@ async function createUser(
       emailVerified: true,
       role,
       twoFactorEnabled,
+      // Set up 2FA counts as finished: the backup codes are confirmed as
+      // saved.
+      twoFactorBackupCodesConfirmedAt: twoFactorEnabled ? new Date() : null,
       accounts: {
         create: {
           id: randomUUID(),
@@ -205,6 +208,25 @@ export async function addAdminCorrection(
 }
 
 /**
+ * The Hauptadmin's new entry for the seeded Schulbegleiter on `date`
+ * ("YYYY-MM-DD"), 14:00–15:00 after the school day, made by the app's own
+ * code (the facade behind "Eintrag" in the child's Historie): unsigned, it
+ * waits for the Schulbegleiter's confirmation.
+ */
+export async function addAdminEntry(seeded: Seeded, date: string) {
+  return ChildrenFacade.createWorkEventAsAdmin(
+    { userId: seeded.hauptadmin.id, role: seeded.hauptadmin.role },
+    {
+      childId: seeded.child.id,
+      profileId: seeded.profile.id,
+      date,
+      startTime: "14:00",
+      endTime: "15:00",
+    },
+  );
+}
+
+/**
  * The Hauptadmin deletes an entry, by the app's own code (the facade behind
  * "Löschen" in the child's Historie): it is withdrawn and no longer billed.
  */
@@ -280,12 +302,60 @@ export async function addOtherChild(seeded: Seeded) {
       kostentraegerId: seeded.child.kostentraegerId,
     },
   });
+  // A Stundenplan version per school day from 1900 on, as seed() writes it.
+  const validFrom = new Date("1900-01-01T00:00:00.000Z");
   for (let weekday = 0; weekday <= 4; weekday += 1) {
-    await prisma.schedule.create({
-      data: { childId: child.id, weekday, ...OTHER_SCHOOL_DAY },
+    await prisma.schedulePlan.create({
+      data: {
+        childId: child.id,
+        weekday,
+        validFrom,
+        blocks: { create: { ...OTHER_SCHOOL_DAY } },
+      },
     });
   }
   return child;
+}
+
+/**
+ * A Vertretung an admin planned for the seeded Schulbegleiter: on `date`
+ * ("YYYY-MM-DD"), from `startTime` to `endTime`, for another Schulbegleiter
+ * (an invited profile) whose Zuweisung that day is all of the child's
+ * Stundenplan. The time must lie in the child's Stundenplan, or the
+ * Vertretung has nothing to cover and the Schulbegleiter doesn't see it.
+ */
+export async function addPlannedVertretung(
+  seeded: Seeded,
+  childId: string,
+  block: { date: string; startTime: string; endTime: string },
+) {
+  const date = new Date(`${block.date}T00:00:00.000Z`);
+  const replaced = await prisma.schoolAssistantProfile.create({
+    data: {
+      userId: null,
+      email: `vertreten-${randomUUID()}@example.test`,
+      name: "Vertretene Person",
+      status: SchulbegleiterStatus.INVITATION_PENDING,
+    },
+  });
+  await prisma.assignmentDay.create({
+    data: {
+      childId,
+      profileId: replaced.id,
+      date,
+      blocks: { create: { startTime: null, endTime: null } },
+    },
+  });
+  return prisma.vertretung.create({
+    data: {
+      childId,
+      date,
+      replacedProfileId: replaced.id,
+      substituteProfileId: seeded.profile.id,
+      startTime: block.startTime,
+      endTime: block.endTime,
+    },
+  });
 }
 
 /** A 1×1 PNG, as the signature pad would send it. */

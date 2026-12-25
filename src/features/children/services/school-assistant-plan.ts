@@ -131,6 +131,48 @@ export async function listSchoolHolidaysOfChildren(
   );
 }
 
+/**
+ * Of each child, its name and whether nothing is planned with it on `date`:
+ * it is sick then (an absence), or its school has a holiday. Only that, no
+ * note of the absence.
+ */
+export async function listChildrenOffOnDate(
+  ids: string[],
+  dateIso: string,
+  db: Db = prisma,
+) {
+  if (ids.length === 0) return [];
+  const date = new Date(`${dateIso}T00:00:00.000Z`);
+  const rows = await db.child.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      absences: { where: { date }, select: { id: true } },
+      school: {
+        select: {
+          holidayPlan: {
+            select: {
+              holidays: {
+                where: { startDate: { lte: date }, endDate: { gte: date } },
+                select: { id: true },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  return rows.map((c) => ({
+    id: c.id,
+    name: `${c.firstName} ${c.lastName}`,
+    off:
+      c.absences.length > 0 ||
+      (c.school?.holidayPlan?.holidays.length ?? 0) > 0,
+  }));
+}
+
 /** The names of children, by id. */
 export async function listChildNames(ids: string[], db: Db = prisma) {
   const rows = await db.child.findMany({

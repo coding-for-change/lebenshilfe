@@ -222,6 +222,55 @@ describeDb("children: plan", () => {
       },
     },
     {
+      // The Stundenplan ends at 12:00; the Zuweisung extends it.
+      name: "changeAssignmentAction, extending the Stundenplan",
+      call: (f) =>
+        changeAssignmentAction({
+          childId: f.child.id,
+          profileId: f.other.profile.id,
+          date: FUTURE_MONDAY,
+          scope: "from",
+          blocks: [{ startTime: "11:00", endTime: "13:00" }],
+          extendSchedule: true,
+        }),
+      outcome: async (f) => {
+        expect(
+          await zuweisungOn(f.child.id, f.other.profile.id, FUTURE_MONDAY),
+        ).toEqual([["11:00", "13:00"]]);
+        expect(
+          await ChildrenFacade.getDatedSchedule(
+            [f.child.id],
+            dateOnly(FUTURE_MONDAY),
+            dateOnly(FUTURE_MONDAY),
+          ),
+        ).toMatchObject([{ startTime: "08:00", endTime: "13:00" }]);
+      },
+    },
+    {
+      // "Ersetzen": the other takes the first two hours over.
+      name: "changeAssignmentAction, replacing another Schulbegleiter",
+      call: (f) =>
+        changeAssignmentAction({
+          childId: f.child.id,
+          profileId: f.other.profile.id,
+          date: FUTURE_MONDAY,
+          scope: "from",
+          blocks: [{ startTime: "08:00", endTime: "10:00" }],
+          replace: {
+            profileId: f.profile.id,
+            blocks: [{ startTime: "10:00", endTime: "12:00" }],
+          },
+        }),
+      outcome: async (f) => {
+        expect(
+          await zuweisungOn(f.child.id, f.other.profile.id, FUTURE_MONDAY),
+        ).toEqual([["08:00", "10:00"]]);
+        expect(
+          await zuweisungOn(f.child.id, f.profile.id, FUTURE_MONDAY),
+        ).toEqual([["10:00", "12:00"]]);
+      },
+    },
+    {
       name: "resetAssignmentDayAction",
       call: (f) => resetAssignmentDayAction(f.child.id, f.profile.id, MONDAY),
       outcome: async (f) => {
@@ -515,18 +564,18 @@ describeDb("children: plan", () => {
       ok(
         await change(MONDAY_23, "from", [
           ["08:00", "09:00"],
-          ["10:00", "13:00"],
+          ["10:00", "11:30"],
         ]),
       );
 
       expect(await on(MONDAY_16)).toEqual([["08:00", "12:00"]]);
       expect(await on(MONDAY_23)).toEqual([
         ["08:00", "09:00"],
-        ["10:00", "13:00"],
+        ["10:00", "11:30"],
       ]);
       expect(await on(MONDAY_30)).toEqual([
         ["08:00", "09:00"],
-        ["10:00", "13:00"],
+        ["10:00", "11:30"],
       ]);
       expect(await on(WEDNESDAY_25)).toEqual([["08:00", "12:00"]]);
     });
@@ -640,28 +689,308 @@ describeDb("children: plan", () => {
       ]);
     });
 
-    it("saves a window reaching beyond the Stundenplan, and says what counts", async () => {
-      const { child, profile } = await fixture();
-      actAs(admin);
+    /** The child's Stundenplan on a date, as "start-end" per block. */
+    const stundenplanOn = async (childId: string, date: string) =>
+      (
+        await ChildrenFacade.getDatedSchedule(
+          [childId],
+          dateOnly(date),
+          dateOnly(date),
+        )
+      ).map((b) => `${b.startTime}-${b.endTime}`);
 
-      const result = ok(
-        await changeAssignmentAction({
-          childId: child.id,
-          profileId: profile.id,
-          date: MONDAY_23,
-          scope: "day",
-          blocks: [{ startTime: "07:00", endTime: "09:00" }],
-        }),
-      );
+    it.each<[string, "day" | "from", [string, string][], RegExp]>([
+      [
+        "past its end on the date",
+        "day",
+        [["09:00", "13:00"]],
+        /12:00–13:00 liegt außerhalb des Stundenplans an diesem Tag \(Stundenplan 08:00–12:00\)\. Bitte die Zeit kürzen oder den Stundenplan mit ändern\./,
+      ],
+      [
+        "before its start on the weekday",
+        "from",
+        [["07:00", "09:00"]],
+        /07:00–08:00 liegt außerhalb des Stundenplans an diesem Wochentag/,
+      ],
+    ])(
+      "refuses a window reaching beyond the Stundenplan %s, and stores nothing: nothing is cut any more",
+      async (_why, scope, blocks, message) => {
+        const { change } = await fixture();
+        const before = await databaseSnapshot();
 
-      expect(result).toEqual({
-        success: true,
-        trimmed: true,
-        effective: [{ start: "08:00", end: "09:00" }],
+        const result = await change(MONDAY_23, scope, blocks);
+
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toMatch(message);
+        expect(await databaseSnapshot()).toEqual(before);
+      },
+    );
+
+    describe("with the Stundenplan extended", () => {
+      const extend = (
+        f: Awaited<ReturnType<typeof fixture>>,
+        date: string,
+        scope: "day" | "from",
+        blocks: [string, string][],
+      ) =>
+        changeAssignmentAction({
+          childId: f.child.id,
+          profileId: f.profile.id,
+          date,
+          scope,
+          blocks: blocks.map(([startTime, endTime]) => ({
+            startTime,
+            endTime,
+          })),
+          extendSchedule: true,
+        });
+
+      it("saves the Zuweisung and the Stundenplan of the date together (“Nur dieser Tag”)", async () => {
+        const f = await fixture();
+
+        expect(
+          ok(await extend(f, MONDAY_23, "day", [["09:00", "13:00"]])),
+        ).toEqual({ success: true, scheduleExtended: true });
+
+        expect(await f.on(MONDAY_23)).toEqual([["09:00", "13:00"]]);
+        expect(await stundenplanOn(f.child.id, MONDAY_23)).toEqual([
+          "08:00-13:00",
+        ]);
+        // Other Mondays keep the weekly Stundenplan.
+        expect(await stundenplanOn(f.child.id, MONDAY_30)).toEqual([
+          "08:00-12:00",
+        ]);
+        expect(await f.on(MONDAY_30)).toEqual([["08:00", "12:00"]]);
       });
-      expect(await zuweisungOn(child.id, profile.id, MONDAY_23)).toEqual([
-        ["07:00", "09:00"],
-      ]);
+
+      it("saves the Zuweisung and the weekly Stundenplan of the weekday from the date on (“Ab diesem Datum”)", async () => {
+        const f = await fixture();
+
+        expect(
+          ok(await extend(f, MONDAY_23, "from", [["07:30", "12:00"]])),
+        ).toEqual({ success: true, scheduleExtended: true });
+
+        expect(await stundenplanOn(f.child.id, MONDAY_16)).toEqual([
+          "08:00-12:00",
+        ]);
+        for (const date of [MONDAY_23, MONDAY_30]) {
+          expect(await stundenplanOn(f.child.id, date)).toEqual([
+            "07:30-12:00",
+          ]);
+          expect(await f.on(date)).toEqual([["07:30", "12:00"]]);
+        }
+        // Wednesday has no school, and keeps none.
+        expect(await stundenplanOn(f.child.id, WEDNESDAY_25)).toEqual([]);
+      });
+
+      it("replaces a Stundenplan change already planned for a later date of that weekday, as the form warns", async () => {
+        const f = await fixture();
+        // From MONDAY_30 on, Mondays were to end at 10:00.
+        await prisma.schedulePlan.create({
+          data: {
+            childId: f.child.id,
+            weekday: 0,
+            validFrom: new Date(`${MONDAY_30}T00:00:00.000Z`),
+            blocks: { create: { startTime: "08:00", endTime: "10:00" } },
+          },
+        });
+
+        ok(await extend(f, MONDAY_23, "from", [["07:30", "12:00"]]));
+
+        expect(await stundenplanOn(f.child.id, MONDAY_30)).toEqual([
+          "07:30-12:00",
+        ]);
+        expect(await f.on(MONDAY_30)).toEqual([["07:30", "12:00"]]);
+      });
+
+      it("extends the date's own Stundenplan too (“Ab diesem Datum” on a changed date), so the date gets the time", async () => {
+        const f = await fixture();
+        // MONDAY_23 has a Stundenplan of its own: 09:00–11:00, and so does
+        // MONDAY_30 (a later date, which keeps it).
+        for (const date of [MONDAY_23, MONDAY_30]) {
+          await prisma.scheduleDay.create({
+            data: {
+              childId: f.child.id,
+              date: dateOnly(date),
+              blocks: { create: { startTime: "09:00", endTime: "11:00" } },
+            },
+          });
+        }
+
+        expect(
+          ok(await extend(f, MONDAY_23, "from", [["07:30", "12:00"]])),
+        ).toEqual({ success: true, scheduleExtended: true });
+
+        expect(await stundenplanOn(f.child.id, MONDAY_23)).toEqual([
+          "07:30-12:00",
+        ]);
+        expect(await f.on(MONDAY_23)).toEqual([["07:30", "12:00"]]);
+        expect(await stundenplanOn(f.child.id, MONDAY_30)).toEqual([
+          "09:00-11:00",
+        ]);
+      });
+
+      it("leaves the date's own Stundenplan alone on the child's sick day, and one without lessons", async () => {
+        const f = await fixture();
+        await createAbsence(f.child.id, { date: MONDAY_23 });
+        await prisma.scheduleDay.create({
+          data: {
+            childId: f.child.id,
+            date: dateOnly(MONDAY_23),
+            blocks: { create: { startTime: "09:00", endTime: "11:00" } },
+          },
+        });
+        await prisma.scheduleDay.create({
+          data: { childId: f.child.id, date: dateOnly(MONDAY_30) },
+        });
+
+        ok(await extend(f, MONDAY_23, "from", [["07:30", "12:00"]]));
+        ok(await extend(f, MONDAY_30, "from", [["07:00", "12:00"]]));
+
+        expect(await stundenplanOn(f.child.id, MONDAY_23)).toEqual([
+          "09:00-11:00",
+        ]);
+        expect(await stundenplanOn(f.child.id, MONDAY_30)).toEqual([]);
+      });
+
+      it("adds a block for a time apart from the lessons, and leaves a Stundenplan that already fits alone", async () => {
+        const f = await fixture();
+
+        ok(await extend(f, MONDAY_23, "day", [["14:00", "15:00"]]));
+        expect(await stundenplanOn(f.child.id, MONDAY_23)).toEqual([
+          "08:00-12:00",
+          "14:00-15:00",
+        ]);
+
+        const before = await prisma.schedulePlan.count();
+        expect(
+          ok(await extend(f, MONDAY_30, "from", [["09:00", "11:00"]])),
+        ).toEqual({ success: true, scheduleExtended: false });
+        expect(await prisma.schedulePlan.count()).toBe(before);
+        expect(
+          await prisma.scheduleDay.count({
+            where: { date: dateOnly(MONDAY_30) },
+          }),
+        ).toBe(0);
+      });
+
+      it("refuses it on a day the child is sick, and stores neither", async () => {
+        const f = await fixture();
+        await createAbsence(f.child.id, { date: MONDAY_23 });
+        const before = await databaseSnapshot();
+
+        const result = await extend(f, MONDAY_23, "day", [["09:00", "13:00"]]);
+
+        expect(result).toEqual({
+          ok: false,
+          error:
+            "Kind krank – der Stundenplan ist an diesem Tag nicht änderbar.",
+        });
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      it("reads the sick day in its own transaction, not on a second connection", async () => {
+        const f = await fixture();
+        await createAbsence(f.child.id, { date: MONDAY_23 });
+        // Whether a transaction was open at each read of a sick day on the
+        // app's client, which is not the transaction's.
+        let open = 0;
+        const readsWhileOpen: boolean[] = [];
+        const transaction = prisma.$transaction.bind(prisma) as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        const transactions = vi.spyOn(prisma, "$transaction");
+        transactions.mockImplementation(((first: unknown, ...rest: unknown[]) =>
+          transaction(
+            typeof first === "function"
+              ? async (tx: unknown) => {
+                  open += 1;
+                  try {
+                    return await (first as (tx: unknown) => unknown)(tx);
+                  } finally {
+                    open -= 1;
+                  }
+                }
+              : first,
+            ...rest,
+          )) as never);
+        const findUnique = prisma.childAbsence.findUnique.bind(
+          prisma.childAbsence,
+        ) as (...args: unknown[]) => unknown;
+        const reads = vi.spyOn(prisma.childAbsence, "findUnique");
+        reads.mockImplementation(((...args: unknown[]) => {
+          readsWhileOpen.push(open > 0);
+          return findUnique(...args);
+        }) as never);
+
+        const result = await extend(f, MONDAY_23, "day", [
+          ["09:00", "13:00"],
+        ]).finally(() => {
+          reads.mockRestore();
+          transactions.mockRestore();
+        });
+
+        expect(result).toMatchObject({ ok: false, error: /Kind krank/ });
+        expect(readsWhileOpen).not.toContain(true);
+      });
+
+      it("still refuses a child without any Stundenplan, and stores nothing", async () => {
+        const f = await fixture();
+        await prisma.schedulePlan.deleteMany({
+          where: { childId: f.child.id },
+        });
+        await prisma.scheduleDay.deleteMany({ where: { childId: f.child.id } });
+        const before = await databaseSnapshot();
+
+        const result = await extend(f, MONDAY_23, "day", [["09:00", "13:00"]]);
+
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toMatch(/noch keinen Stundenplan/);
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+
+      it("asks before the longer Stundenplan empties a Vertretung, and saves both once confirmed", async () => {
+        // A Vertretung for the morning; the regular Schulbegleiter then gets
+        // only the new afternoon, so the substitute has nothing left.
+        const f = await fixture();
+        await createVertretung(f.child.id, f.substitute.profile.id, {
+          date: MONDAY_23,
+          replacedProfileId: f.profile.id,
+          startTime: "08:00",
+          endTime: "12:00",
+        });
+        const before = await databaseSnapshot();
+
+        expect(
+          ok(await extend(f, MONDAY_23, "day", [["12:00", "13:00"]])),
+        ).toEqual({
+          success: false,
+          emptied: [
+            {
+              date: MONDAY_23,
+              replacedName: f.profile.name,
+              substituteName: f.substitute.profile.name,
+            },
+          ],
+        });
+        expect(await databaseSnapshot()).toEqual(before);
+
+        ok(
+          await changeAssignmentAction({
+            childId: f.child.id,
+            profileId: f.profile.id,
+            date: MONDAY_23,
+            scope: "day",
+            blocks: [{ startTime: "12:00", endTime: "13:00" }],
+            extendSchedule: true,
+            confirmed: true,
+          }),
+        );
+        expect(await stundenplanOn(f.child.id, MONDAY_23)).toEqual([
+          "08:00-13:00",
+        ]);
+        expect(await f.on(MONDAY_23)).toEqual([["12:00", "13:00"]]);
+      });
     });
 
     it.each<[string, string, "day" | "from", [string, string][], RegExp]>([
@@ -1349,6 +1678,93 @@ describeDb("children: plan", () => {
       ]);
     });
 
+    // Review 2026-12-24: "Die ganze Zeit" for someone covered in part sends
+    // the times still open in one call. Saved together or not at all: one
+    // refused time leaves nothing half saved.
+    describe("several times at once", () => {
+      it("saves one Vertretung for each time, together", async () => {
+        const { child, profile, substitute, other, third, replace } =
+          await fixture();
+        ok(
+          await replace(profile.id, other.profile.id, {
+            startTime: "09:00",
+            endTime: "10:00",
+          }),
+        );
+
+        ok(
+          await replace(profile.id, third.profile.id, {
+            times: [
+              { startTime: "08:00", endTime: "09:00" },
+              { startTime: "10:00", endTime: "12:00" },
+            ],
+          }),
+        );
+
+        expect(await vertretungRows(child.id, DAY)).toEqual([
+          [profile.id, third.profile.id, "08:00", "09:00"],
+          [profile.id, other.profile.id, "09:00", "10:00"],
+          [profile.id, third.profile.id, "10:00", "12:00"],
+        ]);
+        expect(await covers(substitute.profile.id)).toEqual([]);
+      });
+
+      it.each<[string, { startTime: string; endTime: string }, RegExp]>([
+        [
+          "the second overlaps a Vertretung stored already",
+          { startTime: "09:30", endTime: "11:00" },
+          /schon eine Vertretung von 09:00 bis 10:00/,
+        ],
+        [
+          "the second lies outside the replaced one's time",
+          { startTime: "10:00", endTime: "13:00" },
+          /liegt nicht ganz in der Zeit/,
+        ],
+        [
+          "the second overlaps the first",
+          { startTime: "08:30", endTime: "09:00" },
+          /überschneidet sich mit einer anderen Zeit/,
+        ],
+      ])("saves none of them when %s", async (_why, second, error) => {
+        const { child, profile, other, third, replace } = await fixture();
+        ok(
+          await replace(profile.id, other.profile.id, {
+            startTime: "09:00",
+            endTime: "10:00",
+          }),
+        );
+        const before = await databaseSnapshot();
+
+        expect(
+          await replace(profile.id, third.profile.id, {
+            times: [{ startTime: "08:00", endTime: "09:00" }, second],
+          }),
+        ).toEqual({ ok: false, error: expect.stringMatching(error) });
+
+        expect(await databaseSnapshot()).toEqual(before);
+        expect(await vertretungRows(child.id, DAY)).toEqual([
+          [profile.id, other.profile.id, "09:00", "10:00"],
+        ]);
+      });
+
+      it("refuses times together with a single time", async () => {
+        const { profile, third, replace } = await fixture();
+        const before = await databaseSnapshot();
+
+        expect(
+          await replace(profile.id, third.profile.id, {
+            startTime: "08:00",
+            endTime: "09:00",
+            times: [{ startTime: "10:00", endTime: "12:00" }],
+          }),
+        ).toEqual({
+          ok: false,
+          error: expect.stringMatching(/entweder eine Zeit oder mehrere/),
+        });
+        expect(await databaseSnapshot()).toEqual(before);
+      });
+    });
+
     it("saves only one of two admins' Vertretungen for the same person and time", async () => {
       const { child, profile, substitute, third, replace } = await fixture();
 
@@ -1519,7 +1935,7 @@ describeDb("children: plan", () => {
           profileId: other.profile.id,
           date: DAY,
           scope: "day",
-          blocks: [{ startTime: "12:00", endTime: "15:00" }],
+          blocks: [{ startTime: "13:00", endTime: "15:00" }],
         }),
       );
       expect(await covers(third.profile.id)).toEqual([
@@ -1537,7 +1953,7 @@ describeDb("children: plan", () => {
         }),
       );
       expect(await covers(third.profile.id)).toEqual([
-        "2026-11-16 12:00-14:00",
+        "2026-11-16 13:00-14:00",
       ]);
       expect(await covers(substitute.profile.id)).toEqual([
         "2026-11-16 11:00-12:00",

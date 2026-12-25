@@ -3,24 +3,23 @@ import { runAction } from "@/lib/run-action";
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { Plus, Stethoscope, User, UserCheck, X } from "lucide-react";
+import { ArrowLeftRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { useConfirm } from "@/components/use-confirm";
 import {
   Popover,
-  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { deleteVertretungAction, updateVertretungAction } from "../../actions";
 import {
-  createVertretungAction,
-  deleteVertretungAction,
-  saveAbsenceAction,
-  updateVertretungAction,
-} from "../../actions";
-import { SUBSTITUTE_REQUIRED } from "../../schemas";
+  NEEDS_STUNDENPLAN,
+  noStundenplanOnDay,
+  noStundenplanYet,
+  SUBSTITUTE_REQUIRED,
+  VERTRETUNG_NEEDS_STUNDENPLAN,
+} from "../../schemas";
 import type {
   SerializedAbsence,
   SerializedAssignment,
@@ -31,34 +30,34 @@ import {
   SchoolAssistantCombobox,
   type SchoolAssistantOption,
 } from "./school-assistant-combobox";
-import { AssignmentForm, assignmentTimeLabel } from "./assignment-form";
 import {
-  coverDay,
-  fitToSchedule,
-  TIME_UNKNOWN,
-  toCoverVertretung,
-  toWindow,
-} from "@/lib/assignments";
+  AssignmentForm,
+  assignmentTimeLabel,
+  type FormLessons,
+} from "./assignment-form";
+import { coverDay, toCoverVertretung, toWindow } from "@/lib/assignments";
+import {
+  ChipText,
+  DAY_CHIPS,
+  EntryList,
+} from "@/components/calendar/plan-boxes";
+import type { EntryView, Unplaced } from "../../child-day";
+import { useDeleteEntry } from "./use-delete-entry";
 import type { Span } from "@/lib/calendar-fill";
 import { weekdayOfIso } from "@/lib/schedule";
 import { DAY_LABELS_DE, dayMonthLabel } from "@/components/calendar/week-utils";
 import { SickDayChip } from "./sick-day-chip";
 import { TimeWindowFields, useTimeWindow } from "./time-window-fields";
-
-/** A Schulbegleiter assigned that day, as the Vertretung form lists them. */
-type AssignedOnDay = {
-  profileId: string;
-  userName: string;
-  sick: boolean;
-  /** All of their time is already taken over by Vertretungen that day. */
-  replaced: boolean;
-  /** Their time not taken over yet. */
-  left: Span[];
-  /** They are there, but no Stundenplan says when. */
-  timeUnknown: boolean;
-  /** Some of it is taken over. */
-  partly: boolean;
-};
+import { AddMenu, type AddKind } from "./add-menu";
+import { targetProps, type PlaceStart, type Placing } from "./placing";
+import { StandInPicker } from "./stand-in-picker";
+import { StundenplanNeeded } from "./stundenplan-needed";
+import { ChildSickForm, SbSickForm } from "./sick-quick-forms";
+import {
+  assignedOnDay as peopleOnDay,
+  VertretungCreateCard,
+  type AssignedOnDay,
+} from "./vertretung-card";
 
 type Props = {
   /**
@@ -68,11 +67,21 @@ type Props = {
    */
   isoDate: string;
   childId: string;
+  childName: string;
+  /** The child's Stundenplan for the Zuweisung form (see FormLessons). */
+  lessons: FormLessons;
   assignments: SerializedAssignment[];
   /** The same without changes of this day (`weeklyAssignmentsOn`). */
   weeklyAssignments: SerializedAssignment[];
   absence: SerializedAbsence | null;
   vertretungen: SerializedVertretung[];
+  /**
+   * What has no place in the grid (see Unplaced): the only Zuweisungen and
+   * Vertretungen the day head lists. The others are sections of a block.
+   */
+  unplaced: Unplaced;
+  /** The day's entries, for the forms that list them. */
+  entries: EntryView[];
   /** The day's Stundenplan blocks — used to preview Vertretung times. */
   daySchedules: SerializedSchedule[];
   /**
@@ -83,23 +92,42 @@ type Props = {
   /** Accounts reported sick that day (marked on the chips and in the form). */
   sickUserIds?: Set<string>;
   schoolAssistantOptions: SchoolAssistantOption[];
+  /**
+   * Starts tap-to-place after "+" → Zuweisung or Vertretung and the choice
+   * of a person (decided 2026-12-24); the calendar shows the banner.
+   */
+  onPlace: (start: PlaceStart) => void;
+  /** Tap-to-place in progress, on this day or another. */
+  placing?: Placing;
+  /** Opens the "Wochenstundenplan" window ("Stundenplan anlegen"). */
+  onOpenWeeklyPlan: () => void;
   onChanged: () => void;
+  /** Where the "+" goes in a day head (see addInCorner). */
+  addClassName?: string;
 };
 
-type Step = "choose" | "assignment" | "absence" | "vertretung";
+type Step = "choose" | AddKind;
 
 export function DayQuickAddSection({
   isoDate,
   childId,
+  childName,
+  lessons,
   assignments,
   weeklyAssignments,
   absence,
   vertretungen,
+  unplaced,
+  entries,
   daySchedules,
   hasPlan,
   sickUserIds,
   schoolAssistantOptions,
+  onPlace,
+  placing,
+  onOpenWeeklyPlan,
   onChanged,
+  addClassName,
 }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [step, setStep] = useState<Step>("choose");
@@ -107,18 +135,12 @@ export function DayQuickAddSection({
   function reset() {
     setStep("choose");
   }
-
-  async function handleDeleteVertretung(id: string) {
-    try {
-      await runAction(deleteVertretungAction(id));
-      toast.success("Vertretung entfernt.");
-      onChanged();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-      );
-    }
+  function saved() {
+    setPopoverOpen(false);
+    reset();
+    onChanged();
   }
+  const placingHere = placing && placing.date === isoDate ? placing : null;
 
   // Who is there when, by the rules every screen shares.
   const schedule = hasPlan
@@ -141,29 +163,14 @@ export function DayQuickAddSection({
     coverers.find((c) => c.role === "assigned" && c.profileId === profileId)!;
   const isSick = (userId: string | null) =>
     userId !== null && (sickUserIds?.has(userId) ?? false);
-  const assignedOnDay: AssignedOnDay[] = [
-    ...new Map(
-      assignments.map((a) => [
-        a.profileId,
-        {
-          profileId: a.profileId,
-          userName: a.userName,
-          sick: isSick(a.userId),
-          replaced: assignedCover(a.profileId).replaced,
-          left: assignedCover(a.profileId).spans,
-          timeUnknown: assignedCover(a.profileId).timeUnknown,
-          partly: vertretungen.some((v) => v.replacedProfileId === a.profileId),
-        },
-      ]),
-    ).values(),
-  ];
-  const canReplace = assignedOnDay.some((a) => !a.replaced);
-
-  // A window with no time in the day's Stundenplan covers nothing: its
-  // chip is greyed out (a day without any Stundenplan is not checked).
-  const isOutside = (a: SerializedAssignment) =>
-    schedule !== null &&
-    fitToSchedule([toWindow(a)], schedule).effective.length === 0;
+  const people = peopleOnDay({
+    hasPlan,
+    blocks: schedule?.blocks ?? [],
+    assignments,
+    vertretungen,
+    sickUserIds,
+  });
+  const canReplace = people.some((a) => !a.replaced);
 
   return (
     <div className="flex w-full min-w-0 flex-col items-stretch gap-1">
@@ -175,31 +182,41 @@ export function DayQuickAddSection({
         />
       ) : null}
 
-      {assignments.map((a) => (
+      {/* Only what has no place in the grid; the rest are sections of the
+          blocks (decided 2026-12-24: no name chips in the day head). */}
+      {unplaced.assignments.map((a) => (
         <AssignmentChip
           key={a.id}
           assignment={a}
+          reason={a.reason}
           childId={childId}
+          childName={childName}
+          lessons={lessons}
           isoDate={isoDate}
           dayAssignments={assignments}
           weeklyAssignments={weeklyAssignments}
           schoolAssistantOptions={schoolAssistantOptions}
-          strikethrough={assignedCover(a.profileId).replaced}
           takenOver={assignedCover(a.profileId).takenOver}
-          outsideSchedule={isOutside(a)}
           sick={isSick(a.userId)}
+          childSick={absence !== null}
+          placing={placingHere}
+          people={people}
           onChanged={onChanged}
         />
       ))}
 
-      {vertretungen.map((v) => (
+      {unplaced.vertretungen.map((v) => (
         <VertretungChip
           key={v.id}
           vertretung={v}
-          empty={coverers.some((c) => c.vertretung?.id === v.id && c.empty)}
+          reason={v.reason}
+          empty={v.empty}
           sick={isSick(v.substituteUserId)}
+          childId={childId}
+          replaced={people.find((p) => p.profileId === v.replacedProfileId)}
+          placing={placingHere}
           schoolAssistantOptions={schoolAssistantOptions}
-          onDelete={() => handleDeleteVertretung(v.id)}
+          entries={entries.filter((e) => e.userId === v.substituteUserId)}
           onChanged={onChanged}
         />
       ))}
@@ -215,85 +232,107 @@ export function DayQuickAddSection({
           <button
             type="button"
             aria-label="Zuweisung, Vertretung oder Krankheit hinzufügen"
-            className="flex h-6 items-center justify-center rounded-md border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors hover:border-primary hover:bg-accent/50 hover:text-foreground"
+            disabled={placing !== undefined}
+            className={cn(
+              "flex h-6 items-center justify-center rounded-md border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors hover:border-primary hover:bg-accent/50 hover:text-foreground disabled:opacity-40",
+              addClassName,
+            )}
           >
-            <Plus className="size-3" />
+            <Plus className="size-4" />
           </button>
         </PopoverTrigger>
         <PopoverContent
           align="center"
-          className="w-64 p-2"
+          className="w-72 p-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
           {step === "choose" ? (
-            <div className="flex flex-col gap-1">
-              <button
-                type="button"
-                onClick={() => setStep("assignment")}
-                className="flex items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent"
-              >
-                <span className="size-2.5 rounded-sm bg-primary/70" />
-                <User className="size-4" />
-                <span className="font-medium">Zuweisung</span>
-              </button>
-              {canReplace && (
-                <button
+            <AddMenu onPick={setStep} />
+          ) : step === "assignment" && !hasPlan ? (
+            // No Stundenplan on the date at all: nothing to attach a
+            // Zuweisung to, so no placing (decided by the developer
+            // 2026-12-24). A day with a Stundenplan but no block says so in
+            // the banner, which offers to add one.
+            <StundenplanNeeded
+              title="Zuweisung"
+              text={noStundenplanYet(childName)}
+              hint={NEEDS_STUNDENPLAN}
+              onBack={reset}
+              actions={
+                <Button
                   type="button"
-                  onClick={() => setStep("vertretung")}
-                  className="flex items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent"
+                  size="sm"
+                  onClick={() => {
+                    setPopoverOpen(false);
+                    reset();
+                    onOpenWeeklyPlan();
+                  }}
                 >
-                  <span className="size-2.5 rounded-sm bg-amber-500/70" />
-                  <UserCheck className="size-4" />
-                  <span className="font-medium">Vertretung</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setStep("absence")}
-                className="flex items-center gap-2 rounded-sm px-2 py-2 text-left text-sm hover:bg-accent"
-              >
-                <span className="size-2.5 rounded-sm bg-red-500/70" />
-                <Stethoscope className="size-4" />
-                <span className="font-medium">Krankheit</span>
-              </button>
-            </div>
+                  Stundenplan anlegen
+                </Button>
+              }
+            />
           ) : step === "assignment" ? (
-            <AssignmentForm
-              childId={childId}
-              isoDate={isoDate}
-              dayAssignments={assignments}
-              weeklyAssignments={weeklyAssignments}
-              schoolAssistantOptions={schoolAssistantOptions}
-              onSaved={() => {
+            <ChoosePerson
+              title="Zuweisung"
+              question="Für wen?"
+              options={schoolAssistantOptions}
+              onBack={reset}
+              onNext={(person) => {
                 setPopoverOpen(false);
                 reset();
-                onChanged();
+                onPlace({ kind: "assignment", person });
               }}
-              onCancel={() => setStep("choose")}
+            />
+          ) : step === "vertretung" && hasPlan && daySchedules.length === 0 ? (
+            // No lessons that day: nothing to stand in for (the server
+            // refuses it), so the same notice instead of a dead end.
+            <StundenplanNeeded
+              title="Vertretung"
+              text={noStundenplanOnDay(childName)}
+              hint={VERTRETUNG_NEEDS_STUNDENPLAN}
+              onBack={reset}
             />
           ) : step === "vertretung" ? (
-            <DayVertretungForm
-              childId={childId}
+            canReplace ? (
+              <ChoosePerson
+                title="Vertretung"
+                question="Wer springt ein?"
+                options={schoolAssistantOptions}
+                picker={(value, onChange) => (
+                  <StandInPicker
+                    childId={childId}
+                    isoDate={isoDate}
+                    options={schoolAssistantOptions}
+                    at={hasPlan ? (schedule?.blocks ?? null) : null}
+                    value={value}
+                    onChange={onChange}
+                  />
+                )}
+                onBack={reset}
+                onNext={(person) => {
+                  setPopoverOpen(false);
+                  reset();
+                  onPlace({ kind: "vertretung", person });
+                }}
+              />
+            ) : (
+              <NothingToReplace onBack={reset} />
+            )
+          ) : step === "sbSick" ? (
+            <SbSickForm
               isoDate={isoDate}
-              assignedOnDay={assignedOnDay}
-              schoolAssistantOptions={schoolAssistantOptions}
-              onSaved={() => {
-                setPopoverOpen(false);
-                reset();
-                onChanged();
-              }}
-              onBack={() => setStep("choose")}
+              options={schoolAssistantOptions}
+              assignedIds={people.map((p) => p.profileId)}
+              onSaved={saved}
+              onBack={reset}
             />
           ) : (
-            <DayAbsenceForm
-              childId={childId}
+            <ChildSickForm
               isoDate={isoDate}
-              onSaved={() => {
-                setPopoverOpen(false);
-                reset();
-                onChanged();
-              }}
-              onBack={() => setStep("choose")}
+              childId={childId}
+              onSaved={saved}
+              onBack={reset}
             />
           )}
         </PopoverContent>
@@ -302,100 +341,160 @@ export function DayQuickAddSection({
   );
 }
 
-const timesLabel = (spans: Span[]) =>
-  spans.map((s) => `${s.start}–${s.end}`).join(", ");
-
-/** A chip of someone reported sick: red, the name struck through. */
-const SICK_CHIP =
-  "bg-red-500/15 text-red-900 dark:text-red-200 border-red-500/30";
-
 /**
- * A chip's text. "krank" is written out on the phone; the narrow desktop
- * columns keep their room for the name and leave the word to screen readers.
+ * The first question of "+" → Zuweisung or Vertretung: who. "Weiter" then
+ * asks for a tap on the Stundenplan (see Placing).
  */
-function ChipLabel({
-  label,
-  sick,
-  strikethrough = false,
+export function ChoosePerson({
+  title,
+  question,
+  options,
+  picker,
+  onBack,
+  onNext,
 }: {
-  label: string;
-  sick: boolean;
-  strikethrough?: boolean;
+  title: string;
+  question: string;
+  options: SchoolAssistantOption[];
+  /** Another list than the plain one, e.g. "Wer springt ein?". */
+  picker?: (
+    value: string | null,
+    onChange: (id: string | null) => void,
+  ) => React.ReactNode;
+  onBack: () => void;
+  onNext: (person: { id: string; name: string }) => void;
 }) {
+  const [value, setValue] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const chosen = options.find((o) => o.id === value);
   return (
-    <>
-      <span
-        className={cn(
-          "min-w-0 truncate",
-          (sick || strikethrough) && "line-through",
+    <div className="flex flex-col gap-2 text-sm">
+      <div className="text-xs font-medium">{title}</div>
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-muted-foreground">{question}</span>
+        {picker ? (
+          picker(value, setValue)
+        ) : (
+          <SchoolAssistantCombobox
+            options={options}
+            value={value}
+            onChange={setValue}
+          />
         )}
-      >
-        {label}
-      </span>
-      {sick ? (
-        <>
-          {" "}
-          <span className="shrink-0 font-medium md:sr-only">krank</span>
-        </>
-      ) : null}
-    </>
+      </div>
+      {error ? <div className="text-xs text-destructive">{error}</div> : null}
+      <div className="flex justify-end gap-2 pt-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onBack}
+        >
+          Zurück
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => {
+            if (!chosen) {
+              setError("Bitte einen Schulbegleiter wählen.");
+              return;
+            }
+            onNext({ id: chosen.id, name: chosen.name });
+          }}
+        >
+          Weiter
+        </Button>
+      </div>
+    </div>
   );
 }
 
-/** One Zuweisung window; opens the form to change or remove it. */
+/** "+" → Vertretung on a day nobody is assigned (or all are replaced). */
+function NothingToReplace({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      <div className="text-xs font-medium">Vertretung</div>
+      <p className="text-xs text-muted-foreground">
+        An diesem Tag ist niemand zugewiesen, der ausfallen könnte. Zeit ohne
+        Zuweisung tragen Sie mit einer Zuweisung ein.
+      </p>
+      <div className="flex justify-end pt-1">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onBack}
+        >
+          Zurück
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const timesLabel = (spans: Span[]) =>
+  spans.map((s) => `${s.start}–${s.end}`).join(", ");
+
+/**
+ * A Zuweisung window with no place in the grid (see Unplaced): greyed out,
+ * the reason in its tooltip; opens "Zuweisung bearbeiten".
+ */
 function AssignmentChip({
   assignment,
+  reason,
   childId,
+  childName,
+  lessons,
   isoDate,
   dayAssignments,
   weeklyAssignments,
   schoolAssistantOptions,
-  strikethrough,
   takenOver,
-  outsideSchedule,
   sick,
+  childSick,
+  placing,
+  people,
   onChanged,
 }: {
   assignment: SerializedAssignment;
+  /** Why it has no place in the grid. */
+  reason: string;
   childId: string;
+  childName: string;
+  lessons: FormLessons;
   isoDate: string;
   dayAssignments: SerializedAssignment[];
   weeklyAssignments: SerializedAssignment[];
   schoolAssistantOptions: SchoolAssistantOption[];
-  /** Nothing of their time is left: Vertretungen take it over. */
-  strikethrough: boolean;
   /** Their time taken over by Vertretungen. */
   takenOver: Span[];
-  /** No time in the day's Stundenplan: shown, but covers nothing. */
-  outsideSchedule: boolean;
   /** Reported sick that day. */
   sick: boolean;
+  /** The child is sick that day. */
+  childSick: boolean;
+  /** Tap-to-place on this day. */
+  placing: Placing | null;
+  /** Who is assigned that day, for "Vertretung eintragen". */
+  people: AssignedOnDay[];
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  // While placing a Vertretung, the chip of someone else is a target: their
+  // time has no place in a block (no Stundenplan, say), so it is tapped here.
+  const target =
+    placing?.kind === "vertretung" &&
+    assignment.profileId !== placing.person.id;
   const times = assignmentTimeLabel(assignment);
-  const label =
-    times === "Ganzer Tag"
-      ? assignment.userName
-      : `${assignment.userName} ${times}`;
   const title = [
-    `${assignment.userName}, ${times}`,
-    sick ? "krank gemeldet" : null,
+    `Zuweisung ${assignment.userName}, ${times}`,
+    reason,
+    sick ? "Schulbegleiter krank" : null,
     assignment.source === "day" ? "nur an diesem Tag" : null,
-    outsideSchedule ? "außerhalb des Stundenplans" : null,
     takenOver.length > 0 ? `vertreten ${timesLabel(takenOver)}` : null,
   ]
     .filter(Boolean)
     .join(" – ");
-  const chipClass = cn(
-    "flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-left text-[10px] leading-tight",
-    sick
-      ? SICK_CHIP
-      : strikethrough || outsideSchedule
-        ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-        : "bg-primary/15 text-foreground border-primary/30",
-    assignment.source === "day" && "border-dashed",
-  );
   return (
     <Popover
       open={open}
@@ -405,33 +504,169 @@ function AssignmentChip({
         <button
           type="button"
           title={title}
-          className={chipClass}
+          aria-label={target ? `${title}: hier eintragen` : title}
+          disabled={placing !== null && !target}
+          {...targetProps(Boolean(target))}
+          className={cn(
+            "flex w-full min-w-0 items-center gap-1 rounded-md border border-dashed px-1.5 py-0.5 text-left text-[10px] leading-tight",
+            sick
+              ? DAY_CHIPS.sbSick.className
+              : "bg-muted/40 text-muted-foreground border-muted-foreground/40",
+            placing !== null &&
+              (target ? "ring-2 ring-cal-plan/60 ring-inset" : "opacity-30"),
+          )}
         >
-          <ChipLabel
-            label={label}
-            sick={sick}
-            strikethrough={strikethrough}
+          <ChipText
+            name={assignment.userName}
+            times={times === "Ganzer Tag" ? null : times}
           />
         </button>
       </PopoverTrigger>
       <PopoverContent
         align="center"
-        className="w-64 p-2"
+        className="w-72 p-3"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {open ? (
-          <AssignmentForm
+        {open && target && placing ? (
+          <VertretungCreateCard
             childId={childId}
             isoDate={isoDate}
-            dayAssignments={dayAssignments}
-            weeklyAssignments={weeklyAssignments}
+            people={people}
+            replacedId={assignment.profileId}
+            substitute={placing.person}
+            initial={null}
             schoolAssistantOptions={schoolAssistantOptions}
-            editing={assignment}
             onSaved={() => {
               setOpen(false);
+              placing.onDone();
               onChanged();
             }}
             onCancel={() => setOpen(false)}
+          />
+        ) : open ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-[11px] text-muted-foreground">
+              {reason[0].toUpperCase() + reason.slice(1)}.
+            </p>
+            <AssignmentForm
+              childId={childId}
+              childName={childName}
+              lessons={lessons}
+              isoDate={isoDate}
+              dayAssignments={dayAssignments}
+              weeklyAssignments={weeklyAssignments}
+              schoolAssistantOptions={schoolAssistantOptions}
+              editing={assignment}
+              childSick={childSick}
+              onSaved={() => {
+                setOpen(false);
+                onChanged();
+              }}
+              onCancel={() => setOpen(false)}
+            />
+          </div>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * A Vertretung that has no place in the grid (nothing to cover, or no
+ * Stundenplan to say when): a chip in the day head that opens its form.
+ */
+function VertretungChip({
+  vertretung,
+  reason,
+  empty,
+  sick,
+  childId,
+  replaced,
+  placing,
+  schoolAssistantOptions,
+  entries,
+  onChanged,
+}: {
+  vertretung: SerializedVertretung;
+  childId: string;
+  /** The person it replaces, as assigned that day. */
+  replaced?: AssignedOnDay;
+  /** Tap-to-place on this day: the chip is no target. */
+  placing: Placing | null;
+  /** Why it has no place in the grid (tooltip). */
+  reason: string;
+  /** The replaced person has no time it could cover (any more). */
+  empty: boolean;
+  /** The substitute is reported sick that day. */
+  sick: boolean;
+  schoolAssistantOptions: SchoolAssistantOption[];
+  entries: EntryView[];
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const own =
+    vertretung.startTime && vertretung.endTime
+      ? { start: vertretung.startTime, end: vertretung.endTime }
+      : null;
+  const title = [
+    `Vertretung: ${vertretung.substituteUserName} vertritt ${vertretung.replacedUserName}`,
+    own ? `${own.start}–${own.end}` : null,
+    sick ? `${vertretung.substituteUserName} ist krank gemeldet` : null,
+    reason,
+  ]
+    .filter(Boolean)
+    .join(" – ");
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={title}
+          aria-label={title}
+          disabled={placing !== null}
+          className={cn(
+            "flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-left text-[10px] leading-tight",
+            sick
+              ? DAY_CHIPS.sbSick.className
+              : empty
+                ? "bg-muted/40 text-muted-foreground border-muted-foreground/30"
+                : DAY_CHIPS.vertretung.className,
+            placing !== null && "opacity-30",
+          )}
+        >
+          <ArrowLeftRight
+            aria-hidden
+            className="size-3 shrink-0"
+          />
+          <ChipText
+            name={vertretung.substituteUserName}
+            times={own ? `${own.start}–${own.end}` : null}
+            className={cn(empty && "line-through")}
+          />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="center"
+        className="w-72 p-3"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {open ? (
+          <VertretungForm
+            childId={childId}
+            vertretung={vertretung}
+            replaced={replaced}
+            empty={empty}
+            schoolAssistantOptions={schoolAssistantOptions}
+            entries={entries}
+            onDone={() => {
+              setOpen(false);
+              onChanged();
+            }}
+            onChanged={onChanged}
           />
         ) : null}
       </PopoverContent>
@@ -439,27 +674,41 @@ function AssignmentChip({
   );
 }
 
-function VertretungChip({
+/**
+ * "Vertretung bearbeiten": who stands in and when, or "Vertretung löschen"
+ * (after a question); below, "Einträge an diesem Tag": the substitute's
+ * entries, each with "Löschen", as in "Zuweisung bearbeiten". Used by the
+ * Vertretung's section in a block and by its chip.
+ */
+export function VertretungForm({
+  childId,
   vertretung,
+  replaced,
   empty,
-  sick,
   schoolAssistantOptions,
-  onDelete,
+  entries,
+  onDone,
   onChanged,
 }: {
+  childId: string;
   vertretung: SerializedVertretung;
+  /** The person it replaces, as assigned that day (sick or not). */
+  replaced?: AssignedOnDay;
   /** The replaced person has no time it could cover (any more). */
   empty: boolean;
-  /** The substitute is reported sick that day. */
-  sick: boolean;
   schoolAssistantOptions: SchoolAssistantOption[];
-  onDelete: () => void;
+  /** The substitute's entries for the child that day. */
+  entries: EntryView[];
+  /** Saved or deleted: close the form. */
+  onDone: () => void;
+  /** An entry was deleted. */
   onChanged: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [substituteProfileId, setSubstituteProfileId] = useState(
-    vertretung.substituteProfileId,
-  );
+  // The substitute the admin picked since opening the form, "" for an emptied
+  // field. Until they pick one, the field shows the saved substitute, also
+  // one the calendar loaded since (the form mounts on each opening).
+  const [picked, setPicked] = useState<string | null>(null);
+  const substituteProfileId = picked ?? vertretung.substituteProfileId;
   const own =
     vertretung.startTime && vertretung.endTime
       ? { start: vertretung.startTime, end: vertretung.endTime }
@@ -467,16 +716,8 @@ function VertretungChip({
   const time = useTimeWindow(own);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // The form starts from what is stored each time it opens.
-  function changeOpen(next: boolean) {
-    if (next) {
-      setSubstituteProfileId(vertretung.substituteProfileId);
-      time.reset(own);
-      setError(null);
-    }
-    setOpen(next);
-  }
+  const { deleteEntry, dialog: entryDialog } = useDeleteEntry(onChanged);
+  const { ask, dialog: confirmDialog } = useConfirm();
 
   async function handleSave() {
     // The field can be emptied: clicking the chosen person again deselects it.
@@ -494,8 +735,7 @@ function VertretungChip({
         }),
       );
       toast.success("Vertretung aktualisiert.");
-      setOpen(false);
-      onChanged();
+      onDone();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
@@ -505,194 +745,22 @@ function VertretungChip({
     }
   }
 
-  const label = own
-    ? `${vertretung.substituteUserName} ${own.start}–${own.end}`
-    : vertretung.substituteUserName;
-  const title = [
-    `${vertretung.substituteUserName} vertritt ${vertretung.replacedUserName}`,
-    own ? `${own.start}–${own.end}` : null,
-    sick ? `${vertretung.substituteUserName} ist krank gemeldet` : null,
-    empty ? "an diesem Tag gibt es nichts zu vertreten" : null,
-  ]
-    .filter(Boolean)
-    .join(" – ");
-
-  return (
-    <Popover
-      open={open}
-      onOpenChange={changeOpen}
-    >
-      <div
-        title={title}
-        className={cn(
-          "group/chip flex w-full min-w-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight",
-          sick
-            ? SICK_CHIP
-            : empty
-              ? "bg-muted/40 text-muted-foreground/60 border-muted-foreground/20"
-              : "bg-amber-500/15 text-amber-900 dark:text-amber-200 border-amber-500/30",
-        )}
-      >
-        <PopoverAnchor asChild>
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 gap-1 text-left"
-            onClick={() => changeOpen(true)}
-          >
-            <ChipLabel
-              label={label}
-              sick={sick}
-            />
-          </button>
-        </PopoverAnchor>
-        <button
-          type="button"
-          aria-label="Entfernen"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
-          className="ml-auto shrink-0 opacity-100 transition-opacity md:opacity-0 md:group-hover/chip:opacity-100"
-        >
-          <X className="size-3" />
-        </button>
-      </div>
-      <PopoverContent
-        align="center"
-        className="w-64 p-3"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex flex-col gap-2 text-sm">
-          <div className="text-xs font-medium">Vertretung bearbeiten</div>
-          <p className="text-[11px] text-muted-foreground">
-            Vertritt: {vertretung.replacedUserName}
-          </p>
-
-          <div className="flex flex-col gap-1">
-            <Label className="text-xs text-muted-foreground">Vertreter</Label>
-            <SchoolAssistantCombobox
-              options={schoolAssistantOptions.filter(
-                (o) => o.id !== vertretung.replacedProfileId,
-              )}
-              value={substituteProfileId}
-              onChange={(id) => setSubstituteProfileId(id ?? "")}
-              placeholder="Wer vertritt?"
-            />
-          </div>
-
-          <TimeWindowFields
-            label={`Die ganze Zeit von ${vertretung.replacedUserName}`}
-            time={time}
-          />
-          {empty ? (
-            <p className="text-[11px] text-muted-foreground">
-              An diesem Tag gibt es nichts mehr zu vertreten.
-            </p>
-          ) : null}
-
-          {error ? (
-            <div className="text-xs text-destructive">{error}</div>
-          ) : null}
-
-          <div className="flex justify-between gap-2 pt-1">
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={onDelete}
-              disabled={busy}
-            >
-              Löschen
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleSave}
-              disabled={busy}
-            >
-              {busy ? "Speichert…" : "Speichern"}
-            </Button>
-          </div>
-        </div>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function DayVertretungForm({
-  childId,
-  isoDate,
-  assignedOnDay,
-  schoolAssistantOptions,
-  onSaved,
-  onBack,
-}: {
-  childId: string;
-  isoDate: string;
-  assignedOnDay: AssignedOnDay[];
-  schoolAssistantOptions: SchoolAssistantOption[];
-  onSaved: () => void;
-  onBack: () => void;
-}) {
-  // A sick Schulbegleiter is the usual reason, so they come first.
-  const open = assignedOnDay.filter((a) => !a.replaced);
-  const [replacedProfileId, setReplacedProfileId] = useState(
-    (open.find((a) => a.sick) ?? open[0])?.profileId ?? "",
-  );
-  const substitutes = schoolAssistantOptions.filter(
-    (o) => o.id !== replacedProfileId,
-  );
-  // Starts empty, so nobody is booked as substitute just for being first in
-  // the list.
-  const [substituteProfileId, setSubstituteProfileId] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // All of the replaced person's time, or, when a part is taken already, what
-  // is left of it (the server decides).
-  const replacedPerson = assignedOnDay.find(
-    (a) => a.profileId === replacedProfileId,
-  );
-  const startWith = (a: AssignedOnDay | undefined): [Span | null, Span?] => [
-    a?.partly ? (a.left[0] ?? null) : null,
-    a?.left[0],
-  ];
-  const time = useTimeWindow(...startWith(replacedPerson));
-  const left = replacedPerson?.left ?? [];
-  const timeText =
-    left.length > 0
-      ? `${replacedPerson?.partly ? "Noch offen" : "Zeit"}: ${timesLabel(left)} (Zuweisung im Stundenplan)`
-      : replacedPerson?.timeUnknown
-        ? `${TIME_UNKNOWN} (kein Stundenplan)`
-        : "Zeit: nichts laut Stundenplan (Zuweisung im Stundenplan)";
-
-  async function handleSave() {
-    if (!replacedProfileId) {
-      setError("Bitte wählen, wer vertreten wird.");
-      return;
-    }
-    if (!substituteProfileId || substituteProfileId === replacedProfileId) {
-      setError(SUBSTITUTE_REQUIRED);
-      return;
-    }
+  async function handleDelete() {
+    // Asks first, like deleting an entry below it.
+    const yes = await ask({
+      title: "Vertretung löschen?",
+      description: `${vertretung.substituteUserName} vertritt dann nicht mehr für ${vertretung.replacedUserName}.`,
+      confirmLabel: "Vertretung löschen",
+      variant: "destructive",
+    });
+    if (!yes) return;
     setBusy(true);
-    setError(null);
     try {
-      await runAction(
-        createVertretungAction({
-          childId,
-          substituteProfileId,
-          replacedProfileId,
-          date: isoDate,
-          ...time.value,
-        }),
-      );
-      toast.success("Vertretung gespeichert.");
-      onSaved();
+      await runAction(deleteVertretungAction(vertretung.id));
+      toast.success("Vertretung entfernt.");
+      onDone();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
-      );
+      setError(err instanceof Error ? err.message : "Löschen fehlgeschlagen.");
     } finally {
       setBusy(false);
     }
@@ -700,76 +768,59 @@ function DayVertretungForm({
 
   return (
     <div className="flex flex-col gap-2 text-sm">
-      <div className="text-xs font-medium">Vertretung eintragen</div>
-
-      <fieldset className="flex flex-col gap-0.5">
-        <legend className="mb-1 text-xs text-muted-foreground">
-          Wer wird vertreten?
-        </legend>
-        {assignedOnDay.map((a) => (
-          <label
-            key={a.profileId}
-            className={cn(
-              "flex cursor-pointer items-center gap-2 rounded-sm px-1 py-1 text-xs hover:bg-accent",
-              a.replaced &&
-                "cursor-not-allowed opacity-50 hover:bg-transparent",
-            )}
-          >
-            <input
-              type="radio"
-              name={`vertretung-replaced-${isoDate}`}
-              checked={replacedProfileId === a.profileId}
-              disabled={a.replaced}
-              onChange={() => {
-                setReplacedProfileId(a.profileId);
-                time.reset(...startWith(a));
-                // Nobody covers for themselves; who does is asked again, never
-                // filled in with someone the admin did not pick.
-                if (substituteProfileId === a.profileId) {
-                  setSubstituteProfileId("");
-                }
-              }}
-            />
-            <span className="min-w-0 flex-1 truncate">{a.userName}</span>
-            {a.replaced ? (
-              <span className="text-[10px] text-muted-foreground">
-                schon vertreten
-              </span>
-            ) : a.sick ? (
-              <span className="rounded bg-red-500/15 px-1 text-[10px] font-medium text-red-900 dark:text-red-200">
-                krank
-              </span>
-            ) : null}
-          </label>
-        ))}
-      </fieldset>
+      {entryDialog}
+      {confirmDialog}
+      <div className="text-xs font-medium">Vertretung bearbeiten</div>
+      {/* Whom it replaces stays: one line (decided 2026-12-24). */}
+      <div className="flex flex-col gap-0.5">
+        <span className="text-xs text-muted-foreground">Wer fällt aus?</span>
+        <p className="text-xs">
+          <span className="font-medium">
+            {vertretung.replacedUserName}
+            {replaced?.sick ? " (krank)" : ""}
+          </span>
+          {" · "}
+          <span className="tabular-nums">
+            {own ? `${own.start}–${own.end}` : "die ganze Zeit"}
+          </span>
+        </p>
+      </div>
 
       <div className="flex flex-col gap-1">
-        <Label className="text-xs text-muted-foreground">Vertreter</Label>
-        <SchoolAssistantCombobox
-          options={substitutes}
+        <span className="text-xs text-muted-foreground">Wer springt ein?</span>
+        <StandInPicker
+          childId={childId}
+          isoDate={vertretung.date}
+          options={schoolAssistantOptions}
+          exclude={vertretung.replacedProfileId}
+          at={own ? [own] : replaced?.left.length ? replaced.left : null}
           value={substituteProfileId || null}
-          onChange={(id) => setSubstituteProfileId(id ?? "")}
-          placeholder="Wer vertritt?"
+          onChange={(id) => setPicked(id ?? "")}
         />
       </div>
 
       <TimeWindowFields
-        label="Die ganze Zeit"
+        label={`Die ganze Zeit von ${vertretung.replacedUserName}`}
         time={time}
       />
-      <p className="text-[11px] text-muted-foreground">{timeText}</p>
+      {empty ? (
+        <p className="text-[11px] text-muted-foreground">
+          An diesem Tag gibt es nichts mehr zu vertreten.
+        </p>
+      ) : null}
 
       {error ? <div className="text-xs text-destructive">{error}</div> : null}
-      <div className="flex justify-end gap-2 pt-1">
+
+      <div className="flex justify-between gap-2 pt-1">
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          onClick={onBack}
+          className="text-destructive hover:text-destructive"
+          onClick={handleDelete}
           disabled={busy}
         >
-          Zurück
+          Vertretung löschen
         </Button>
         <Button
           type="button"
@@ -777,79 +828,21 @@ function DayVertretungForm({
           onClick={handleSave}
           disabled={busy}
         >
-          {busy ? "Speichert…" : "Anlegen"}
+          {busy ? "Speichert…" : "Speichern"}
         </Button>
       </div>
-    </div>
-  );
-}
 
-function DayAbsenceForm({
-  childId,
-  isoDate,
-  onSaved,
-  onBack,
-}: {
-  childId: string;
-  isoDate: string;
-  onSaved: () => void;
-  onBack: () => void;
-}) {
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleSave() {
-    setBusy(true);
-    setError(null);
-    try {
-      await runAction(
-        saveAbsenceAction({
-          childId,
-          date: isoDate,
-          note: note.trim() || null,
-        }),
-      );
-      toast.success("Krankheitstag gespeichert.");
-      onSaved();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Speichern fehlgeschlagen.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-2 text-sm">
-      <div className="text-xs font-medium">Krankheitstag</div>
-      <Textarea
-        rows={2}
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        placeholder="Notiz (optional)…"
-      />
-      {error ? <div className="text-xs text-destructive">{error}</div> : null}
-      <div className="flex justify-end gap-2 pt-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={onBack}
-          disabled={busy}
-        >
-          Zurück
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          onClick={handleSave}
-          disabled={busy}
-        >
-          {busy ? "Speichert…" : "Anlegen"}
-        </Button>
-      </div>
+      {entries.length > 0 ? (
+        <div className="border-t pt-2">
+          <div className="mb-1 text-xs text-muted-foreground">
+            Einträge an diesem Tag
+          </div>
+          <EntryList
+            entries={entries}
+            onDelete={deleteEntry}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

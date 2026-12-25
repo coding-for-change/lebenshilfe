@@ -31,6 +31,7 @@ import {
   shownEntries,
   signedEntry,
   asShown,
+  yesFor,
 } from "./helpers";
 
 // A Schulbegleiter signs: the app uploads the signature image, then saves the
@@ -253,6 +254,7 @@ describeDb(
             startTime: "08:00",
             endTime: "12:00",
             signaturePngBase64: SIGNATURE,
+            ...yesFor(child.id),
           }),
         signs: { events: 1, requests: 0, reports: 0 },
       },

@@ -11,6 +11,7 @@ import {
 import type { ActionResult } from "@/lib/action-result";
 import { auditActor, entryAudit, entryChanges, recordAudit } from "@/lib/audit";
 import { entryVersion } from "@/lib/entry-version";
+import { TimesheetFacade } from "@/features/timesheet/facade";
 import type { TestUser } from "../session";
 import { isTestDatabaseName, requireTestDatabaseUrl } from "../test-database";
 
@@ -197,7 +198,10 @@ export async function createUser(
       name: overrides.name ?? `${role} ${id.slice(0, 6)}`,
       email: overrides.email ?? `${id}@example.test`,
       role,
+      // Admins have 2FA set up, with the backup codes confirmed as saved.
       twoFactorEnabled: role !== Role.SCHOOL_ASSISTANT,
+      twoFactorBackupCodesConfirmedAt:
+        role !== Role.SCHOOL_ASSISTANT ? new Date() : null,
     },
   });
   return {
@@ -206,6 +210,7 @@ export async function createUser(
     email: user.email,
     role: user.role,
     twoFactorEnabled: user.twoFactorEnabled,
+    twoFactorBackupCodesConfirmedAt: user.twoFactorBackupCodesConfirmedAt,
   };
 }
 
@@ -913,6 +918,16 @@ export async function shownEntries(ids: string[]) {
 }
 
 /**
+ * Every entry awaiting the Schulbegleiter's confirmation, as "Änderungen
+ * bestätigen" lists and sends them (shownEntries): the confirmation signs
+ * only the whole list as it was shown.
+ */
+export async function shownAwaitingConfirmation(userId: string) {
+  const listed = await TimesheetFacade.listEntriesAwaitingConfirmation(userId);
+  return shownEntries(listed.map((entry) => entry.id));
+}
+
+/**
  * The user's live entries of the month as the hand-over dialog counts and
  * sends them (#524): each with its version now (shownVersion). Put it into
  * the hand-over's input right before the hand-over.
@@ -955,6 +970,29 @@ export async function auditRecords(where: Prisma.AuditLogWhereInput = {}) {
 export function ok<T>(result: ActionResult<T>): T {
   if (!result.ok) expect.fail(`action failed: ${result.error}`);
   return result.data;
+}
+
+/**
+ * The Schulbegleiter's "Ja" to the entry form's question when the name typed
+ * for a Vertretung or indirect service is that of a child they see
+ * (src/lib/own-child-answer.ts, decided 2026-12-24), to spread into the
+ * input: `{ ...vertretung, ...yesFor(childId) }`.
+ */
+export function yesFor(childId: string) {
+  return { ownChildAnswer: { answer: "yes" as const, childId } };
+}
+
+/** "Nein, ein anderes Kind" to the same question (yesFor). */
+export const NOT_MY_CHILD = { ownChildAnswer: { answer: "no" as const } };
+
+/**
+ * A "Gleicher Name" note on the entry, as the app wrote them from 2026-12-23
+ * until the entry form began to ask the Schulbegleiter (2026-12-24). The app
+ * no longer reads or writes them; old rows stay in the database until a
+ * later migration drops the table.
+ */
+export async function createOldSharedNameNote(eventId: string) {
+  return prisma.sharedNameCheck.create({ data: { eventId } });
 }
 
 /** All of a value as text, to check that something is not in it. */

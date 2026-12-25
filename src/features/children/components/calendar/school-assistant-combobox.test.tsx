@@ -23,6 +23,25 @@ const OPTIONS: SchoolAssistantOption[] = [ANNA, BEN, PAT];
 
 type Extra = { required?: boolean; disableInvited?: boolean; modal?: boolean };
 
+describe("a long name", () => {
+  it("is cut short inside the button, and whole in its tooltip", () => {
+    const long = {
+      id: "profile-long",
+      name: "Maximiliane-Sophie Oberndorfer-Schwarzenbach",
+    };
+    render(
+      <SchoolAssistantCombobox
+        options={[long]}
+        value={long.id}
+        onChange={() => {}}
+      />,
+    );
+    const name = screen.getByText(long.name);
+    expect(name).toHaveClass("min-w-0", "truncate");
+    expect(name).toHaveAttribute("title", long.name);
+  });
+});
+
 /** The combobox with its own state, starting on `initial`, next to a heading. */
 function renderCombobox(initial: string | null, extra: Extra = {}) {
   const onChange = vi.fn<(id: string | null) => void>();

@@ -25,12 +25,14 @@ flowchart LR
     uc_delete_school_assistant["delete-school-assistant"]
     uc_export_child_data["export-child-data"]
     uc_export_person_data["export-person-data"]
+    uc_get_child_day["get-child-day"]
     uc_get_child_week_entries["get-child-week-entries"]
     uc_get_onboarding_state["get-onboarding-state"]
     uc_get_own_recorded_days["get-own-recorded-days"]
     uc_get_school_assistant_week["get-school-assistant-week"]
     uc_invite_admin_user["invite-admin-user"]
     uc_list_own_entries["list-own-entries"]
+    uc_list_sick_school_assistants["list-sick-school-assistants"]
     uc_resend_school_assistant_invitation["resend-school-assistant-invitation"]
   end
   subgraph features["Features"]
@@ -52,6 +54,7 @@ flowchart LR
   uc_create_school_assistant --> f_users
   uc_create_timesheet_event --> f_children
   uc_create_timesheet_event --> f_timesheet
+  uc_create_timesheet_event -->|"schemas"| f_children
   uc_delete_school_assistant --> f_invitations
   uc_delete_school_assistant --> f_school_assistants
   uc_export_child_data --> f_children
@@ -66,6 +69,8 @@ flowchart LR
   uc_export_person_data --> f_users
   uc_export_person_data --> f_vertretung_requests
   uc_export_person_data -->|"schemas"| f_data_subject_export
+  uc_get_child_day --> f_children
+  uc_get_child_day --> f_timesheet
   uc_get_child_week_entries --> f_children
   uc_get_child_week_entries --> f_timesheet
   uc_get_onboarding_state --> f_invitations
@@ -83,6 +88,8 @@ flowchart LR
   uc_invite_admin_user -->|"schemas"| f_users
   uc_list_own_entries --> f_timesheet
   uc_list_own_entries --> f_vertretung_requests
+  uc_list_sick_school_assistants --> f_school_assistants
+  uc_list_sick_school_assistants --> f_timesheet
   uc_resend_school_assistant_invitation --> f_invitations
   uc_resend_school_assistant_invitation --> f_school_assistants
 ```
@@ -93,16 +100,18 @@ flowchart LR
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------ | ------------------------ |
 | `create-indirect-event-by-name`      | `children`, `vertretung-requests`                                                                                 | `timesheet/schemas`           | —                  | `create-timesheet-event` |
 | `create-school-assistant`            | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
-| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
+| `create-timesheet-event`             | `children`, `timesheet`                                                                                           | `children/schemas`            | —                  | —                        |
 | `delete-school-assistant`            | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
 | `export-child-data`                  | `children`, `data-subject-export`, `vertretung-requests`                                                          | `data-subject-export/schemas` | —                  | —                        |
 | `export-person-data`                 | `consent`, `data-subject-export`, `invitations`, `school-assistants`, `timesheet`, `users`, `vertretung-requests` | `data-subject-export/schemas` | —                  | —                        |
+| `get-child-day`                      | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
 | `get-child-week-entries`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
 | `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
 | `get-own-recorded-days`              | `children`, `vertretung-requests`                                                                                 | —                             | —                  | `list-own-entries`       |
 | `get-school-assistant-week`          | `children`, `school-assistants`, `timesheet`                                                                      | —                             | —                  | —                        |
 | `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                  | —                        |
 | `list-own-entries`                   | `timesheet`, `vertretung-requests`                                                                                | —                             | —                  | —                        |
+| `list-sick-school-assistants`        | `school-assistants`, `timesheet`                                                                                  | —                             | —                  | —                        |
 | `resend-school-assistant-invitation` | `invitations`, `school-assistants`                                                                                | —                             | —                  | —                        |
 
 Features whose facade no use case calls (server actions may still call them): `cost-bearers`, `handlungsbedarf`, `health-check`, `holiday-plans`, `kostentraeger-export`, `pools`, `schools`, `workshops`.

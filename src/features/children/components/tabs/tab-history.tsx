@@ -40,6 +40,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { MonthYearPicker } from "@/components/month-year-picker";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CostBearerExportDialog } from "@/features/kostentraeger-export";
 import {
   listWorkEventsForChildAction,
@@ -50,9 +51,17 @@ import {
   restoreWorkEventAsAdminAction,
   takeBackCorrectionAsAdminAction,
 } from "../../actions";
-import { restoreQuestion } from "../../restore-question";
+import {
+  restoreQuestion,
+  type RestoreQuestion,
+  type RestoreWithdrawal,
+} from "../../restore-question";
 import { plannedSchoolAssistant } from "../../planned-assistant";
-import { formatMonthYearLong, formatShortDateWithWeekday } from "@/lib/utils";
+import {
+  formatEntryDayAndTime,
+  formatMonthYearLong,
+  formatShortDateWithWeekday,
+} from "@/lib/utils";
 import { currentMonthInBerlin, spanMinutes, todayIsoBerlin } from "@/lib/dates";
 import type { SerializedChild } from "../../serialize";
 import {
@@ -61,6 +70,7 @@ import {
 } from "../calendar/school-assistant-combobox";
 import { isBilledEntryType } from "../../billed-entries";
 import { holidayOn, holidayRefusal } from "@/lib/school-holiday";
+import { SIGNATURE_PENDING_LABEL, SIGNED_LABEL } from "@/lib/signature-status";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 
 type Props = {
@@ -185,6 +195,51 @@ function canTakeBack(e: WorkEvent) {
 }
 
 const TAKE_BACK_LABEL = "Korrektur zurücknehmen";
+
+/** The tag of a version an admin made, next to its signature status. */
+const BY_ADMIN_LABEL = "Von der Verwaltung";
+
+/**
+ * The question before a delete. It names whose entry it is, the day and the
+ * time, so the admin sees which of two similar rows goes, and what a restore
+ * would bring back: a signed work or indirect entry comes back without its
+ * signature. Deleting an open correction leaves the entry it replaced
+ * withdrawn, and a restore of that entry brings it back without a signature
+ * too; where "Korrektur zurücknehmen" would bring it back signed, the question
+ * says so, like the admin's list of a Schulbegleiter's sick days. (Restoring
+ * the deleted correction and then taking it back also does that; the help
+ * explains it, the question stays short.)
+ */
+function deleteQuestion(e: WorkEvent): RestoreQuestion {
+  const when = formatEntryDayAndTime(e.date, e.startTime, e.endTime);
+  if (e.isOpenCorrection) {
+    const takeBack = canTakeBack(e)
+      ? ` Soll er mit seiner Unterschrift wieder gelten, nehmen Sie die Korrektur stattdessen zurück („${TAKE_BACK_LABEL}“).`
+      : "";
+    return {
+      title: "Korrektur löschen?",
+      description: `Korrektur von ${e.userName} am ${when} löschen? Der ursprüngliche Eintrag bleibt dabei zurückgezogen. Stellen Sie ihn wieder her, kommt er ohne Unterschrift zurück.${takeBack}`,
+    };
+  }
+  const restore = losesSignatureOnRestore(e)
+    ? "Er lässt sich hier wiederherstellen, kommt dann aber ohne Unterschrift zurück und muss erneut unterschrieben werden."
+    : "Er lässt sich hier wiederherstellen.";
+  return {
+    title: "Eintrag löschen?",
+    description: `Eintrag von ${e.userName} am ${when} löschen? ${restore}`,
+  };
+}
+
+/**
+ * A question before a change, asked in the app's own dialog (ConfirmDialog),
+ * never the browser's box.
+ */
+type Question = RestoreQuestion & {
+  confirmLabel: string;
+  variant: "default" | "destructive";
+  /** Makes the change; throws on a refusal, so the question stays open. */
+  run: () => Promise<void>;
+};
 
 type Period = { year: number; month: number };
 // month null = "Alle" (the whole selected year)
@@ -312,6 +367,15 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     "";
   const [isPending, startTransition] = useTransition();
   const [exportOpen, setExportOpen] = useState(false);
+  // The question before a delete, restore or take-back, in the app's own
+  // dialog. It stays set while the dialog closes, so the dialog doesn't go
+  // blank as it fades out.
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [asking, setAsking] = useState(false);
+  const ask = (next: Question) => {
+    setQuestion(next);
+    setAsking(true);
+  };
 
   // A WORK entry is a Vertretung when this child has a Vertretung block for the
   // same substitute (the entry's user) on the same day. Vertretung is not a flag
@@ -411,20 +475,24 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
     setDialogOpen(true);
   };
 
-  const handleDelete = (id: string) => {
-    if (!confirm("Eintrag wirklich löschen?")) return;
-    startTransition(async () => {
-      try {
-        await runAction(deleteWorkEventAsAdminAction(id));
+  const handleDelete = (e: WorkEvent) =>
+    ask({
+      ...deleteQuestion(e),
+      confirmLabel: "Löschen",
+      variant: "destructive",
+      run: async () => {
+        try {
+          await runAction(deleteWorkEventAsAdminAction(e.id));
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Fehler beim Löschen.",
+          );
+          throw err;
+        }
         toast.success("Eintrag gelöscht.");
         reload();
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Fehler beim Löschen.",
-        );
-      }
+      },
     });
-  };
 
   // A restored work or indirect entry comes back without a signature. It is
   // billed only once the Schulbegleiter confirms it again in the app, like an
@@ -433,25 +501,47 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   // confirmed correction (#396): the server says which first, the question
   // names them, and the restore refuses if that changed in between.
   const handleRestore = (e: WorkEvent) => {
-    startTransition(async () => {
+    // Throws on a refusal, after saying why.
+    const restore = async (withdrawals: RestoreWithdrawal[]) => {
       try {
-        const { withdrawals, handedOverMonth } = await runAction(
-          previewRestoreWorkEventAsAdminAction(e.id),
-        );
-        const question = restoreQuestion(e, withdrawals, handedOverMonth);
-        if (question && !confirm(question)) return;
         await runAction(restoreWorkEventAsAdminAction(e.id, withdrawals));
-        toast.success(
-          isBilledEntryType(e.type)
-            ? "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat."
-            : "Eintrag wiederhergestellt.",
-        );
-        reload();
       } catch (err) {
         toast.error(
           err instanceof Error ? err.message : "Fehler beim Wiederherstellen.",
         );
+        throw err;
       }
+      toast.success(
+        isBilledEntryType(e.type)
+          ? "Eintrag wiederhergestellt. Er wird abgerechnet, sobald die Schulbegleitung ihn bestätigt hat."
+          : "Eintrag wiederhergestellt.",
+      );
+      reload();
+    };
+    startTransition(async () => {
+      let preview: ActionData<typeof previewRestoreWorkEventAsAdminAction>;
+      try {
+        preview = await runAction(previewRestoreWorkEventAsAdminAction(e.id));
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Fehler beim Wiederherstellen.",
+        );
+        return;
+      }
+      const { withdrawals, handedOverMonth } = preview;
+      const restoring = restoreQuestion(e, withdrawals, handedOverMonth);
+      if (!restoring) {
+        // Nothing to warn about: restored without asking. The refusal has
+        // been shown.
+        await restore(withdrawals).catch(() => {});
+        return;
+      }
+      ask({
+        ...restoring,
+        confirmLabel: "Wiederherstellen",
+        variant: "default",
+        run: () => restore(withdrawals),
+      });
     });
   };
 
@@ -459,28 +549,27 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
   // not confirmed yet is taken back, and the signed entry it replaced counts
   // again with its signature, so nobody has to sign again. The server offers
   // it only where that is safe (canTakeBackCorrection).
-  const handleTakeBack = (e: WorkEvent) => {
-    if (
-      !confirm(
-        `Korrektur zurücknehmen?\n\nDie Korrektur wird zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder; ${e.userName} muss nichts neu bestätigen.`,
-      )
-    ) {
-      return;
-    }
-    startTransition(async () => {
-      try {
-        await runAction(takeBackCorrectionAsAdminAction(e.id));
+  const handleTakeBack = (e: WorkEvent) =>
+    ask({
+      title: "Korrektur zurücknehmen?",
+      description: `Die Korrektur wird zurückgenommen. Der ursprüngliche, unterschriebene Eintrag gilt wieder; ${e.userName} muss nichts neu bestätigen.`,
+      confirmLabel: "Zurücknehmen",
+      variant: "destructive",
+      run: async () => {
+        try {
+          await runAction(takeBackCorrectionAsAdminAction(e.id));
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Fehler beim Zurücknehmen.",
+          );
+          throw err;
+        }
         toast.success(
-          "Korrektur zurückgenommen. Der ursprüngliche, signierte Eintrag gilt wieder.",
+          "Korrektur zurückgenommen. Der ursprüngliche, unterschriebene Eintrag gilt wieder.",
         );
         reload();
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Fehler beim Zurücknehmen.",
-        );
-      }
+      },
     });
-  };
 
   // Direct work on a day the child's school is off (a public or school
   // holiday of its plan) is refused (#424): a new entry, or an entry moved
@@ -677,7 +766,7 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                             {r.signed ? (
                               <>
                                 <span className="rounded bg-emerald-500/10 px-1 py-0.5 text-[10px] text-emerald-600">
-                                  Unterschrieben
+                                  {SIGNED_LABEL}
                                 </span>
                                 {r.signatureBase64 && (
                                   // eslint-disable-next-line @next/next/no-img-element
@@ -689,9 +778,22 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                 )}
                               </>
                             ) : (
-                              <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">
-                                Admin
-                              </span>
+                              <>
+                                {/* Who made this version: an entry is
+                                    unsigned only because an admin created,
+                                    corrected or restored it (a
+                                    Schulbegleiter signs on saving). */}
+                                <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] text-primary">
+                                  {BY_ADMIN_LABEL}
+                                </span>
+                                {/* The status, as everywhere; a deleted
+                                    version waits for nothing. */}
+                                {!r.deleted && (
+                                  <span className="rounded bg-amber-500/10 px-1 py-0.5 text-[10px] text-amber-700">
+                                    {SIGNATURE_PENDING_LABEL}
+                                  </span>
+                                )}
+                              </>
                             )}
                             {r.deleted && (
                               <span className="rounded bg-destructive/10 px-1 py-0.5 text-[10px] text-destructive">
@@ -769,7 +871,8 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                                onClick={() => handleDelete(r.id)}
+                                aria-label="Eintrag löschen"
+                                onClick={() => handleDelete(r)}
                               >
                                 <Trash className="h-4 w-4" />
                               </Button>
@@ -939,6 +1042,18 @@ export function TabHistory({ child, schoolAssistantOptions }: Props) {
           childId={child.id}
           childName={`${child.firstName} ${child.lastName}`}
           minYear={minYear}
+        />
+
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          title={question?.title ?? ""}
+          description={question?.description}
+          confirmLabel={question?.confirmLabel}
+          variant={question?.variant}
+          onConfirm={async () => {
+            await question?.run();
+          }}
         />
       </div>
     </TooltipProvider>

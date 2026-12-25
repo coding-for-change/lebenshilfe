@@ -38,7 +38,7 @@ import { TabWoche } from "./tab-woche";
 import { TabMonat } from "./tab-monat";
 import { SettingsDialog } from "./settings-dialog";
 import { ConfirmChangesDialog } from "./confirm-changes-dialog";
-import { isOpenCorrection } from "../open-correction";
+import { isOpenCorrection } from "@/lib/open-correction";
 import { entryVersion } from "@/lib/entry-version";
 import {
   addDays,
@@ -255,6 +255,8 @@ export function SchoolAssistantApp({
     needsWeek ? formatIsoDateUtc(shownMonday) : null,
     events,
   );
+  // Until its week is here, an empty day says nothing about what is planned.
+  const isKnown = (iso: string) => isLoaded(iso) || !!ownWeek;
   const moreChildren = (ownWeek?.children ?? []).filter(
     (c) => !assignedChildren.some((a) => a.id === c.id),
   );
@@ -266,7 +268,10 @@ export function SchoolAssistantApp({
     .filter((id) => !offeredChildIds.includes(id));
   if (newlyOffered.length > 0) {
     setOfferedChildIds([...offeredChildIds, ...newlyOffered]);
-    setSelectedChildIds([...selectedChildIds, ...newlyOffered]);
+    // None selected shows everyone, the new ones included.
+    if (selectedChildIds.length > 0) {
+      setSelectedChildIds([...selectedChildIds, ...newlyOffered]);
+    }
   }
   const shownPlan = {
     assignedChildren: [...assignedChildren, ...moreChildren],
@@ -361,6 +366,7 @@ export function SchoolAssistantApp({
             substituteOn={shownDays.substituteOn}
             pendingVertretungRequests={shownDays.pendingVertretungRequests}
             pendingIndirectRequests={shownDays.pendingIndirectRequests}
+            isKnown={isKnown}
           />
         );
       case "woche":
@@ -379,6 +385,9 @@ export function SchoolAssistantApp({
             childSchoolHolidays={shownPlan.childSchoolHolidays}
             assignedChildIdsByDate={shownPlan.assignedChildIdsByDate}
             substituteOn={shownDays.substituteOn}
+            pendingVertretungRequests={shownDays.pendingVertretungRequests}
+            pendingIndirectRequests={shownDays.pendingIndirectRequests}
+            isKnown={isKnown}
           />
         );
       case "monat":
@@ -532,15 +541,19 @@ export function SchoolAssistantApp({
             </nav>
           </header>
           <div className="mx-auto w-full max-w-2xl px-4 pt-4 pb-28 sm:pb-10">
-            <div className="mb-4 sm:hidden">
-              <p className="text-xs uppercase tracking-wider text-muted-foreground">
-                Zeiterfassung
-              </p>
-              <p className="text-lg font-semibold">
-                <span className="bg-gradient-to-r from-amber-500 to-rose-500 bg-clip-text text-transparent">
-                  {greeting}
-                </span>
-              </p>
+            {/* On larger screens the sidebar has the logo. */}
+            <div className="mb-4 flex items-center justify-between gap-4 sm:hidden">
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground">Zeiterfassung</p>
+                <p className="text-lg font-semibold break-words">{greeting}</p>
+              </div>
+              <Image
+                src="/lebenshilfe-muenchen-logo_2026.svg"
+                alt="Lebenshilfe München"
+                width={200}
+                height={80}
+                className="h-12 w-auto shrink-0"
+              />
             </div>
             {needsWeek && !ownWeek ? (
               <p

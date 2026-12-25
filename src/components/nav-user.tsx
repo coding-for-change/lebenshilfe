@@ -16,7 +16,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { authClient } from "@/lib/auth-client";
+import { signOutOfApp } from "@/lib/sign-out";
 import { getInitials } from "@/lib/utils";
 
 type NavUserProps = {
@@ -30,9 +30,7 @@ export function NavUser({ user, onOpenSettings }: NavUserProps) {
   const initials = getInitials(user.name);
 
   async function handleSignOut() {
-    await authClient.signOut();
-    router.push("/login");
-    router.refresh();
+    await signOutOfApp(router);
   }
 
   return (

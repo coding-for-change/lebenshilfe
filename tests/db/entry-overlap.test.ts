@@ -39,6 +39,7 @@ import {
   shownVersion,
   shownEntries,
   whileHeld,
+  yesFor,
 } from "./helpers";
 
 // One Schulbegleiter, one child, one time (#412, decided 2026-12-19): a
@@ -228,6 +229,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           endTime: "09:30",
           note: NOTE,
           signaturePngBase64: SIGNATURE,
+          ...yesFor(mia),
         }),
       ).toEqual({ ok: false, error: TAKEN });
 
@@ -248,6 +250,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           startTime: "11:00",
           endTime: "13:00",
           signaturePngBase64: SIGNATURE,
+          ...yesFor(mia),
         }),
       ).toEqual({ ok: false, error: TAKEN });
 
@@ -276,6 +279,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
           startTime: "08:00",
           endTime: "12:00",
           signaturePngBase64: SIGNATURE,
+          ...yesFor(lea),
         }),
       ).toEqual({ ok: false, error: TAKEN });
 
@@ -583,14 +587,16 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
       {
         way: "a Vertretung with a matched name",
         as: () => sb,
-        act: () => createVertretungRequestAction(vertretung),
+        act: () =>
+          createVertretungRequestAction({ ...vertretung, ...yesFor(mia) }),
         error: TAKEN,
       },
       {
         way: "a Vertretung an admin already planned",
         as: () => sb,
         before: plannedVertretung,
-        act: () => createVertretungRequestAction(vertretung),
+        act: () =>
+          createVertretungRequestAction({ ...vertretung, ...yesFor(mia) }),
         error: TAKEN,
       },
       {
@@ -684,6 +690,7 @@ describeDb("one Schulbegleiter, one child, one time (#412)", () => {
         ...vertretung,
         startTime: "08:00",
         endTime: "12:00",
+        ...yesFor(mia),
       };
 
       const answers = await Promise.all([

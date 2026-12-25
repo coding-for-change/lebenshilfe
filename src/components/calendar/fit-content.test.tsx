@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { FIT_PART, hideClipped, useHideClipped } from "./fit-content";
+import { FIT_NAME, FIT_PART, hideClipped, useHideClipped } from "./fit-content";
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
@@ -83,6 +83,26 @@ describe("hideClipped", () => {
 
     expect(name.style.display).toBe("none");
     expect(kind.style.display).toBe("");
+  });
+
+  it("keeps a name that is cut short, while its first letters fit", () => {
+    const b = box(80, 60);
+    const name = (clientWidth: number, top: number) => {
+      const el = part(b, { left: 5, top, right: 5 + clientWidth, bottom: top });
+      el.setAttribute("data-fit", FIT_NAME["data-fit"]);
+      Object.defineProperty(el, "clientWidth", { value: clientWidth });
+      Object.defineProperty(el, "scrollWidth", { value: 200 });
+      return el;
+    };
+    const shortened = name(40, 10);
+    const tooNarrow = name(12, 20);
+    const below = name(40, 90);
+
+    hideClipped(b);
+
+    expect(shortened.style.display).toBe("");
+    expect(tooNarrow.style.display).toBe("none");
+    expect(below.style.display).toBe("none");
   });
 
   it("leaves the box's other content alone", () => {

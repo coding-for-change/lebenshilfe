@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -59,6 +59,10 @@ type Props = {
   onCostBearerCreated: (created: CostBearerOption) => void;
 };
 
+/**
+ * Starts empty when it mounts. Its parent gives it a new key each time it
+ * opens (useFreshDialog), so every opening starts afresh.
+ */
 export function PoolWizard({
   open,
   onOpenChange,
@@ -73,13 +77,6 @@ export function PoolWizard({
   const [form, setForm] = useState<FormState>(EMPTY);
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setStep(0);
-    setErrors({});
-    setForm(EMPTY);
-  }, [open]);
 
   const update = (patch: Partial<FormState>) =>
     setForm((prev) => ({ ...prev, ...patch }));

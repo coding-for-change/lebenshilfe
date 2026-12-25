@@ -1,7 +1,12 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProblemFlag } from "../schemas";
+import {
+  answer,
+  findQuestion,
+  questionText,
+} from "../../../../tests/confirm-dialog";
 
 // The Krankheitsfälle and Weitere Fälle of /admin/handlungsbedarf, since the
 // page also shows days before today (decided 2026-12-21): what happened on
@@ -18,29 +23,24 @@ import type { ProblemFlag } from "../schemas";
 const deleteWorkEvent = vi.hoisted(() => vi.fn());
 const createVertretung = vi.hoisted(() => vi.fn());
 const updateVertretung = vi.hoisted(() => vi.fn());
+const getChildDay = vi.hoisted(() => vi.fn());
+const listBusyTimes = vi.hoisted(() => vi.fn());
+const listSick = vi.hoisted(() => vi.fn());
 vi.mock("@/features/children/actions", () => ({
   createVertretungAction: createVertretung,
   updateVertretungAction: updateVertretung,
+  deleteVertretungAction: vi.fn(),
   deleteWorkEventAsAdminAction: deleteWorkEvent,
+  getChildDayAction: getChildDay,
+  listBusyTimesAction: listBusyTimes,
+  listSickSchoolAssistantsAction: listSick,
 }));
-vi.mock("@/features/children", () => ({
-  // One button per person it offers.
-  SchoolAssistantCombobox: (props: {
-    options: { id: string; name: string }[];
-    onChange: (id: string) => void;
-  }) =>
-    props.options.map((o) => (
-      <button
-        key={o.id}
-        onClick={() => props.onChange(o.id)}
-      >
-        {o.name}
-      </button>
-    )),
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { toast } from "sonner";
+import type { SerializedChildDay } from "@/features/children/serialize";
 import { SickFlagsList } from "./sick-flags-list";
 import { OtherFlagsList } from "./other-flags-list";
 
@@ -103,7 +103,7 @@ describe("SickFlagsList", () => {
 
     expect(hints()).toEqual([
       "Schulbegleiter Anna Adler war krank — keine Vertretung eingetragen.",
-      "Vertretung für Anna Adler durch Ben Kurz, der/die selbst am gleichen Tag krank war.",
+      "Vertretung für Anna Adler durch Ben Kurz – Ben Kurz war an diesem Tag selbst krank gemeldet.",
       "Kind war krank gemeldet, aber Cem Demir hat 08:00–12:00 gebucht.",
       "Kind war krank gemeldet. Notiz: „Fieber“.",
     ]);
@@ -123,11 +123,40 @@ describe("SickFlagsList", () => {
 
     expect(hints()).toEqual([
       "Schulbegleiter Anna Adler ist krank — noch keine Vertretung eingetragen.",
-      "Vertretung für Anna Adler durch Ben Kurz, der/die selbst am gleichen Tag krank ist.",
+      "Vertretung für Anna Adler durch Ben Kurz – Ben Kurz ist an diesem Tag selbst krank gemeldet.",
       "Kind ist als krank markiert, aber Cem Demir hat 08:00–12:00 gebucht.",
       "Kind ist krank gemeldet. Notiz: „Fieber“.",
     ]);
   });
+
+  it.each([
+    [
+      "a day before today",
+      "2026-12-18",
+      "Schulbegleiter Anna Adler war krank — nur teilweise vertreten, offen: 09:00–10:00 Uhr.",
+    ],
+    [
+      "today",
+      TODAY,
+      "Schulbegleiter Anna Adler ist krank — nur teilweise vertreten, noch offen: 09:00–10:00 Uhr.",
+    ],
+  ])(
+    "names the time still open on %s when a Vertretung covers a part",
+    (_, date, hint) => {
+      const [first] = sickFlags(date);
+      render(
+        <SickFlagsList
+          flags={[
+            { ...first, open: [{ start: "09:00", end: "10:00" }] } as SickFlag,
+          ]}
+          schoolAssistantOptions={[]}
+          today={TODAY}
+        />,
+      );
+
+      expect(hints()).toEqual([hint]);
+    },
+  );
 
   it("says when the period has none", () => {
     render(
@@ -203,119 +232,245 @@ describe("SickFlagsList with past days", () => {
   });
 });
 
+// "Vertretung eintragen" and "Vertretung ändern" open the calendar's
+// Vertretung card (decided by the developer 2026-12-24): the person who is
+// out preselected as one line, "Wer springt ein?" with those free first,
+// then those planned elsewhere, then those reported sick, disabled.
 describe("SickFlagsList: arranging a Vertretung", () => {
   const PEOPLE = [
     { id: "p1", name: "Anna Adler" },
     { id: "p2", name: "Ben Kurz" },
     { id: "p3", name: "Cem Demir" },
+    { id: "p4", name: "Dora Engel" },
   ];
+  const ANNA = {
+    id: "a1",
+    profileId: "p1",
+    userId: "u1",
+    userName: "Anna Adler",
+    weekday: 0,
+    startTime: null,
+    endTime: null,
+    source: "plan" as const,
+  };
+  const BEN_FOR_ANNA = {
+    id: "v1",
+    substituteProfileId: "p2",
+    substituteUserId: "u2",
+    substituteUserName: "Ben Kurz",
+    replacedProfileId: "p1",
+    replacedUserName: "Anna Adler",
+    date: TODAY,
+    startTime: "08:00",
+    endTime: "10:00",
+  };
+  /** Mia's Monday: at school 08:00–12:30, Anna there all of it, and sick. */
+  function day(over: Partial<SerializedChildDay> = {}): SerializedChildDay {
+    return {
+      childId: "c1",
+      childName: "Mia Beispiel",
+      blocks: [{ id: "b1", startTime: "08:00", endTime: "12:30" }],
+      weeklyBlocks: null,
+      hasPlan: true,
+      lessons: { day: null, weekly: [{ start: "08:00", end: "12:30" }] },
+      assignments: [ANNA],
+      weeklyAssignments: [ANNA],
+      vertretungen: [],
+      sickUserIds: ["u1"],
+      absent: false,
+      holiday: false,
+      ...over,
+    };
+  }
 
   beforeEach(() => {
     createVertretung.mockReset().mockResolvedValue({ ok: true, data: {} });
     updateVertretung.mockReset().mockResolvedValue({ ok: true, data: {} });
+    getChildDay.mockReset().mockResolvedValue({ ok: true, data: day() });
+    // Ben is with another child until 10:00; Dora is sick that day.
+    listBusyTimes.mockReset().mockResolvedValue({
+      ok: true,
+      data: [
+        {
+          profileId: "p2",
+          childName: "Ida Winter",
+          start: "08:00",
+          end: "10:00",
+        },
+      ],
+    });
+    listSick.mockReset().mockResolvedValue({ ok: true, data: ["p4"] });
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
   });
 
-  async function openAction(name: string) {
+  async function openAction(name: string, flags = sickFlags(TODAY)) {
     const user = userEvent.setup();
     render(
       <SickFlagsList
-        flags={sickFlags(TODAY)}
+        flags={flags}
         schoolAssistantOptions={PEOPLE}
         today={TODAY}
       />,
     );
     await user.click(screen.getByRole("button", { name }));
-    return user;
+    const card = within(await screen.findByRole("dialog"));
+    return { user, card };
   }
 
-  it("covers all of the sick person's time, and never offers them", async () => {
-    const user = await openAction("Vertretung eintragen");
-
-    expect(
-      screen.getByText("Für die ganze Zeit von Anna Adler."),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Anna Adler" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Cem Demir" }));
-    await user.click(screen.getByRole("button", { name: "Speichern" }));
-
-    expect(createVertretung).toHaveBeenCalledExactlyOnceWith({
-      childId: "c1",
-      date: TODAY,
-      replacedProfileId: "p1",
-      substituteProfileId: "p3",
-    });
+  async function pick(
+    user: ReturnType<typeof userEvent.setup>,
+    card: ReturnType<typeof within>,
+    name: string,
+  ) {
+    await user.click(await card.findByRole("combobox"));
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Vertretung eingetragen."),
+      expect(screen.getByText("Krank gemeldet")).toBeInTheDocument(),
     );
+    await user.click(screen.getByRole("option", { name: new RegExp(name) }));
+  }
+
+  it("preselects the sick person and covers all of their time, offering the free first and the sick disabled", async () => {
+    const { user, card } = await openAction("Vertretung eintragen");
+
+    expect(getChildDay).toHaveBeenCalledWith("c1", TODAY);
+    expect(card.getByText("Mia Beispiel, Mo 21.12.2026")).toBeInTheDocument();
+    expect(
+      (await card.findByText("Wer fällt aus?")).parentElement,
+    ).toHaveTextContent("Wer fällt aus?Anna Adler (krank) · 08:00–12:30");
+    expect(
+      card.getByRole("checkbox", { name: "Die ganze Zeit von Anna Adler" }),
+    ).toBeChecked();
+
+    await user.click(card.getByRole("combobox"));
+    await waitFor(() =>
+      expect(screen.getByText("Krank gemeldet")).toBeInTheDocument(),
+    );
+    // Anna is out, so not offered.
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Cem Demir",
+      "Ben Kurzhat 08:00–10:00 bei Ida Winter",
+      "Dora Engelan diesem Tag krank gemeldet",
+    ]);
+    expect(screen.getByRole("option", { name: /Dora Engel/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await user.click(screen.getByRole("option", { name: /Cem Demir/ }));
+    await user.click(card.getByRole("button", { name: "Anlegen" }));
+
+    await waitFor(() =>
+      expect(createVertretung).toHaveBeenCalledExactlyOnceWith({
+        childId: "c1",
+        date: TODAY,
+        replacedProfileId: "p1",
+        substituteProfileId: "p3",
+        startTime: null,
+        endTime: null,
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Vertretung gespeichert.");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("covers only the time still open when a part is covered already", async () => {
-    const user = userEvent.setup();
-    const [sick] = sickFlags(TODAY);
-    render(
-      <SickFlagsList
-        flags={[
-          {
-            ...sick,
-            open: [
-              { start: "08:00", end: "09:00" },
-              { start: "10:00", end: "12:00" },
-            ],
-          } as SickFlag,
-        ]}
-        schoolAssistantOptions={PEOPLE}
-        today={TODAY}
-      />,
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Vertretung eintragen" }),
-    );
+    getChildDay.mockResolvedValue({
+      ok: true,
+      data: day({
+        vertretungen: [
+          { ...BEN_FOR_ANNA, startTime: "09:00", endTime: "10:00" },
+        ],
+      }),
+    });
+    const { user, card } = await openAction("Vertretung eintragen");
 
     expect(
-      screen.getByText(
-        "Für die noch offene Zeit von Anna Adler: 08:00–09:00, 10:00–12:00 Uhr.",
-      ),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Cem Demir" }));
-    await user.click(screen.getByRole("button", { name: "Speichern" }));
+      (await card.findByText("Wer fällt aus?")).parentElement,
+    ).toHaveTextContent("Anna Adler (krank) · 08:00–09:00, 10:00–12:30");
+    await pick(user, card, "Cem Demir");
+    await user.click(card.getByRole("button", { name: "Anlegen" }));
 
-    await waitFor(() => expect(createVertretung).toHaveBeenCalledTimes(2));
-    expect(
-      createVertretung.mock.calls.map(([v]) => [v.startTime, v.endTime]),
-    ).toEqual([
-      ["08:00", "09:00"],
-      ["10:00", "12:00"],
-    ]);
+    // One call for both times, saved together or not at all.
+    await waitFor(() =>
+      expect(createVertretung).toHaveBeenCalledExactlyOnceWith({
+        childId: "c1",
+        date: TODAY,
+        replacedProfileId: "p1",
+        substituteProfileId: "p3",
+        times: [
+          { startTime: "08:00", endTime: "09:00" },
+          { startTime: "10:00", endTime: "12:30" },
+        ],
+      }),
+    );
   });
 
   it("hands a sick substitute's Vertretung to someone else, for the same time", async () => {
-    const user = await openAction("Vertretung ändern");
-
-    await user.click(screen.getByRole("button", { name: "Cem Demir" }));
-    await user.click(screen.getByRole("button", { name: "Speichern" }));
-
-    expect(updateVertretung).toHaveBeenCalledExactlyOnceWith("v1", {
-      substituteProfileId: "p3",
-      startTime: "08:00",
-      endTime: "10:00",
+    getChildDay.mockResolvedValue({
+      ok: true,
+      data: day({ vertretungen: [BEN_FOR_ANNA], sickUserIds: ["u1", "u2"] }),
     });
-    expect(createVertretung).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Vertretung geändert."),
+    listSick.mockResolvedValue({ ok: true, data: ["p2", "p4"] });
+    const { user, card } = await openAction("Vertretung ändern");
+
+    expect(await card.findByText("Vertretung bearbeiten")).toBeInTheDocument();
+    expect(card.getByText("Wer fällt aus?").parentElement).toHaveTextContent(
+      "Anna Adler (krank) · 08:00–10:00",
     );
+    await user.click(card.getByRole("combobox"));
+    await waitFor(() =>
+      expect(screen.getByText("Krank gemeldet")).toBeInTheDocument(),
+    );
+    // Ben, sick himself, is offered last and disabled, as Dora.
+    expect(
+      screen
+        .getAllByRole("option")
+        .map((o) => [o.textContent, o.getAttribute("aria-disabled")]),
+    ).toEqual([
+      ["Cem Demir", "false"],
+      ["Ben Kurzan diesem Tag krank gemeldet", "true"],
+      ["Dora Engelan diesem Tag krank gemeldet", "true"],
+    ]);
+    await user.click(screen.getByRole("option", { name: /Cem Demir/ }));
+    await user.click(card.getByRole("button", { name: "Speichern" }));
+
+    await waitFor(() =>
+      expect(updateVertretung).toHaveBeenCalledExactlyOnceWith("v1", {
+        substituteProfileId: "p3",
+        startTime: "08:00",
+        endTime: "10:00",
+      }),
+    );
+    expect(createVertretung).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("Vertretung aktualisiert.");
   });
 
-  it("shows the server's refusal", async () => {
-    updateVertretung.mockResolvedValue({ ok: false, error: "Schon weg." });
-    const user = await openAction("Vertretung ändern");
+  it("shows the server's refusal in the card, and keeps it open", async () => {
+    createVertretung.mockResolvedValue({ ok: false, error: "Schon weg." });
+    const { user, card } = await openAction("Vertretung eintragen");
 
-    await user.click(screen.getByRole("button", { name: "Cem Demir" }));
-    await user.click(screen.getByRole("button", { name: "Speichern" }));
+    await pick(user, card, "Cem Demir");
+    await user.click(card.getByRole("button", { name: "Anlegen" }));
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Schon weg."));
+    expect(await card.findByText("Schon weg.")).toBeInTheDocument();
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("says why the child's day could not be loaded", async () => {
+    getChildDay.mockResolvedValue({ ok: false, error: "Kind nicht gefunden." });
+    const { card } = await openAction("Vertretung eintragen");
+
+    expect(await card.findByText("Kind nicht gefunden.")).toBeInTheDocument();
+  });
+
+  it("says when the Vertretung to change is gone", async () => {
+    const { card } = await openAction("Vertretung ändern");
+
+    expect(
+      await card.findByText(
+        "Diese Vertretung gibt es nicht mehr. Bitte die Seite neu laden.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 
@@ -329,10 +484,6 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
     remove.mockReset().mockResolvedValue({ ok: true, data: { success: true } });
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
   });
 
   /** Cem Demir's work for Mia on her sick day, with times or without. */
@@ -394,9 +545,12 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
     expect(document.body.textContent).not.toMatch(/WORK/);
   });
 
+  // The question is the app's own dialog, never the browser's box (decided
+  // 2026-12-24).
+  const QUESTION = "Arbeitszeit löschen?";
+
   it("deletes the entry after asking, and says so", async () => {
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(
       <SickFlagsList
         flags={[workOnSickDay(TODAY, { workStart: "08:00", workEnd: "12:00" })]}
@@ -409,14 +563,18 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
       screen.getByRole("button", { name: "Arbeitszeit löschen" }),
     );
 
-    expect(ask).toHaveBeenCalledWith(
+    const question = await findQuestion(QUESTION);
+    expect(questionText(question)).toBe(
       "Arbeitszeit von Cem Demir bei Mia Beispiel am Mo 21.12.2026, 08:00–12:00 wirklich löschen?",
     );
+    expect(remove).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("Arbeitszeit gelöscht."),
     );
     expect(remove).toHaveBeenCalledWith("e1");
     expect(toast.error).not.toHaveBeenCalled();
+    await waitFor(() => expect(question).not.toBeInTheDocument());
   });
 
   // Decided 2026-12-22: the question names whose entry it is, the child, the
@@ -424,7 +582,6 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
   // delete. The items themselves stay as they are.
   it("asks about the entry of the item clicked: Schulbegleiter, child, day and time", async () => {
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
     const friday = "2026-12-18";
     render(
       <SickFlagsList
@@ -449,11 +606,14 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
       within(second).getByRole("button", { name: "Arbeitszeit löschen" }),
     );
 
-    expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask).toHaveBeenCalledWith(
+    const question = await findQuestion(QUESTION);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(questionText(question)).toBe(
       "Arbeitszeit von Dora Engel bei Leo Probe am Fr 18.12.2026, 13:00–15:30 wirklich löschen?",
     );
-    expect(remove).not.toHaveBeenCalled();
+    await answer(user, question, "Löschen");
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("e2"));
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -463,7 +623,6 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
     "asks without times for an entry with %s, as its item says Arbeitszeit",
     async (_, times) => {
       const user = userEvent.setup();
-      const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
       render(
         <SickFlagsList
           flags={[workOnSickDay(TODAY, times)]}
@@ -476,16 +635,15 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
         screen.getByRole("button", { name: "Arbeitszeit löschen" }),
       );
 
-      expect(ask).toHaveBeenCalledWith(
+      expect(questionText(await findQuestion(QUESTION))).toBe(
         "Arbeitszeit von Cem Demir bei Mia Beispiel am Mo 21.12.2026 wirklich löschen?",
       );
       expect(remove).not.toHaveBeenCalled();
     },
   );
 
-  it("deletes nothing when the admin says no, and shows a refusal", async () => {
+  it("deletes nothing when the admin cancels, and shows a refusal with the question still open", async () => {
     const user = userEvent.setup();
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(
       <SickFlagsList
         flags={[workOnSickDay(TODAY, { workStart: "08:00", workEnd: "12:00" })]}
@@ -496,13 +654,18 @@ describe("SickFlagsList: Arbeitszeit on a child's sick day", () => {
     const button = screen.getByRole("button", { name: "Arbeitszeit löschen" });
 
     await user.click(button);
+    const cancelled = await findQuestion(QUESTION);
+    await answer(user, cancelled, "Abbrechen");
+    await waitFor(() => expect(cancelled).not.toBeInTheDocument());
     expect(remove).not.toHaveBeenCalled();
 
-    ask.mockReturnValue(true);
     remove.mockResolvedValue({ ok: false, error: "Nein." });
     await user.click(button);
+    const refused = await findQuestion(QUESTION);
+    await answer(user, refused, "Löschen");
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Nein."));
     expect(toast.success).not.toHaveBeenCalled();
+    expect(refused).toBeInTheDocument();
   });
 });
 

@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { authClient } from "@/lib/auth-client";
+import { signOutOfApp } from "@/lib/sign-out";
 import { useRouter } from "next/navigation";
 
 type Section = "profil" | "konto";
@@ -36,9 +36,7 @@ export function SettingsDialog({ open, onOpenChange, name, email }: Props) {
   const handleSignOut = async () => {
     setSigningOut(true);
     try {
-      await authClient.signOut();
-      router.push("/login");
-      router.refresh();
+      await signOutOfApp(router);
     } finally {
       setSigningOut(false);
     }
@@ -63,7 +61,7 @@ export function SettingsDialog({ open, onOpenChange, name, email }: Props) {
         </DialogHeader>
         <div className="flex min-w-0 flex-col md:h-[34rem] md:flex-row">
           <aside className="flex shrink-0 flex-col gap-1 border-b border-border bg-muted/40 p-3 md:w-56 md:border-b-0 md:border-r">
-            <div className="px-2 pb-2 pt-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <div className="px-2 pb-2 pt-1 text-xs font-medium text-muted-foreground">
               Einstellungen
             </div>
             <nav className="flex gap-1 md:flex-col">

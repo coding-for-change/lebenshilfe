@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -179,8 +185,28 @@ describe("WeeklyPlanDialog", () => {
     );
   });
 
+  it("keeps the other weekdays' lessons when the date is before the child's first Stundenplan", async () => {
+    const { user } = renderDialog(FEBRUARY);
+    // The window shows February's lessons. The server writes all weekdays
+    // here, so what it isn't sent would be emptied.
+    fireEvent.change(screen.getByLabelText("Montag Beginn"), {
+      target: { value: "08:30" },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith({
+      childId: "child-1",
+      validFrom: "2026-12-01",
+      weekdays: [0, 1, 2, 3, 4, 5, 6],
+      blocks: [
+        { weekday: 0, startTime: "08:30", endTime: "11:00" },
+        { weekday: 5, startTime: "09:00", endTime: "10:00" },
+      ],
+    });
+  });
+
   it("stays open and unsaved when the admin doesn't want to empty a Vertretung", async () => {
-    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
     actions.saveWeeklyPlanAction.mockResolvedValue({
       ok: true,
       data: {
@@ -198,12 +224,15 @@ describe("WeeklyPlanDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Speichern" }));
 
-    await waitFor(() =>
-      expect(ask).toHaveBeenCalledExactlyOnceWith(
-        expect.stringContaining("07.12.2026: Clara Klein für Anna Adler"),
-      ),
+    const question = await screen.findByRole("dialog", {
+      name: "Trotzdem speichern?",
+    });
+    expect(question).toHaveTextContent(
+      "07.12.2026: Clara Klein für Anna Adler",
     );
-    ask.mockRestore();
+    await user.click(
+      within(question).getByRole("button", { name: "Abbrechen" }),
+    );
     expect(actions.saveWeeklyPlanAction).toHaveBeenCalledTimes(1);
     expect(onSaved).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();

@@ -1,7 +1,7 @@
 "use client";
 import { runAction } from "@/lib/run-action";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +21,10 @@ type Props = {
   onOpenChange: (open: boolean) => void;
 };
 
+/**
+ * Starts empty when it mounts. Its parent gives it a new key each time it
+ * opens (useFreshDialog), so every opening starts afresh.
+ */
 export function WorkshopFormDialog({ open, onOpenChange }: Props) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -28,13 +32,6 @@ export function WorkshopFormDialog({ open, onOpenChange }: Props) {
     {},
   );
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setName("");
-    setDescription("");
-    setErrors({});
-  }, [open]);
 
   async function submit() {
     const parsed = WorkshopSchema.safeParse({

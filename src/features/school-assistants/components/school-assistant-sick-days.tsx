@@ -5,6 +5,7 @@ import type { ActionData } from "@/lib/action-result";
 import { useEffect, useState, useTransition } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,12 +26,9 @@ import {
   takeBackCorrectionAsAdminAction,
   updateSickDayAsAdminAction,
 } from "@/features/children/actions";
-import {
-  MONTHS_LONG,
-  currentMonthInBerlin,
-  isValidIsoDate,
-  todayIsoBerlin,
-} from "@/lib/dates";
+import { handedOverWarning } from "@/features/children";
+import { currentMonthInBerlin, todayIsoBerlin } from "@/lib/dates";
+import { SIGNATURE_PENDING_LABEL, SIGNED_LABEL } from "@/lib/signature-status";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
 import { formatDate, formatShortDateWithWeekday } from "@/lib/utils";
 
@@ -44,7 +42,6 @@ type Listed = NonNullable<
   ActionData<typeof listSickDaysForSchoolAssistantAction>
 >;
 type SickDay = Listed["sickDays"][number];
-type Month = Listed["handedOverMonths"][number];
 
 type Loaded = {
   /** Which year of which person the rows are, and the load they came from. */
@@ -63,17 +60,29 @@ type Props = {
 function statusOf(day: SickDay) {
   if (day.signed) {
     return {
-      label: "Unterschrieben",
+      label: SIGNED_LABEL,
       tone: "border-emerald-200 text-emerald-700",
     };
   }
   return {
     label: day.isCorrection
-      ? "Korrektur · Bestätigung ausstehend"
-      : "Bestätigung ausstehend",
+      ? `Korrektur · ${SIGNATURE_PENDING_LABEL}`
+      : SIGNATURE_PENDING_LABEL,
     tone: "border-amber-200 text-amber-700",
   };
 }
+
+/**
+ * A question before a change, asked in the app's own dialog (ConfirmDialog),
+ * never the browser's box.
+ */
+type Question = {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  /** Makes the change; throws on a refusal, so the question stays open. */
+  run: () => Promise<void>;
+};
 
 /**
  * The question before a delete. Deleting a correction leaves the signed sick
@@ -82,29 +91,18 @@ function statusOf(day: SickDay) {
  * can't (say, another sick day was entered for the original's day since).
  * The question says so, rather than leave the original withdrawn unsaid.
  */
-function deleteQuestion(day: SickDay) {
+function deleteQuestion(day: SickDay): Pick<Question, "title" | "description"> {
   const date = formatDate(day.date);
   return day.isCorrection
-    ? `Korrektur am ${date} löschen?\n\nDer ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.`
-    : `Krankheitstag am ${date} löschen?`;
-}
-
-/**
- * The warning when a sick day goes into a month the Schulbegleiter has
- * handed over to the teacher, like the restore's (#518): the sick day is not
- * in the month sum the teacher signed. A new sick day there, or one a change
- * moves there from another month (`from`, the sick day's day before the
- * change). A change that keeps it in its month warns not: the sick day was
- * there at the hand-over, signed (an unsigned one holds the hand-over back),
- * so it is in that sum. A warning only, the save stays allowed.
- */
-function handedOverWarning(date: string, months: Month[], from?: string) {
-  if (!isValidIsoDate(date)) return null;
-  if (from && from.slice(0, 7) === date.slice(0, 7)) return null;
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  if (!months.some((m) => m.year === year && m.month === month)) return null;
-  return `Der ${MONTHS_LONG[month - 1]} ${year} ist bereits an die Lehrkraft übergeben. Der Krankheitstag ist in der unterschriebenen Monatssumme nicht enthalten.`;
+    ? {
+        title: `Korrektur am ${date} löschen?`,
+        description:
+          "Der ursprüngliche, unterschriebene Krankheitstag bleibt dabei zurückgezogen: Er lässt sich nicht zurückholen, etwa weil für seinen Tag inzwischen ein anderer Krankheitstag eingetragen ist.",
+      }
+    : {
+        title: "Krankheitstag löschen?",
+        description: `Krankheitstag am ${date} löschen?`,
+      };
 }
 
 export function SchoolAssistantSickDays({ profileId, name }: Props) {
@@ -115,6 +113,14 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState({ date: "", note: "" });
   const [isPending, startTransition] = useTransition();
+  // The question before a delete or take-back. It stays set while the dialog
+  // closes, so the dialog doesn't go blank as it fades out.
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [asking, setAsking] = useState(false);
+  const ask = (next: Question) => {
+    setQuestion(next);
+    setAsking(true);
+  };
 
   const key = `${profileId}|${year}|${fetchGen}`;
   useEffect(() => {
@@ -199,45 +205,46 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
     });
   };
 
-  const handleDelete = (day: SickDay) => {
-    if (!confirm(deleteQuestion(day))) return;
-    startTransition(async () => {
-      try {
-        await runAction(deleteWorkEventAsAdminAction(day.id));
+  const handleDelete = (day: SickDay) =>
+    ask({
+      ...deleteQuestion(day),
+      confirmLabel: "Löschen",
+      run: async () => {
+        try {
+          await runAction(deleteWorkEventAsAdminAction(day.id));
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
+          );
+          throw err;
+        }
         toast.success("Krankheitstag gelöscht.");
         reload();
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Löschen fehlgeschlagen.",
-        );
-      }
+      },
     });
-  };
 
   // "Korrektur zurücknehmen": the change is withdrawn and the signed sick day
   // it replaced counts again, with its signature.
-  const handleTakeBack = (day: SickDay) => {
-    if (
-      !confirm(
-        `Korrektur zurücknehmen?\n\nDie Änderung wird verworfen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder; ${name} muss nichts neu bestätigen.`,
-      )
-    ) {
-      return;
-    }
-    startTransition(async () => {
-      try {
-        await runAction(takeBackCorrectionAsAdminAction(day.id));
+  const handleTakeBack = (day: SickDay) =>
+    ask({
+      title: "Korrektur zurücknehmen?",
+      description: `Die Änderung wird verworfen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder; ${name} muss nichts neu bestätigen.`,
+      confirmLabel: "Zurücknehmen",
+      run: async () => {
+        try {
+          await runAction(takeBackCorrectionAsAdminAction(day.id));
+        } catch (err) {
+          toast.error(
+            err instanceof Error ? err.message : "Zurücknehmen fehlgeschlagen.",
+          );
+          throw err;
+        }
         toast.success(
           "Korrektur zurückgenommen. Der ursprüngliche, unterschriebene Krankheitstag gilt wieder.",
         );
         reload();
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Zurücknehmen fehlgeschlagen.",
-        );
-      }
+      },
     });
-  };
 
   return (
     <section
@@ -459,6 +466,19 @@ export function SchoolAssistantSickDays({ profileId, name }: Props) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={question?.title ?? ""}
+        description={question?.description}
+        confirmLabel={question?.confirmLabel}
+        // Both questions withdraw something: a sick day, or a correction.
+        variant="destructive"
+        onConfirm={async () => {
+          await question?.run();
+        }}
+      />
     </section>
   );
 }

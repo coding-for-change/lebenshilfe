@@ -2,6 +2,7 @@
 import { runAction } from "@/lib/run-action";
 import { PAST_START_HINT } from "./past-start-hint";
 import { savePlanChange } from "../../emptied-vertretungen";
+import { useConfirm } from "@/components/use-confirm";
 
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -99,6 +100,7 @@ export function WeeklyPlanDialog({
   >([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { ask, dialog: confirmDialog } = useConfirm();
 
   // A changed weekday's versions after "Gültig ab" are replaced on save — say
   // so up front. The other weekdays keep theirs.
@@ -135,6 +137,10 @@ export function WeeklyPlanDialog({
     }
   }
 
+  // Before the child's first Stundenplan a save writes all seven weekdays, so
+  // what the window shows for each of them goes along.
+  const first = !hasVersionOn(versions, validFrom);
+
   async function handleSave() {
     setError(null);
     if (!validFrom) {
@@ -143,26 +149,28 @@ export function WeeklyPlanDialog({
     }
     setBusy(true);
     try {
-      const saved = await savePlanChange((confirmed) =>
-        runAction(
-          saveWeeklyPlanAction({
-            confirmed,
-            childId,
-            validFrom,
-            // Only what was edited here: another admin may have changed the
-            // other weekdays since the window opened.
-            weekdays: [...edited].sort(),
-            blocks: days.flatMap((blocks, weekday) =>
-              edited.has(weekday)
-                ? blocks.map((b) => ({
-                    weekday,
-                    startTime: b.startTime,
-                    endTime: b.endTime,
-                  }))
-                : [],
-            ),
-          }),
-        ),
+      const saved = await savePlanChange(
+        (confirmed) =>
+          runAction(
+            saveWeeklyPlanAction({
+              confirmed,
+              childId,
+              validFrom,
+              // Only what was edited here: another admin may have changed the
+              // other weekdays since the window opened.
+              weekdays: first ? [0, 1, 2, 3, 4, 5, 6] : [...edited].sort(),
+              blocks: days.flatMap((blocks, weekday) =>
+                first || edited.has(weekday)
+                  ? blocks.map((b) => ({
+                      weekday,
+                      startTime: b.startTime,
+                      endTime: b.endTime,
+                    }))
+                  : [],
+              ),
+            }),
+          ),
+        ask,
       );
       if (!saved) return;
       toast.success("Wochenstundenplan gespeichert.", {
@@ -185,8 +193,6 @@ export function WeeklyPlanDialog({
     .filter((d) => d <= today)
     .sort()
     .at(-1);
-  // A child without a Stundenplan on that date gets one for every weekday.
-  const first = !hasVersionOn(versions, validFrom);
   const replaced = [
     ...new Set(
       planned
@@ -230,6 +236,7 @@ export function WeeklyPlanDialog({
       }
     >
       <div className="flex flex-col gap-4">
+        {confirmDialog}
         <Field>
           <FieldLabel htmlFor="plan-valid-from">
             <FieldContent>
@@ -255,7 +262,7 @@ export function WeeklyPlanDialog({
             </p>
           ) : null}
           {replaced.length > 0 ? (
-            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
+            <p className="rounded-md border border-cal-check/30 bg-cal-check-soft px-2 py-1 text-xs text-cal-check-text">
               Ersetzt den bereits geplanten Stundenplan ab{" "}
               {replaced.map((d) => formatDate(parseIsoDate(d))).join(", ")}.
             </p>

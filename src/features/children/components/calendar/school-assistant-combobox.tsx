@@ -35,7 +35,32 @@ export type SchoolAssistantOption = {
    * page.
    */
   invitationOpen?: boolean;
+  /**
+   * A second line in the list, for example when they are already planned
+   * elsewhere ("hat 08:00–10:00 bei Ida Winter").
+   */
+  hint?: string;
+  /**
+   * The heading the option is listed under ("Frei", "Schon eingeplant"):
+   * the groups follow in the order of the options.
+   */
+  group?: string;
+  /**
+   * Listed, but can't be chosen, by pointer or keyboard: for example
+   * someone reported sick that day ("Krank gemeldet").
+   */
+  disabled?: boolean;
 };
+
+/** The options by `group`, in the order of their first option. */
+function grouped(options: SchoolAssistantOption[]) {
+  const groups = new Map<string, SchoolAssistantOption[]>();
+  for (const o of options) {
+    const key = o.group ?? "";
+    groups.set(key, [...(groups.get(key) ?? []), o]);
+  }
+  return [...groups.entries()];
+}
 
 type Props = {
   id?: string;
@@ -69,6 +94,8 @@ type Props = {
   modal?: boolean;
   /** Said when there is nobody to pick. */
   emptyText?: string;
+  /** The search field's hint, for a list of children for example. */
+  searchPlaceholder?: string;
 };
 
 export function SchoolAssistantCombobox({
@@ -81,6 +108,7 @@ export function SchoolAssistantCombobox({
   disableInvited = false,
   modal = false,
   emptyText = "Keine Schulbegleiter.",
+  searchPlaceholder,
 }: Props) {
   const [open, setOpen] = useState(false);
   const selected = useMemo(
@@ -106,7 +134,13 @@ export function SchoolAssistantCombobox({
           className="h-8 w-full justify-between font-normal"
           disabled={options.length === 0}
         >
-          <span className={cn(!selected && "text-muted-foreground")}>
+          <span
+            title={selected?.name}
+            className={cn(
+              "min-w-0 truncate",
+              !selected && "text-muted-foreground",
+            )}
+          >
             {selected
               ? selected.name
               : options.length === 0
@@ -117,40 +151,56 @@ export function SchoolAssistantCombobox({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[--radix-popover-trigger-width] p-0"
+        // As wide as the field; long names wrap in the list.
+        className="w-(--radix-popover-trigger-width) min-w-60 p-0"
         align="start"
       >
         <Command defaultValue={required ? selected?.name : undefined}>
-          <CommandInput placeholder="Suchen…" />
+          <CommandInput placeholder={searchPlaceholder ?? "Suchen…"} />
           <CommandList>
             <CommandEmpty>Keine Treffer.</CommandEmpty>
-            <CommandGroup>
-              {options.map((o) => {
-                const invited = disableInvited && o.invitationOpen;
-                return (
-                  <CommandItem
-                    key={o.id}
-                    value={o.name}
-                    disabled={invited}
-                    onSelect={() => {
-                      // The person already chosen again: a required field
-                      // keeps them, another one clears.
-                      const clears = !required && o.id === value;
-                      onChange(clears ? null : o.id);
-                      setOpen(false);
-                    }}
-                  >
-                    <Check
-                      className={cn(
-                        "mr-2 size-4",
-                        value === o.id ? "opacity-100" : "opacity-0",
-                      )}
-                    />
-                    {invited ? `${o.name} (Einladung offen)` : o.name}
-                  </CommandItem>
-                );
-              })}
-            </CommandGroup>
+            {grouped(options).map(([heading, list]) => (
+              <CommandGroup
+                key={heading}
+                heading={heading || undefined}
+              >
+                {list.map((o) => {
+                  const invited = disableInvited && o.invitationOpen;
+                  return (
+                    <CommandItem
+                      key={o.id}
+                      value={o.name}
+                      keywords={o.hint ? [o.hint] : undefined}
+                      disabled={invited || o.disabled}
+                      onSelect={() => {
+                        // The person already chosen again: a required field
+                        // keeps them, another one clears.
+                        const clears = !required && o.id === value;
+                        onChange(clears ? null : o.id);
+                        setOpen(false);
+                      }}
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 size-4 shrink-0",
+                          value === o.id ? "opacity-100" : "opacity-0",
+                        )}
+                      />
+                      <span className="flex min-w-0 flex-col">
+                        <span>
+                          {invited ? `${o.name} (Einladung offen)` : o.name}
+                        </span>
+                        {o.hint ? (
+                          <span className="text-[11px] text-muted-foreground">
+                            {o.hint}
+                          </span>
+                        ) : null}
+                      </span>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            ))}
           </CommandList>
         </Command>
       </PopoverContent>

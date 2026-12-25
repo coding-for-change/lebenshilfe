@@ -1,5 +1,6 @@
 {
   "src/app/2fa/setup/actions.ts": {
+    "confirmTwoFactorBackupCodesAction": "requireAuth",
     "prepareTwoFactorSetupAction": "requireAuth"
   },
   "src/app/admin/map/actions.ts": {
@@ -16,11 +17,14 @@
     "deleteChildAction": "requireAdmin",
     "deleteVertretungAction": "requireAdmin",
     "deleteWorkEventAsAdminAction": "requireAdmin",
+    "getChildDayAction": "requireAdmin",
     "getPlanningChildrenAction": "requireAdmin",
     "listAssignmentVersionsFromAction": "requireAdmin",
+    "listBusyTimesAction": "requireAdmin",
     "listChildWeekEntriesAction": "requireAdmin",
     "listPlanVersionsFromAction": "requireAdmin",
     "listSickDaysForSchoolAssistantAction": "requireAdmin",
+    "listSickSchoolAssistantsAction": "requireAdmin",
     "listWorkEventsForChildAction": "requireAdmin",
     "previewRestoreWorkEventAsAdminAction": "requireAdmin",
     "reportChildSickAction": "requireAuth",
@@ -94,9 +98,9 @@
       "approval": {
         "from": "requireAdmin",
         "renamedFrom": "listWorkEventsForChildInRangeAction",
-        "reason": "New action, not a rename: a Schulbegleiter's entry form loads their own assigned children for a date the start page has not loaded. It returns only the caller's own children.",
-        "approvedBy": "@korbiniankicker",
-        "approvedOn": "2026-12-23"
+        "reason": "New action, not a rename: a Schulbegleiter's entry form loads their own assigned children for a date the start page has not loaded. It returns only the caller's own children. Extended on 2026-12-26 with the yes of @korbiniankicker: for that week it also returns what the caller recorded themselves (entries, sick days, Vertretungen, open requests) and their own children's sick days, as the start page does for the months it loads.",
+        "approvedBy": "@alretum",
+        "approvedOn": "2026-12-24"
       }
     },
     "rejectCorrectionAction": "requireAuth",

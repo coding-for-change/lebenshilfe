@@ -84,7 +84,6 @@ export function HandoverDialog({
   const router = useRouter();
   const [stage, setStage] = useState<Stage>("intro");
   const [supervisorName, setSupervisorName] = useState("");
-  const [sigOpen, setSigOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -136,6 +135,32 @@ export function HandoverDialog({
 
   const waiting = awaitingConfirmationCount > 0 || openRequestCount > 0;
 
+  // The month as the dialog showed it when the teacher went on to sign: its
+  // entries, each with its version, and its totals; null while the signature
+  // pad is closed. The teacher signs exactly these (#524): the page may load
+  // its data again while the pad is open (AutoRefresh), and an entry that
+  // came in or changed then was not checked. The server refuses when the
+  // month's entries are no longer these, and the dialog loads it again.
+  const [signing, setSigning] = useState<{
+    entries: Array<{ id: string; version: string }>;
+    totals: typeof totals;
+  } | null>(null);
+  const sigOpen = signing !== null;
+  const setSigOpen = (next: boolean) => {
+    setSigning(
+      next
+        ? {
+            entries: events.map((e) => ({
+              id: e.id,
+              version: entryVersion(e),
+            })),
+            totals,
+          }
+        : null,
+    );
+  };
+  const signedTotals = signing?.totals ?? totals;
+
   const reset = () => {
     setStage("intro");
     setSupervisorName("");
@@ -147,6 +172,7 @@ export function HandoverDialog({
   };
 
   const submit = async (pngBase64: string) => {
+    if (!signing) return;
     setSubmitting(true);
     try {
       await runAction(
@@ -155,7 +181,7 @@ export function HandoverDialog({
           month,
           supervisorName: supervisorName.trim(),
           signaturePngBase64: pngBase64,
-          entries: events.map((e) => ({ id: e.id, version: entryVersion(e) })),
+          entries: signing.entries,
         }),
       );
       setSigOpen(false);
@@ -166,7 +192,7 @@ export function HandoverDialog({
         e instanceof Error ? e.message : "Freigabe fehlgeschlagen.";
       toast.error(message);
       if (message === HANDOVER_OUTDATED || message === HANDOVER_TOO_FAR_BACK) {
-        // The month's entries are not the ones the page loaded, and nothing
+        // The month's entries are not the ones the dialog showed, and nothing
         // was signed. The dialog closes and the page loads the month again,
         // so the teacher checks the new total when it is opened again (or
         // the month view says it is too far back). The signature goes, as it
@@ -207,7 +233,7 @@ export function HandoverDialog({
               {waiting && (
                 <div
                   role="alert"
-                  className="space-y-3 rounded-xl border border-amber-200 bg-amber-500/10 p-4 text-sm text-amber-900"
+                  className="space-y-3 rounded-xl border border-cal-check/30 bg-cal-check-soft p-4 text-sm text-cal-check-text"
                 >
                   {awaitingConfirmationCount > 0 && (
                     <p>
@@ -280,7 +306,7 @@ export function HandoverDialog({
               </div>
 
               <div className="rounded-xl border border-border overflow-hidden">
-                <div className="px-3 py-2 text-xs font-medium uppercase tracking-wider text-muted-foreground bg-muted/40">
+                <div className="px-3 py-2 text-xs font-medium text-muted-foreground bg-muted/40">
                   Tage im {MONTHS_LONG[month - 1]}
                 </div>
                 <ul className="max-h-64 overflow-auto divide-y divide-border">
@@ -301,11 +327,11 @@ export function HandoverDialog({
                           key={day}
                           className="flex items-start justify-between gap-2 px-3 py-2 text-sm"
                         >
-                          <span className="pt-0.5 font-mono tabular-nums text-muted-foreground">
+                          <span className="pt-0.5 tabular-nums text-muted-foreground">
                             {wd} {String(day).padStart(2, "0")}.
                           </span>
                           {sick ? (
-                            <Badge className="bg-rose-500/15 text-rose-700 border-rose-200">
+                            <Badge className="bg-stone-400/30 text-stone-900 border-stone-500/50">
                               Krank
                             </Badge>
                           ) : workEvents.length > 0 ? (
@@ -320,16 +346,16 @@ export function HandoverDialog({
                                       {e.child.firstName} {e.child.lastName}
                                     </span>
                                   )}
-                                  <span className="font-mono tabular-nums text-muted-foreground">
+                                  <span className="tabular-nums text-muted-foreground">
                                     {e.startTime}–{e.endTime}
                                   </span>
                                   {hasTimesToCheck(e) && <TimesToCheckBadge />}
                                   {e.type === "INDIRECT" ? (
-                                    <Badge className="bg-violet-500/15 text-violet-700 border-violet-200">
+                                    <Badge className="bg-muted text-foreground border-border">
                                       Indirekt
                                     </Badge>
                                   ) : isVertretung(e) ? (
-                                    <Badge className="bg-amber-500/15 text-amber-700 border-amber-200">
+                                    <Badge className="bg-cal-standin/10 text-cal-standin border-cal-standin/30">
                                       Vertretung
                                     </Badge>
                                   ) : null}
@@ -386,7 +412,7 @@ export function HandoverDialog({
         open={sigOpen}
         onOpenChange={setSigOpen}
         title={`${MONTHS_LONG[month - 1]} ${year}`}
-        subtitle={`${totals.count} ${totals.count === 1 ? "Eintrag" : "Einträge"} · ${totals.hours} Arbeit · ${totals.sickDays} ${totals.sickDays === 1 ? "Krankentag" : "Krankentage"}`}
+        subtitle={`${signedTotals.count} ${signedTotals.count === 1 ? "Eintrag" : "Einträge"} · ${signedTotals.hours} Arbeit · ${signedTotals.sickDays} ${signedTotals.sickDays === 1 ? "Krankentag" : "Krankentage"}`}
         signerLabel={`${supervisorName || "Lehrkraft"} (Lehrkraft)`}
         onConfirm={submit}
         submitting={submitting}
@@ -398,9 +424,7 @@ export function HandoverDialog({
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-muted/40 p-2">
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
-        {label}
-      </p>
+      <p className="text-xs text-muted-foreground">{label}</p>
       <p className="text-base font-semibold">{value}</p>
     </div>
   );

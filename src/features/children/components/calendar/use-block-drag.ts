@@ -1,23 +1,22 @@
 "use client";
 
 import { useState } from "react";
+import { HOUR_HEIGHT, snapHours } from "@/components/calendar/week-utils";
 import {
-  END_HOUR,
-  HOUR_HEIGHT,
-  START_HOUR,
-  clampHours,
-  snapHours,
-} from "@/components/calendar/week-utils";
+  clampToRange,
+  useHourRange,
+} from "@/components/calendar/visible-hours";
 
 /**
  * Where a block of the desktop week grid is drawn, and its drag-to-move. Used
  * by PlanBlockBox.
  *
- * - `span` holds the block's own hours. The grid shows START_HOUR–END_HOUR
- *   and draws a block that reaches outside cut at the edge, but a move shifts
- *   the block's own hours, so it keeps its length.
+ * - `span` holds the block's own hours. The grid shows the week's hours
+ *   (useHourRange), which reach every block, but a move shifts the block's
+ *   own hours, so it keeps its length.
  * - A press that moves more than 4px before the release is a drag. It snaps
- *   to quarter hours and stops where the drawn block would leave the grid. On
+ *   to quarter hours and stops where the block would leave the grid: to
+ *   move it into the night or the evening, open "Früher" or "Später" first. On
  *   release, `onMove` gets the moved hours; a drag back to where it started
  *   saves nothing.
  * - `onRelease` says at the release whether it was a drag, so the block can
@@ -36,8 +35,9 @@ export function useBlockDrag(
   // Offset in hours while a drag is in progress, null otherwise.
   const [dragOffset, setDragOffset] = useState<number | null>(null);
 
-  const shownStart = clampHours(span.startHour);
-  const shownEnd = clampHours(span.endHour);
+  const range = useHourRange();
+  const shownStart = clampToRange(span.startHour, range);
+  const shownEnd = clampToRange(span.endHour, range);
 
   function startDrag(e: React.PointerEvent<HTMLElement>) {
     if (!e.isPrimary) return;
@@ -47,8 +47,8 @@ export function useBlockDrag(
     const startY = e.clientY;
     let dragged = false;
     let offset = 0;
-    const minOffset = START_HOUR - shownStart;
-    const maxOffset = END_HOUR - shownEnd;
+    const minOffset = range.start - shownStart;
+    const maxOffset = range.end - shownEnd;
 
     // Every listener ignores the events of other pointers.
     const onPointerMove = (mv: PointerEvent) => {

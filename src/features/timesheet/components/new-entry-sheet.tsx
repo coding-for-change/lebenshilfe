@@ -59,7 +59,7 @@ import {
   quarterHoursOfBlock,
   type QuarterHours,
 } from "../quarter-hour";
-import { cn, formatIsoDateUtc } from "@/lib/utils";
+import { cn, formatDate, formatIsoDateUtc } from "@/lib/utils";
 import { isChildNamed } from "@/lib/child-name";
 import {
   holidayOn,
@@ -73,6 +73,8 @@ import type {
 } from "./timesheet-shell";
 import { hasKnownTime } from "../vertretung-day";
 import { SHORT_TEXT_MAX_LENGTH } from "@/lib/text-limits";
+import type { OwnChildAnswer } from "@/lib/own-child-answer";
+import { OwnChildQuestion, type OwnChildCandidate } from "./own-child-question";
 
 type EventLike = Pick<
   Event,
@@ -125,9 +127,12 @@ function plannedBlockQuarterHours(
 
 const NO_QUARTER_HOURS: QuarterHours = { before: false, after: false };
 
-// Empty lists for every render, so the memos that depend on them stay put.
+// Empty lists for every render, so the memos that depend on them stay put,
+// and with them what the form adjusts while rendering (the Stundenplan seed).
 const NO_HOLIDAYS: ChildSchoolHolidayItem[] = [];
 const NO_POOL_HOLIDAYS: PoolSchoolHolidayItem[] = [];
+const NO_VERTRETUNGEN: VertretungDay[] = [];
+const NO_EVENTS: EventLike[] = [];
 
 /**
  * The hint for a date that was today when the form opened, now that `todayIso`
@@ -140,6 +145,24 @@ function staleDateHint(date: string, todayIso: string): string {
   );
   const when = days === 1 ? "ist gestern" : `liegt ${days} Tage zurück`;
   return `Inzwischen ist ein neuer Tag: Das Datum ${when}. Bitte prüfen.`;
+}
+
+/** The warning for work on a day the user is reported sick themselves. */
+const OWN_SICK_DAY_WARNING =
+  "Sie sind an diesem Tag krank gemeldet. Bitte prüfen Sie das Datum. Haben Sie trotzdem gearbeitet, können Sie den Eintrag speichern.";
+
+/** The warning for an own sick report on a day the user has recorded work. */
+function workOnSickDayWarning(work: EventLike[]): string {
+  // The same time with several children is named once.
+  const times = [
+    ...new Set(
+      work.flatMap((e) =>
+        e.startTime && e.endTime ? [`${e.startTime}–${e.endTime}`] : [],
+      ),
+    ),
+  ].sort();
+  const named = times.length > 0 ? ` (${times.join(", ")} Uhr)` : "";
+  return `Sie haben an diesem Tag schon Arbeit eingetragen${named}. Bitte prüfen Sie das Datum. Stimmt beides, können Sie die Krankmeldung speichern.`;
 }
 
 /** No children known (yet) for the date. */
@@ -187,6 +210,18 @@ type Props = {
   poolSchoolHolidays?: PoolSchoolHolidayItem[];
 };
 
+/**
+ * A child's name in the form: the text in the field, and the child the form
+ * filled it in for on that date, if it did (a planned Vertretung tapped or
+ * filled in, the day's child pre-filled for indirect service). Typing or
+ * changing the name by hand clears the child.
+ */
+type ChildNameField = {
+  text: string;
+  picked: { childId: string; date: string } | null;
+};
+const NO_CHILD_NAME: ChildNameField = { text: "", picked: null };
+
 export function NewEntrySheet({
   open,
   onOpenChange,
@@ -197,8 +232,8 @@ export function NewEntrySheet({
   assignedChildIdsByDate: loadedChildIdsByDate,
   currentUserName,
   schedules: loadedSchedules,
-  substituteOn = [],
-  events = [],
+  substituteOn = NO_VERTRETUNGEN,
+  events = NO_EVENTS,
   inPool = false,
   childSchoolHolidays: loadedHolidays = NO_HOLIDAYS,
   poolSchoolHolidays = NO_POOL_HOLIDAYS,
@@ -211,8 +246,14 @@ export function NewEntrySheet({
   const [startTime, setStartTime] = useState("08:00");
   const [endTime, setEndTime] = useState("17:00");
   const [note, setNote] = useState("");
-  const [vertretungChildName, setVertretungChildName] = useState("");
-  const [indirectChildName, setIndirectChildName] = useState("");
+  // The child's name for a Vertretung and for indirect service, each with
+  // the child the form filled it in for, if it did (ChildNameField).
+  const [vertretungName, setVertretungName] =
+    useState<ChildNameField>(NO_CHILD_NAME);
+  const [indirectName, setIndirectName] =
+    useState<ChildNameField>(NO_CHILD_NAME);
+  const vertretungChildName = vertretungName.text;
+  const indirectChildName = indirectName.text;
   // The planned Vertretung block that the fill-in or a quick-pick put into
   // the time fields, with its own quarter hours (#465). They count while the
   // date and the name are still the block's. A name typed by hand fills in
@@ -223,12 +264,11 @@ export function NewEntrySheet({
     childName: string;
     quarterHours: QuarterHours;
   } | null>(null);
-  // Last value we auto-filled into the indirect name field, so a re-fill never
-  // overwrites a name the user typed themselves.
-  const indirectAutoFilledRef = useRef("");
   // The day/child context we last auto-filled the Vertretung fields for, so the
   // fill happens once per context and never fights the SB's own edits.
-  const vertretungFilledKeyRef = useRef<string | null>(null);
+  const [vertretungFilledKey, setVertretungFilledKey] = useState<string | null>(
+    null,
+  );
   // The times on "Vertretung" when the SB switched to another kind of work,
   // with the date and the name: coming back brings them back (chooseWorkVariant).
   const vertretungTimesRef = useRef<{
@@ -359,34 +399,122 @@ export function NewEntrySheet({
     return Array.from(map.values());
   }, [substituteOn, date, dayEntriesByChild]);
 
-  // The refusal for a Vertretung whose typed name names a child the user
-  // sees anyway, one of their own or one planned for them on the date, when
-  // the child's school is off (#424): saving it would be refused, so the
-  // form says so first. Only these children count, as on the server; any
-  // other name goes to the admin, whose decision checks the day (decided
-  // 2026-12-23).
-  const vertretungSchoolOff = useMemo(() => {
-    const knownIds = new Set([
-      ...substituteOn.filter((v) => v.date === date).map((v) => v.childId),
-      ...childIdsForWeekOf(assignedChildIdsByDate, parseIsoDate(date)),
-    ]);
-    const named = assignedChildren.filter(
-      (c) => knownIds.has(c.id) && isChildNamed(c, vertretungChildName),
+  // The children the user sees anyway on the date: those of their
+  // Zuweisungen in the week of the date (on any weekday of it) and those
+  // with a Vertretung for them that day (planned, or reported by themselves
+  // and checked), the children the server counts too. A typed name of one
+  // of them gets the question "Meinen Sie …?" before anything is saved
+  // (decided 2026-12-24). The page holds nothing about any other child, so
+  // the question never depends on whether another child has the name.
+  const dayKnownChildren = useMemo(() => {
+    const planned = new Set(
+      substituteOn.filter((v) => v.date === date).map((v) => v.childId),
     );
-    if (named.length !== 1) return null;
+    const assigned = new Set(
+      childIdsForWeekOf(assignedChildIdsByDate, parseIsoDate(date)),
+    );
+    return assignedChildren
+      .filter((c) => planned.has(c.id) || assigned.has(c.id))
+      .map((child) => ({ child, assigned: assigned.has(child.id) }));
+  }, [substituteOn, assignedChildIdsByDate, assignedChildren, date]);
+
+  // The name typed for a Vertretung or for indirect service, and the
+  // children of the date it names, with their times that day as the day
+  // view shows them: the Stundenplan of a child of a Zuweisung, the blocks
+  // of a planned Vertretung.
+  const typedField =
+    type !== EventType.WORK
+      ? null
+      : workVariant === "VERTRETUNG"
+        ? vertretungName
+        : workVariant === "INDIRECT"
+          ? indirectName
+          : null;
+  const typedName = typedField?.text ?? "";
+  const namedOwnChildren = useMemo<OwnChildCandidate[]>(() => {
+    if (typedName.trim().length < 2) return [];
+    const timesOf = (blocks: TimeBlock[]) =>
+      blocks.length === 0
+        ? null
+        : [...blocks]
+            .sort((a, b) => a.startTime.localeCompare(b.startTime))
+            .map((b) => `${b.startTime}–${b.endTime}`)
+            .join(", ");
+    return dayKnownChildren
+      .filter(({ child }) => isChildNamed(child, typedName))
+      .map(({ child, assigned }) => ({
+        id: child.id,
+        name: `${child.firstName} ${child.lastName}`,
+        relation: assigned ? ("assigned" as const) : ("planned" as const),
+        times: timesOf(
+          assigned
+            ? schedules.filter((s) => s.childId === child.id && s.date === date)
+            : substituteOn
+                .filter((v) => v.date === date && v.childId === child.id)
+                .filter(hasKnownTime),
+        ),
+      }));
+  }, [typedName, dayKnownChildren, date, schedules, substituteOn]);
+
+  // A child the form filled in itself (a planned Vertretung tapped or filled
+  // in, the day's child pre-filled for indirect service) is the answer: the
+  // user picked it from their own list, so the form doesn't ask (decided
+  // 2026-12-24). It counts on its date while the name still names it; a
+  // name changed by hand is asked about as any typed name.
+  const picked = typedField?.picked ?? null;
+  const pickedAnswer = useMemo<OwnChildAnswer | null>(
+    () =>
+      picked &&
+      picked.date === date &&
+      namedOwnChildren.some((c) => c.id === picked.childId)
+        ? { answer: "yes", childId: picked.childId }
+        : null,
+    [picked, date, namedOwnChildren],
+  );
+  const askOwnChild = namedOwnChildren.length > 0 && pickedAnswer === null;
+
+  // The user's answer, for the question it was given to: the same kind of
+  // work, date and children. Any other question starts unanswered.
+  const [ownAnswer, setOwnAnswer] = useState<{
+    key: string;
+    answer: OwnChildAnswer;
+  } | null>(null);
+  const questionKey =
+    namedOwnChildren.length > 0
+      ? `${workVariant}|${date}|${namedOwnChildren.map((c) => c.id).join(",")}`
+      : null;
+  const currentAnswer =
+    pickedAnswer ??
+    (questionKey !== null && ownAnswer?.key === questionKey
+      ? ownAnswer.answer
+      : null);
+  const answerOwnChild = (answer: OwnChildAnswer) => {
+    if (questionKey !== null) setOwnAnswer({ key: questionKey, answer });
+  };
+  // A name of one of those children is saved only with an answer.
+  const ownChildUnanswered =
+    namedOwnChildren.length > 0 && currentAnswer === null;
+
+  // The refusal for a Vertretung for a child the user sees anyway, when the
+  // child's school is off (#424): saving it would be refused, so the form
+  // says so first. The child is the one the user confirmed, or, before they
+  // answer, the only child the name names. Only these children count, as on
+  // the server; any other name, and "Nein, ein anderes Kind", goes to the
+  // admin, whose decision checks the day (decided 2026-12-23).
+  const vertretungSchoolOff = useMemo(() => {
+    if (workVariant !== "VERTRETUNG" || currentAnswer?.answer === "no") {
+      return null;
+    }
+    const childId =
+      currentAnswer?.childId ??
+      (namedOwnChildren.length === 1 ? namedOwnChildren[0].id : null);
+    if (!childId) return null;
     const holiday = holidayOn(
-      childSchoolHolidays.filter((h) => h.childId === named[0].id),
+      childSchoolHolidays.filter((h) => h.childId === childId),
       date,
     );
     return holiday ? holidayRefusal(date, holiday.name) : null;
-  }, [
-    substituteOn,
-    assignedChildIdsByDate,
-    assignedChildren,
-    childSchoolHolidays,
-    vertretungChildName,
-    date,
-  ]);
+  }, [workVariant, currentAnswer, namedOwnChildren, childSchoolHolidays, date]);
 
   const [childIds, setChildIds] = useState<string[]>(
     dayAssignedChildren.length === 1 && workableChildren.length === 1
@@ -404,12 +532,31 @@ export function NewEntrySheet({
   // Whether the user changed a field since the form opened (the form's change
   // events). What the form fills in itself doesn't count.
   const [edited, setEdited] = useState(false);
-  const [wasOpen, setWasOpen] = useState(open);
-  if (wasOpen !== open) {
-    setWasOpen(open);
+  // Each opening starts afresh, on `defaultDate`, and so does a new
+  // `defaultDate` while the form is open. Adjusted while rendering, when
+  // `open` or `defaultDate` changes (React's pattern for adjusting state when
+  // a prop changes), so the fill-ins below, which also run while rendering,
+  // see the fresh form; clearing `vertretungFilledKey` here lets the
+  // Vertretung fill-in run again. Start/End are owned by the Stundenplan seed
+  // below and the child selection by the day's children, not reset here; the
+  // Vertretung times kept for a switch back (`vertretungTimesRef`) are reset
+  // in an effect below, as rendering must not write refs.
+  const [openedWith, setOpenedWith] = useState({ open, defaultDate });
+  if (openedWith.open !== open || openedWith.defaultDate !== defaultDate) {
+    setOpenedWith({ open, defaultDate });
+    if (open && !openedWith.open) setOpenedOn(todayIso);
     if (open) {
-      setOpenedOn(todayIso);
       setEdited(false);
+      setDate(formatIsoDateUtc(defaultDate));
+      setType(EventType.WORK);
+      setWorkVariant("OWN");
+      setSickTarget(null);
+      setSickChildId(null);
+      setNote("");
+      setVertretungName(NO_CHILD_NAME);
+      setIndirectName(NO_CHILD_NAME);
+      setVertretungFilledKey(null);
+      setPlannedBlock(null);
     }
   }
   const dateHint =
@@ -417,7 +564,7 @@ export function NewEntrySheet({
       ? staleDateHint(date, todayIso)
       : null;
 
-  // Each opening starts afresh (below), so closing the form loses what was
+  // Each opening starts afresh (above), so closing the form loses what was
   // entered. While there is something, a tap outside the sheet doesn't close
   // it, also on iPhones, where such a tap closes it since Radix Dialog 1.3
   // (#619). The close button, "Abbrechen" and Escape still close it.
@@ -426,8 +573,17 @@ export function NewEntrySheet({
   // Whenever the day's assigned children change (open, date change, or
   // the underlying data updates), preselect the only one if applicable
   // and otherwise clear any selections that are no longer valid for the day.
-  // A child whose school is off that day is never selected.
-  useEffect(() => {
+  // A child whose school is off that day is never selected. Adjusted while
+  // rendering, when the day's children change.
+  const [childrenChecked, setChildrenChecked] = useState({
+    dayAssignedChildren,
+    workableChildren,
+  });
+  if (
+    childrenChecked.dayAssignedChildren !== dayAssignedChildren ||
+    childrenChecked.workableChildren !== workableChildren
+  ) {
+    setChildrenChecked({ dayAssignedChildren, workableChildren });
     setChildIds((prev) => {
       const allowed = new Set(workableChildren.map((c) => c.id));
       const filtered = prev.filter((id) => allowed.has(id));
@@ -438,54 +594,113 @@ export function NewEntrySheet({
       ) {
         return [workableChildren[0].id];
       }
-      // The same selection keeps its state, so this effect settles.
+      // The same selection keeps its state.
       return filtered.length === prev.length ? prev : filtered;
     });
-  }, [dayAssignedChildren, workableChildren]);
+  }
+
+  // The Vertretung times kept for a switch back start afresh with the form
+  // (see `openedWith` above). A ref, so reset in an effect rather than while
+  // rendering; only chooseWorkVariant reads it, on a later tap.
+  useEffect(() => {
+    if (!open) return;
+    vertretungTimesRef.current = null;
+  }, [open, defaultDate]);
 
   // For an indirect service, pre-fill the free-text name with the day's
   // assigned child so the SB usually only has to confirm it. Only a value we
   // auto-filled ourselves is replaced — a name the user typed stays untouched.
-  useEffect(() => {
-    if (!open) return;
-    if (type !== EventType.WORK || workVariant !== "INDIRECT") return;
-    const suggestion =
-      dayAssignedChildren.length === 1
-        ? `${dayAssignedChildren[0].firstName} ${dayAssignedChildren[0].lastName}`
-        : "";
-    setIndirectChildName((prev) => {
-      if (prev !== "" && prev !== indirectAutoFilledRef.current) return prev;
-      indirectAutoFilledRef.current = suggestion;
-      return suggestion;
-    });
-  }, [open, type, workVariant, dayAssignedChildren]);
+  // The pre-filled child counts as picked: no question (decided 2026-12-24).
+  // Adjusted while rendering, when the form opens, the kind of entry, the
+  // date or the day's children change.
+  const indirectPrefill = {
+    open,
+    type,
+    workVariant,
+    date,
+    dayAssignedChildren,
+  };
+  const [indirectPrefilledFor, setIndirectPrefilledFor] = useState<
+    typeof indirectPrefill | null
+  >(null);
+  if (
+    indirectPrefilledFor === null ||
+    indirectPrefilledFor.open !== open ||
+    indirectPrefilledFor.type !== type ||
+    indirectPrefilledFor.workVariant !== workVariant ||
+    indirectPrefilledFor.date !== date ||
+    indirectPrefilledFor.dayAssignedChildren !== dayAssignedChildren
+  ) {
+    setIndirectPrefilledFor(indirectPrefill);
+    if (open && type === EventType.WORK && workVariant === "INDIRECT") {
+      const child =
+        dayAssignedChildren.length === 1 ? dayAssignedChildren[0] : null;
+      setIndirectName((prev) => {
+        if (prev.text !== "" && prev.picked === null) return prev;
+        return child
+          ? {
+              text: `${child.firstName} ${child.lastName}`,
+              picked: { childId: child.id, date },
+            }
+          : NO_CHILD_NAME;
+      });
+    }
+  }
 
   // When the admin (or a prior submission) has set up exactly one Vertretung for
   // the day, pre-fill its name, the times of its first block without an entry
   // and that block's quarter hours so the SB usually only has to confirm —
   // mirroring the indirect prefill and the Vertretung quick-picks.
   // Filling once per (date, child) context means we never fight an edit the SB
-  // makes afterwards.
-  useEffect(() => {
-    if (!open) return;
-    if (type !== EventType.WORK || workVariant !== "VERTRETUNG") return;
-    if (availableVertretungen.length !== 1) return;
-    const v = availableVertretungen[0];
-    const block = v.timeBlocks[0];
-    const key = `${date}·${v.childId}`;
-    if (vertretungFilledKeyRef.current === key) return;
-    vertretungFilledKeyRef.current = key;
-    setVertretungChildName(v.childName);
-    // Its time is not known: only the name is filled in.
-    if (!block) return;
-    setStartTime(block.startTime);
-    setEndTime(block.endTime);
-    setPlannedBlock({
-      date,
-      childName: v.childName,
-      quarterHours: plannedBlockQuarterHours(substituteOn, date, v, block),
-    });
-  }, [open, type, workVariant, availableVertretungen, date, substituteOn]);
+  // makes afterwards. A name the SB typed stays, with their times, as for the
+  // indirect prefill: the planned Vertretung is still offered below, and the
+  // typed name is asked about like any typed name (decided 2026-12-24).
+  // Adjusted while rendering, once the opening's fresh start (`openedWith`)
+  // has applied, when the day's only planned Vertretung changes. One whose
+  // time is not known (all of the replaced person's time, on a day without
+  // their Stundenplan) fills in only the name.
+  const onlyPlanned =
+    availableVertretungen.length === 1 ? availableVertretungen[0] : null;
+  const onlyPlannedBlock = onlyPlanned?.timeBlocks[0] ?? null;
+  const vertretungFillKey =
+    open &&
+    // Not before the opening reset above has applied: until then the form
+    // still holds the last opening's kind, date and name.
+    openedWith.open === open &&
+    openedWith.defaultDate === defaultDate &&
+    type === EventType.WORK &&
+    workVariant === "VERTRETUNG" &&
+    onlyPlanned
+      ? `${date}·${onlyPlanned.childId}`
+      : null;
+  if (
+    vertretungFillKey !== null &&
+    vertretungFillKey !== vertretungFilledKey &&
+    onlyPlanned
+  ) {
+    setVertretungFilledKey(vertretungFillKey);
+    if (vertretungName.text.trim() === "" || vertretungName.picked !== null) {
+      setVertretungName({
+        text: onlyPlanned.childName,
+        picked: { childId: onlyPlanned.childId, date },
+      });
+      // Its time is not known: only the name is filled in.
+      if (onlyPlannedBlock) {
+        setStartTime(onlyPlannedBlock.startTime);
+        setEndTime(onlyPlannedBlock.endTime);
+        setPlannedBlock({
+          date,
+          childName: onlyPlanned.childName,
+          quarterHours: plannedBlockQuarterHours(
+            substituteOn,
+            date,
+            onlyPlanned,
+            onlyPlannedBlock,
+          ),
+        });
+      }
+    }
+  }
 
   const duration = useMemo(() => {
     if (!startTime || !endTime) return null;
@@ -509,6 +724,25 @@ export function NewEntrySheet({
   const dateInvalid = !isValidIsoDate(date);
   const futureDateBlocked = !allowFutureDate && !dateInvalid && date > todayIso;
 
+  // Work and an own sick report on the same day: one of the two is wrong, so
+  // the form says so before the user signs, whichever comes second. It only
+  // warns, both can be saved (decided 2026-12-25). It knows the days the page
+  // has loaded.
+  const ownDayEntries = events.filter(
+    (e) => !e.deleted && formatIsoDateUtc(e.date) === date,
+  );
+  const sickOrWorkWarning = match({ type, sickTarget })
+    .with({ type: EventType.WORK }, () =>
+      !futureDateBlocked && ownDayEntries.some((e) => e.type === "SICK")
+        ? OWN_SICK_DAY_WARNING
+        : null,
+    )
+    .with({ type: EventType.SICK, sickTarget: "self" }, () => {
+      const work = ownDayEntries.filter((e) => e.type !== "SICK");
+      return work.length > 0 ? workOnSickDayWarning(work) : null;
+    })
+    .otherwise(() => null);
+
   const canProceed = useMemo(() => {
     if (type === EventType.SICK) {
       // A child sick report submits via its own button, not the form.
@@ -518,6 +752,7 @@ export function NewEntrySheet({
     if (workVariant === "VERTRETUNG") {
       return (
         vertretungChildName.trim().length >= 2 &&
+        !ownChildUnanswered &&
         !vertretungSchoolOff &&
         Boolean(duration)
       );
@@ -532,6 +767,7 @@ export function NewEntrySheet({
     // INDIRECT
     return (
       indirectChildName.trim().length >= 2 &&
+      !ownChildUnanswered &&
       note.trim().length >= 1 &&
       Boolean(duration)
     );
@@ -540,6 +776,7 @@ export function NewEntrySheet({
     sickTarget,
     workVariant,
     vertretungChildName,
+    ownChildUnanswered,
     vertretungSchoolOff,
     dateIsWeekend,
     childIds,
@@ -674,43 +911,40 @@ export function NewEntrySheet({
     endTime,
   ]);
 
-  // Seed raw Start/End from the Stundenplan. Depends on `open` so reopening the
-  // same day re-applies the schedule instead of keeping the previous fallback.
-  useEffect(() => {
-    if (!open) return;
-    if (type !== EventType.WORK || workVariant !== "OWN") return;
-    if (dayScheduleTimes) {
-      setStartTime(dayScheduleTimes.start);
-      setEndTime(dayScheduleTimes.end);
-    } else {
-      setStartTime("08:00");
-      setEndTime("17:00");
+  // Seed raw Start/End from the Stundenplan on "Direkt", whenever the form
+  // opens, the kind of entry changes or the day's block changes. Depends on
+  // `open` so reopening the same day re-applies the schedule instead of
+  // keeping the previous fallback. Adjusted while rendering, when one of these
+  // changes, and on the first render (`null`). The block counts by its times,
+  // not as an object: when the page loads its data again (AutoRefresh, every
+  // minute and on coming back), the same block arrives as a new object, and
+  // the times the user typed stay.
+  const scheduleSeed = {
+    open,
+    type,
+    workVariant,
+    start: dayScheduleTimes?.start,
+    end: dayScheduleTimes?.end,
+  };
+  const [seededFor, setSeededFor] = useState<typeof scheduleSeed | null>(null);
+  if (
+    seededFor === null ||
+    seededFor.open !== open ||
+    seededFor.type !== type ||
+    seededFor.workVariant !== workVariant ||
+    seededFor.start !== scheduleSeed.start ||
+    seededFor.end !== scheduleSeed.end
+  ) {
+    setSeededFor(scheduleSeed);
+    if (open && type === EventType.WORK && workVariant === "OWN") {
+      setStartTime(dayScheduleTimes?.start ?? "08:00");
+      setEndTime(dayScheduleTimes?.end ?? "17:00");
     }
-  }, [open, type, workVariant, dayScheduleTimes]);
+  }
 
-  // Each opening starts afresh. This effect comes after the effects that fill
-  // the form in: on the render that opens the form they still see the state
-  // of the last opening, so a form closed on "Vertretung" would fill in a
-  // Vertretung (and mark it as filled in) before this reset, and the
-  // Vertretung picked next would keep the wrong times. Running last, the
-  // reset undoes that.
-  useEffect(() => {
-    if (open) {
-      setDate(formatIsoDateUtc(defaultDate));
-      setType(EventType.WORK);
-      setWorkVariant("OWN");
-      setSickTarget(null);
-      setSickChildId(null);
-      setNote("");
-      setVertretungChildName("");
-      setIndirectChildName("");
-      setPlannedBlock(null);
-      indirectAutoFilledRef.current = "";
-      vertretungFilledKeyRef.current = null;
-      vertretungTimesRef.current = null;
-    }
-    // Start/End are owned by the Stundenplan effect above, not reset here.
-  }, [open, defaultDate]);
+  // The answer to the question about a child of the user's own, sent with
+  // the entry; nothing for any other name.
+  const ownChildAnswer = currentAnswer ? { ownChildAnswer: currentAnswer } : {};
 
   const submitWithSignature = async (pngBase64: string) => {
     setSubmitting(true);
@@ -723,6 +957,7 @@ export function NewEntrySheet({
             startTime,
             endTime,
             signaturePngBase64: pngBase64,
+            ...ownChildAnswer,
           }),
         );
         toast.success(
@@ -778,6 +1013,7 @@ export function NewEntrySheet({
             endTime,
             note: note.trim(),
             signaturePngBase64: pngBase64,
+            ...ownChildAnswer,
           }),
         );
         toast.success(
@@ -859,9 +1095,10 @@ export function NewEntrySheet({
                     ? "date-invalid"
                     : futureDateBlocked
                       ? "date-future"
-                      : dateHint
-                        ? "date-hint"
-                        : undefined
+                      : cn(
+                          dateHint && "date-hint",
+                          sickOrWorkWarning && "date-sick",
+                        ) || undefined
                 }
                 onChange={(e) => setDate(e.target.value)}
               />
@@ -884,13 +1121,26 @@ export function NewEntrySheet({
               {dateHint && (
                 <p
                   id="date-hint"
-                  className="flex items-start gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  className="flex items-start gap-1.5 rounded-lg border border-cal-check/30 bg-cal-check-soft px-3 py-2 text-sm text-cal-check-text"
                 >
                   <TriangleAlert
                     aria-hidden
                     className="mt-0.5 size-4 shrink-0"
                   />
                   <span>{dateHint}</span>
+                </p>
+              )}
+              {sickOrWorkWarning && (
+                <p
+                  id="date-sick"
+                  role="status"
+                  className="flex items-start gap-1.5 rounded-lg border border-cal-check/30 bg-cal-check-soft px-3 py-2 text-sm text-cal-check-text"
+                >
+                  <TriangleAlert
+                    aria-hidden
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  <span>{sickOrWorkWarning}</span>
                 </p>
               )}
             </div>
@@ -916,11 +1166,7 @@ export function NewEntrySheet({
                   setSickTarget(null);
                   setSickChildId(null);
                 }}
-                className={cn(
-                  "h-12",
-                  type === EventType.SICK &&
-                    "bg-rose-600 hover:bg-rose-700 text-white",
-                )}
+                className="h-12"
               >
                 <Stethoscope className="size-4" /> Krank
               </Button>
@@ -938,7 +1184,7 @@ export function NewEntrySheet({
                         className="h-12 justify-start gap-3"
                         onClick={() => setSickTarget("self")}
                       >
-                        <div className="grid place-items-center size-8 rounded-full bg-rose-500/10 text-rose-600">
+                        <div className="grid place-items-center size-8 rounded-full bg-muted text-foreground">
                           <User className="size-4" />
                         </div>
                         <span>Ich (eigene Krankmeldung)</span>
@@ -954,7 +1200,7 @@ export function NewEntrySheet({
                             setSickChildId(c.id);
                           }}
                         >
-                          <div className="grid place-items-center size-8 rounded-full bg-amber-500/10 text-amber-600">
+                          <div className="grid place-items-center size-8 rounded-full bg-muted text-foreground">
                             <Baby className="size-4" />
                           </div>
                           <span>
@@ -980,12 +1226,13 @@ export function NewEntrySheet({
                     if (!child) return null;
                     return (
                       <div className="space-y-3">
-                        <div className="rounded-lg border border-amber-200 bg-amber-500/5 px-3 py-2.5">
+                        <div className="rounded-lg border border-border bg-muted/50 px-3 py-2.5">
                           <p className="text-sm font-medium">
                             Kind krank melden
                           </p>
                           <p className="text-sm text-muted-foreground">
-                            {child.firstName} {child.lastName} · {date}
+                            {child.firstName} {child.lastName} ·{" "}
+                            {formatDate(parseIsoDate(date))}
                           </p>
                         </div>
 
@@ -1017,7 +1264,6 @@ export function NewEntrySheet({
                           <Button
                             type="button"
                             disabled={submitting}
-                            className="bg-rose-600 hover:bg-rose-700 text-white"
                             onClick={async () => {
                               setSubmitting(true);
                               try {
@@ -1070,11 +1316,7 @@ export function NewEntrySheet({
                         workVariant === "VERTRETUNG" ? "default" : "outline"
                       }
                       onClick={() => chooseWorkVariant("VERTRETUNG")}
-                      className={cn(
-                        "h-10 text-xs sm:text-sm",
-                        workVariant === "VERTRETUNG" &&
-                          "bg-amber-600 hover:bg-amber-700 text-white",
-                      )}
+                      className="h-10 text-xs sm:text-sm"
                     >
                       <UserPlus className="size-3.5" /> Vertretung
                     </Button>
@@ -1171,10 +1413,22 @@ export function NewEntrySheet({
                       id="vertretung-child"
                       maxLength={SHORT_TEXT_MAX_LENGTH}
                       value={vertretungChildName}
-                      onChange={(e) => setVertretungChildName(e.target.value)}
+                      onChange={(e) =>
+                        setVertretungName({
+                          text: e.target.value,
+                          picked: null,
+                        })
+                      }
                       placeholder="Vor- und Nachname"
                       autoComplete="off"
                     />
+                    {askOwnChild && (
+                      <OwnChildQuestion
+                        candidates={namedOwnChildren}
+                        answer={currentAnswer}
+                        onAnswer={answerOwnChild}
+                      />
+                    )}
                     {vertretungSchoolOff && (
                       <SchoolOffHint text={vertretungSchoolOff} />
                     )}
@@ -1188,10 +1442,19 @@ export function NewEntrySheet({
                       id="indirect-child"
                       maxLength={SHORT_TEXT_MAX_LENGTH}
                       value={indirectChildName}
-                      onChange={(e) => setIndirectChildName(e.target.value)}
+                      onChange={(e) =>
+                        setIndirectName({ text: e.target.value, picked: null })
+                      }
                       placeholder="Vor- und Nachname"
                       autoComplete="off"
                     />
+                    {askOwnChild && (
+                      <OwnChildQuestion
+                        candidates={namedOwnChildren}
+                        answer={currentAnswer}
+                        onAnswer={answerOwnChild}
+                      />
+                    )}
                     <p className="text-xs text-muted-foreground">
                       Eine indirekte Leistung muss einem Kind zugeordnet werden.
                       Für ein Kind, das Sie an diesem Tag nicht betreuen, prüft
@@ -1201,7 +1464,7 @@ export function NewEntrySheet({
                 )}
 
                 {workVariant === "OWN" && dateIsWeekend && (
-                  <p className="rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  <p className="rounded-lg border border-cal-check/30 bg-cal-check-soft px-3 py-2 text-xs text-cal-check-text">
                     Diese Tätigkeit ist nur an Werktagen möglich. Für
                     Wochenend-Tätigkeiten bitte &bdquo;Indirekt&ldquo; wählen.
                   </p>
@@ -1223,7 +1486,7 @@ export function NewEntrySheet({
                         type="time"
                         value={startTime}
                         onChange={(e) => setStartTime(e.target.value)}
-                        className="w-full appearance-none bg-transparent text-base font-mono tabular-nums text-foreground outline-none [-webkit-appearance:none]"
+                        className="w-full appearance-none bg-transparent text-base tabular-nums text-foreground outline-none [-webkit-appearance:none]"
                       />
                     </div>
                   </div>
@@ -1248,7 +1511,7 @@ export function NewEntrySheet({
                         type="time"
                         value={endTime}
                         onChange={(e) => setEndTime(e.target.value)}
-                        className="w-full appearance-none bg-transparent text-base font-mono tabular-nums text-foreground outline-none [-webkit-appearance:none]"
+                        className="w-full appearance-none bg-transparent text-base tabular-nums text-foreground outline-none [-webkit-appearance:none]"
                       />
                     </div>
                   </div>
@@ -1289,7 +1552,10 @@ export function NewEntrySheet({
                                 key={`${v.childId}-${i}`}
                                 type="button"
                                 onClick={() => {
-                                  setVertretungChildName(v.childName);
+                                  setVertretungName({
+                                    text: v.childName,
+                                    picked: { childId: v.childId, date },
+                                  });
                                   setStartTime(b.startTime);
                                   setEndTime(b.endTime);
                                   setPlannedBlock({
@@ -1306,19 +1572,19 @@ export function NewEntrySheet({
                                 className={cn(
                                   "flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
                                   active
-                                    ? "border-amber-400 bg-amber-400/10 text-foreground"
+                                    ? "border-primary bg-primary/10 text-foreground"
                                     : "border-border bg-muted/40 hover:bg-accent",
                                 )}
                               >
                                 <div className="flex flex-col">
-                                  <span className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                  <span className="text-xs text-muted-foreground">
                                     Vertretung
                                   </span>
                                   <span className="font-medium">
                                     {v.childName}
                                   </span>
                                 </div>
-                                <span className="font-mono tabular-nums text-muted-foreground">
+                                <span className="tabular-nums text-muted-foreground">
                                   {b.startTime}–{b.endTime}
                                 </span>
                               </button>
@@ -1328,8 +1594,8 @@ export function NewEntrySheet({
                       </div>
                     )}
 
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                      Für ein Kind, das Sie begleiten oder für das eine
+                    <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
+                      Meinen Sie ein Kind, das Sie begleiten oder für das eine
                       Vertretung für Sie geplant ist, wird die Vertretung sofort
                       gespeichert. Jeden anderen Namen prüft die Verwaltung und
                       ordnet den Eintrag dem Kind zu.
@@ -1433,7 +1699,7 @@ export function NewEntrySheet({
  */
 function SchoolOffHint({ text }: { text: string }) {
   return (
-    <p className="flex items-start gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+    <p className="flex items-start gap-1.5 rounded-lg border border-cal-check/30 bg-cal-check-soft px-3 py-2 text-sm text-cal-check-text">
       <TriangleAlert
         aria-hidden
         className="mt-0.5 size-4 shrink-0"

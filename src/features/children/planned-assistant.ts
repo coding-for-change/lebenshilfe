@@ -60,8 +60,16 @@ export function plannedSchoolAssistant(
   return option && !option.invitationOpen ? person : null;
 }
 
-/** The profiles planned with the child on a date, each once. */
-function plannedPeople(plan: ChildPlan, date: string): string[] {
+/**
+ * The profiles planned with the child on a date, each once. `withEmpty`
+ * keeps the substitute of a Vertretung that has nothing to cover (any
+ * more): the preselection of an admin's new entry still names them.
+ */
+function plannedPeople(
+  plan: ChildPlan,
+  date: string,
+  { withEmpty }: { withEmpty: boolean },
+): string[] {
   const { coverers } = coverageOn(
     {
       schedule: { versions: plan.schedulePlans, days: plan.scheduleDays },
@@ -73,12 +81,16 @@ function plannedPeople(plan: ChildPlan, date: string): string[] {
     },
     date,
   );
-  return distinct(coverers.filter((c) => !c.replaced).map((c) => c.profileId));
+  return distinct(
+    coverers
+      .filter((c) => !c.replaced && (withEmpty || !c.empty))
+      .map((c) => c.profileId),
+  );
 }
 
 function plannedPerson(plan: ChildPlan, date: string): string | null {
   if (isValidIsoDate(date)) {
-    const people = plannedPeople(plan, date);
+    const people = plannedPeople(plan, date, { withEmpty: true });
     if (people.length > 0) return onlyOne(people);
   }
   return onlyOne(
@@ -96,7 +108,8 @@ function plannedPerson(plan: ChildPlan, date: string): string | null {
 
 /**
  * Who is planned to be with the child on a date, each once: the people
- * assigned whom no Vertretung replaces entirely, and the substitutes.
+ * assigned whom no Vertretung replaces entirely, and the substitutes, less
+ * those whose Vertretung has nothing left to cover (decided 2026-12-24).
  */
 export function childAssistantsOn(
   child: SerializedChild,
@@ -108,10 +121,12 @@ export function childAssistantsOn(
       (v) => [v.substituteProfileId, v.substituteUserName] as const,
     ),
   ]);
-  return plannedPeople(child, dateIso).map((profileId) => ({
-    profileId,
-    name: names.get(profileId) ?? "",
-  }));
+  return plannedPeople(child, dateIso, { withEmpty: false }).map(
+    (profileId) => ({
+      profileId,
+      name: names.get(profileId) ?? "",
+    }),
+  );
 }
 
 function distinct(ids: string[]): string[] {

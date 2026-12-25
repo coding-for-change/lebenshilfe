@@ -1,14 +1,15 @@
-import {
-  MONTHS_LONG,
-  addDays,
-  isWeekend,
-  parseIsoDate,
-  todayIsoBerlin,
-} from "@/lib/dates";
+import { MONTHS_LONG, parseIsoDate } from "@/lib/dates";
 import { prisma } from "@/lib/prisma";
-import { formatIsoDateUtc } from "@/lib/utils";
+import { formatEntryDayAndTime } from "@/lib/utils";
 import { HANDOVER_OUTDATED } from "@/features/timesheet/handover-as-shown";
-import { expect, openEarlierDay, signDialog, signIn, test } from "../fixtures";
+import {
+  expect,
+  firstWeekdaysOfLastMonth,
+  openEarlierDay,
+  signDialog,
+  signIn,
+  test,
+} from "../fixtures";
 import { addAdminCorrection, addSignedWorkEntry, deleteAsAdmin } from "../seed";
 import { CHILD_NAME, SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 
@@ -22,18 +23,6 @@ import { CHILD_NAME, SCHOOL_DAY, SCHULBEGLEITER } from "../test-data";
 // teacher signs only the month as the dialog showed it: when an entry
 // changes while the dialog is open, the signature is refused, and the
 // dialog, opened again, shows the new total (#524).
-
-/** The first two weekdays of the month before today's (Berlin). */
-function firstWeekdaysOfLastMonth(): [string, string] {
-  const today = parseIsoDate(todayIsoBerlin());
-  let first = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1),
-  );
-  while (isWeekend(first)) first = addDays(first, 1);
-  let second = addDays(first, 1);
-  while (isWeekend(second)) second = addDays(second, 1);
-  return [formatIsoDateUtc(first), formatIsoDateUtc(second)];
-}
 
 const MONTH_LOCKED =
   "Der Monat wurde bereits an die Lehrkraft übergeben und ist gesperrt.";
@@ -121,14 +110,20 @@ test("the month is handed over once the correction is signed, and is locked then
     .getByRole("list", { name: "Arbeitseinträge" })
     .getByRole("listitem");
   await expect(entry).toContainText(corrected);
-  await expect(entry).toContainText("Signiert");
+  await expect(entry).toContainText("Unterschrieben");
   await expect(entry.getByRole("button", { name: "Löschen" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Neuer Eintrag" })).toHaveCount(
     0,
   );
 
-  // The tab from before tries the delete: the server refuses it.
+  // The tab from before tries the delete. The app asks first and names the
+  // entry; then the server refuses it.
   await staleEntry.getByRole("button", { name: "Löschen" }).click();
+  const question = earlier.getByRole("dialog", { name: "Eintrag löschen?" });
+  await expect(question).toHaveAccessibleDescription(
+    `Eintrag bei ${CHILD_NAME} am ${formatEntryDayAndTime(date, SCHOOL_DAY.startTime, "13:00")} löschen?`,
+  );
+  await question.getByRole("button", { name: "Löschen" }).click();
   await expect(earlier.getByText(MONTH_LOCKED)).toBeVisible();
 
   // A new entry for another day of the month, from today's form: refused.

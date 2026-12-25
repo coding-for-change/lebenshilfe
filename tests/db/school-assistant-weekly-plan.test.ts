@@ -256,6 +256,44 @@ describeDb("children: the weekly schedule of a Schulbegleiter", () => {
       );
     });
 
+    it("refuses a time past the Stundenplan, and saves it with the weekly Stundenplan extended once asked", async () => {
+      const f = await fixture();
+      actAs(admin);
+      const change = {
+        childId: f.lena.id,
+        weekday: 0,
+        blocks: [time("08:00", "13:00")],
+      };
+
+      await refused(
+        () => save(f, [change]),
+        /^Lena Adler, Montag: Die Zeit 12:00–13:00 liegt außerhalb des Stundenplans an diesem Wochentag/,
+      );
+
+      ok(await save(f, [{ ...change, extendSchedule: true }]));
+      expect(await versions(f.profile.id)).toContain(
+        `Lena 0 ${WEDNESDAY} 08:00-13:00`,
+      );
+      const plan = await prisma.schedulePlan.findMany({
+        where: { childId: f.lena.id, weekday: 0 },
+        include: { blocks: true },
+        orderBy: { validFrom: "asc" },
+      });
+      expect(
+        plan.map((p) => [
+          formatIsoDateUtc(p.validFrom),
+          p.blocks.map((b) => `${b.startTime}-${b.endTime}`),
+        ]),
+      ).toEqual([
+        ["2000-01-01", ["08:00-12:00"]],
+        [WEDNESDAY, ["08:00-13:00"]],
+      ]);
+      // Tom's Stundenplan stays as it was.
+      expect(
+        await prisma.schedulePlan.count({ where: { childId: f.tom.id } }),
+      ).toBe(1);
+    });
+
     it("may start in the holidays", async () => {
       const f = await fixture();
       const plan = await createHolidayPlan({
@@ -378,16 +416,33 @@ describeDb("children: the weekly schedule of a Schulbegleiter", () => {
       await createSchedule(inPool.id);
       await createPool({ childIds: [inPool.id] });
 
-      const names = (await children(f, MONDAY)).map((c) => c.name);
+      const result = ok(await getPlanningChildrenAction(f.profile.id, MONDAY));
+      const listed = result.children;
+      const names = listed.map((c) => c.name);
 
       expect(names).toEqual(["Lena Adler", "Tom Berg", "Alt Fall"]);
       expect(names).not.toContain(`${noPlan.firstName} ${noPlan.lastName}`);
+      // Whether a Stundenplan says when: the form asks about extending it
+      // only then.
+      expect(listed.map((c) => c.hasSchedule)).toEqual([true, true, false]);
+      // The child without a Stundenplan by name only, for "+" → Zuweisung to
+      // say a Stundenplan comes first (decided by the developer
+      // 2026-12-24); still no other pool's child.
+      expect(result.withoutStundenplan).toEqual([
+        { id: noPlan.id, name: "Ohne Plan" },
+      ]);
     });
 
-    it("carry only names and times", async () => {
+    it("carry only names, times and whether there is a Stundenplan", async () => {
       const f = await fixture();
       const [lena] = await children(f, MONDAY);
-      expect(Object.keys(lena).sort()).toEqual(["day", "id", "name", "week"]);
+      expect(Object.keys(lena).sort()).toEqual([
+        "day",
+        "hasSchedule",
+        "id",
+        "name",
+        "week",
+      ]);
     });
 
     describe.each(TIME_ZONES)("with the process set to %s", (timeZone) => {

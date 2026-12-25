@@ -261,8 +261,29 @@ export const AssignmentChangeSchema = z
     date: isoDateSchema,
     scope: z.enum(["day", "from"]),
     blocks: z.array(windowRange).max(10),
+    /**
+     * Extend the child's Stundenplan in the same scope where the windows
+     * reach beyond it; without, such windows are refused.
+     */
+    extendSchedule: z.literal(true).optional(),
+    /**
+     * "Ersetzen": another Schulbegleiter's complete windows with the child in
+     * the same scope, saved in the same transaction (the time the new
+     * windows take over removed or shortened by the caller).
+     */
+    replace: z
+      .object({
+        profileId: z.string().min(1),
+        blocks: z.array(windowRange).max(10),
+      })
+      .superRefine((r, ctx) => validWindows(r.blocks, ctx))
+      .optional(),
   })
-  .superRefine((change, ctx) => validWindows(change.blocks, ctx));
+  .superRefine((change, ctx) => validWindows(change.blocks, ctx))
+  .refine((change) => change.replace?.profileId !== change.profileId, {
+    message: "Eine Schulbegleitung kann sich nicht selbst ersetzen.",
+    path: ["replace"],
+  });
 export type AssignmentChangeInput = z.infer<typeof AssignmentChangeSchema>;
 
 /**
@@ -280,6 +301,8 @@ export const SchoolAssistantWeeklyPlanSchema = z.object({
           childId: z.string().min(1),
           weekday: z.number().int().min(0).max(6),
           blocks: z.array(windowRange).max(10),
+          /** As in AssignmentChangeSchema, for this weekday from `validFrom`. */
+          extendSchedule: z.literal(true).optional(),
         })
         .superRefine((day, ctx) => validWindows(day.blocks, ctx)),
     )
@@ -337,6 +360,23 @@ export type UpdateAbsenceNoteInput = z.infer<typeof UpdateAbsenceNoteSchema>;
  * they send anything, and the server refuses with the same words.
  */
 export const SUBSTITUTE_REQUIRED = "Bitte den Vertreter wählen.";
+
+// A Zuweisung needs a Stundenplan to attach to (decided by the developer
+// 2026-12-24). Every place a Zuweisung starts says so up front, in these
+// words, before the admin gets stuck; the server's refusal stays the safety
+// net.
+export const NEEDS_STUNDENPLAN = "Eine Zuweisung braucht einen Stundenplan.";
+/** "Für Finn Sommer gibt es noch keinen Stundenplan." */
+export const noStundenplanYet = (childName: string) =>
+  `Für ${childName} gibt es noch keinen Stundenplan.`;
+/** "An diesem Tag hat Finn Sommer keinen Stundenplan." */
+export const noStundenplanOnDay = (childName: string) =>
+  `An diesem Tag hat ${childName} keinen Stundenplan.`;
+/** A Vertretung on a day without lessons: nothing to stand in for. */
+export const VERTRETUNG_NEEDS_STUNDENPLAN =
+  "Eine Vertretung übernimmt Zeit im Stundenplan.";
+/** The weekly Zuweisungen of a weekday the child has no lessons on. */
+export const NO_STUNDENPLAN_ON_WEEKDAY = "kein Stundenplan an diesem Wochentag";
 const substituteProfileId = z.string().min(1, SUBSTITUTE_REQUIRED);
 
 /** When a Vertretung covers; both null = all of the replaced person's time. */
@@ -359,6 +399,14 @@ function validVertretungTime(
   }
 }
 
+/** One time of a Vertretung given with several (VertretungSchema.times). */
+const VertretungSpanSchema = z
+  .object({ startTime, endTime })
+  .superRefine(validVertretungTime);
+
+export const MIXED_VERTRETUNG_TIMES =
+  "Bitte entweder eine Zeit oder mehrere Zeiten angeben.";
+
 export const VertretungSchema = z
   .object({
     childId: z.string().min(1),
@@ -367,8 +415,19 @@ export const VertretungSchema = z
     replacedProfileId: z.string().min(1, "Bitte wählen, wer vertreten wird."),
     substituteProfileId,
     ...vertretungTime,
+    /**
+     * Several times at once, one Vertretung each, saved together or not at
+     * all ("Die ganze Zeit" for someone covered in part already). Instead of
+     * startTime/endTime.
+     */
+    times: z.array(VertretungSpanSchema).min(1).max(24).optional(),
   })
-  .superRefine(validVertretungTime);
+  .superRefine(validVertretungTime)
+  .superRefine((v, ctx) => {
+    if (v.times && (v.startTime !== null || v.endTime !== null)) {
+      ctx.addIssue({ code: "custom", message: MIXED_VERTRETUNG_TIMES });
+    }
+  });
 export type VertretungInput = z.input<typeof VertretungSchema>;
 
 /**
@@ -606,6 +665,12 @@ export const CHILD_DELETION_CONFIRMATION_MISMATCH =
 
 /** The refusal when the child is gone, e.g. another admin deleted it. */
 export const CHILD_NOT_FOUND = "Kind nicht gefunden.";
+
+/**
+ * The refusal of a Schulbegleiter's own entry for a child that isn't theirs
+ * that day, or that doesn't exist: the same message for both.
+ */
+export const CHILD_NOT_ASSIGNED = "Ein Kind ist diesem Konto nicht zugewiesen.";
 
 /** True when `typed` is the confirmation sentence, give or take case, umlauts and spaces. */
 export function matchesChildDeletionConfirmation(

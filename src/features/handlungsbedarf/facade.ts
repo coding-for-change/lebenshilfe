@@ -574,18 +574,38 @@ export const HandlungsbedarfFacade = {
       }
       const vertretungenOn = coverByChildDate(vertretungen);
       const childById = new Map(planned.children.map((c) => [c.id, c]));
+      const blocksOn = new Map<string, Span[]>();
+      for (const b of planned.blocks) {
+        const key = `${b.childId}|${b.date}`;
+        const span = { start: b.startTime, end: b.endTime };
+        blocksOn.set(key, [...(blocksOn.get(key) ?? []), span]);
+      }
+      // Who is there is decided for the whole day, as in the calendar: a
+      // Vertretung with nothing left to cover that day covers no block.
+      const coveredOn = new Map<string, Span[]>();
+      const coveredOf = (key: string) => {
+        let covered = coveredOn.get(key);
+        if (!covered) {
+          covered = coverDay({
+            schedule: { blocks: blocksOn.get(key) ?? [] },
+            slots: slotsOn.get(key) ?? [],
+            vertretungen: vertretungenOn.get(key) ?? [],
+            reported: reported.get(key),
+          }).covered;
+          coveredOn.set(key, covered);
+        }
+        return covered;
+      };
       const byBlock = new Map<string, ScheduleBlockUnassignedFlag>();
       for (const b of planned.blocks) {
         const child = childById.get(b.childId);
         if (!child) continue;
         const key = `${b.childId}|${b.date}`;
         if (isInHoliday(parseIsoDate(b.date), child.holidays)) continue;
-        const { open } = coverDay({
-          schedule: { blocks: [{ start: b.startTime, end: b.endTime }] },
-          slots: slotsOn.get(key) ?? [],
-          vertretungen: vertretungenOn.get(key) ?? [],
-          reported: reported.get(key),
-        });
+        const open = subtractSpans(
+          [{ start: b.startTime, end: b.endTime }],
+          coveredOf(key),
+        );
         const weekday = weekdayOfIso(b.date);
         for (const { start, end } of open) {
           const blockKey = `${b.childId}|${weekday}|${start}|${end}`;

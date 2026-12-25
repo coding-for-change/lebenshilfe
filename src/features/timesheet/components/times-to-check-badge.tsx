@@ -9,7 +9,7 @@ export function TimesToCheckBadge() {
   return (
     <Badge
       variant="outline"
-      className="border-amber-200 text-amber-700"
+      className="border-cal-check/30 text-cal-check-text"
     >
       Zeiten prüfen
     </Badge>

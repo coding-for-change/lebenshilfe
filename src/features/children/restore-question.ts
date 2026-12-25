@@ -42,11 +42,11 @@ function describe(version: RestoreWithdrawal, restored: RestoredEntry) {
       : `${formatDate(version.date)}, ${time}`;
   const what = version.isCorrection
     ? version.confirmed
-      ? `die von ${version.userName} bereits bestätigte Korrektur`
-      : `die von ${version.userName} noch nicht bestätigte Korrektur`
+      ? `die von ${version.userName} bereits unterschriebene Korrektur`
+      : `die von ${version.userName} noch nicht unterschriebene Korrektur`
     : version.confirmed
-      ? `der von ${version.userName} signierte Eintrag`
-      : `der noch nicht signierte Eintrag von ${version.userName}`;
+      ? `der von ${version.userName} unterschriebene Eintrag`
+      : `der noch nicht unterschriebene Eintrag von ${version.userName}`;
   return `${what} (${when})`;
 }
 
@@ -54,6 +54,11 @@ function describe(version: RestoreWithdrawal, restored: RestoredEntry) {
 export type HandedOverMonth = { year: number; month: number };
 
 const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/** A question in the app's own dialog: its title, and the text below it. */
+export type RestoreQuestion = { title: string; description: string };
+
+const RESTORE_TITLE = "Eintrag wiederherstellen?";
 
 /**
  * The question the admin answers before a restore, or null when there is
@@ -65,35 +70,38 @@ const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
  * When the entry's month is already handed over to the teacher, the question
  * says the restored entry is not in the signed month sum (even when it would
  * not have asked otherwise). A warning only.
+ * The title is "Eintrag wiederherstellen?"; the description holds the rest,
+ * its paragraphs separated by a blank line.
  */
 export function restoreQuestion(
   restored: RestoredEntry,
   withdrawals: RestoreWithdrawal[],
   handedOver: HandedOverMonth | null = null,
-): string | null {
+): RestoreQuestion | null {
   const billed = isBilledEntryType(restored.type);
   const losesSignature = restored.signed && billed;
   const handedOverNote = handedOver
     ? `Der ${MONTHS_LONG[handedOver.month - 1]} ${handedOver.year} ist bereits an die Lehrkraft übergeben. Der wiederhergestellte Eintrag ist in der unterschriebenen Monatssumme nicht enthalten.`
     : null;
   if (withdrawals.length === 0) {
-    const parts = ["Eintrag wiederherstellen?"];
+    const parts: string[] = [];
     if (losesSignature) {
       parts.push(
         `Die Unterschrift wird dabei entfernt. Der Eintrag wird erst wieder abgerechnet, wenn ${restored.userName} ihn in der App neu bestätigt hat.`,
       );
     }
     if (handedOverNote) parts.push(handedOverNote);
-    return parts.length > 1 ? parts.join("\n\n") : null;
+    return parts.length > 0
+      ? { title: RESTORE_TITLE, description: parts.join("\n\n") }
+      : null;
   }
-  const parts = ["Eintrag wiederherstellen?"];
-  parts.push(
+  const parts = [
     withdrawals.length === 1
       ? `${capitalize(describe(withdrawals[0], restored))} wird zurückgenommen.`
       : `Dabei werden zurückgenommen:\n${withdrawals
           .map((w) => `– ${describe(w, restored)}`)
           .join("\n")}`,
-  );
+  ];
   if (losesSignature) {
     parts.push(
       "Die Unterschrift des wiederhergestellten Eintrags wird entfernt.",
@@ -107,5 +115,5 @@ export function restoreQuestion(
     );
   }
   if (handedOverNote) parts.push(handedOverNote);
-  return parts.join("\n\n");
+  return { title: RESTORE_TITLE, description: parts.join("\n\n") };
 }

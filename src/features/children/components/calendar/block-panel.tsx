@@ -188,7 +188,8 @@ export function BlockPanel({
             <Button
               variant="outline"
               size="sm"
-              className="justify-start"
+              // Two lines where the panel is narrow (phone).
+              className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal"
               aria-describedby={resetHintId}
               onClick={() => {
                 onClose();
@@ -238,7 +239,7 @@ export function BlockPanel({
                   className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs font-medium hover:bg-muted/60"
                   onClick={() => setOpen(expanded ? null : card.key)}
                 >
-                  <span className="min-w-0 flex-1 truncate">
+                  <span className="min-w-0 flex-1 break-words">
                     {`${card.title} · ${card.sections.map((s) => `${s.start}–${s.end}`).join(", ")}`}
                   </span>
                   <Badges kinds={card.badges} />
@@ -341,7 +342,7 @@ export function missingTimes(list: MissingSpan[]): string {
 /**
  * "Ohne Eintrag von Anna: 08:00–10:00 Uhr" for each Schulbegleiter whose
  * time is over without an entry of their own, also when someone else's
- * entry fills the block (then "– erfasst von Ben"): violet with the "−",
+ * entry fills the block (then "– erfasst von Ben"): amber with the "−",
  * like the calendar (decided by the developer 2026-12-24).
  */
 export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
@@ -352,7 +353,7 @@ export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
       {missing.map((p) => (
         <div
           key={`${p.vertretung}|${p.name}`}
-          className="flex items-start gap-1 text-xs font-medium text-violet-700 dark:text-violet-300"
+          className="flex items-start gap-1 text-xs font-medium text-cal-check-text"
         >
           <Badge kind="minus" />
           <span>
@@ -373,7 +374,7 @@ export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
 export function UnassignedLine({ spans }: { spans: Span[] }) {
   if (spans.length === 0) return null;
   return (
-    <div className="flex items-start gap-1 text-xs font-medium text-sky-800 dark:text-sky-200">
+    <div className="flex items-start gap-1 text-xs font-medium text-cal-check-text">
       <Badge kind="unassigned" />
       <span>
         Ohne Zuweisung:{" "}

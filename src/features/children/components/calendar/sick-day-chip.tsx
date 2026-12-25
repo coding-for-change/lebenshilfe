@@ -73,7 +73,7 @@ export function SickDayChip({ absence, dayLabel, onChanged }: Props) {
           onClick={() => setConfirmingDelete(true)}
           // On a desktop it shows on hover, over the end of the text, so
           // "Kind krank" keeps the narrow column's room.
-          className="-my-1 -mr-1 ml-1 flex size-6 shrink-0 items-center justify-center rounded opacity-100 transition-opacity hover:bg-pink-300 focus-visible:opacity-100 md:absolute md:inset-y-0 md:right-0 md:my-auto md:mr-0 md:bg-pink-200 md:opacity-0 md:group-hover/chip:opacity-100 dark:md:bg-pink-950"
+          className="-my-1 -mr-1 ml-1 flex size-6 shrink-0 items-center justify-center rounded opacity-100 transition-opacity hover:bg-rose-200 focus-visible:opacity-100 md:absolute md:inset-y-0 md:right-0 md:my-auto md:mr-0 md:bg-pink-200 md:opacity-0 md:group-hover/chip:opacity-100 dark:md:bg-pink-950"
         >
           <X className="size-3" />
         </button>

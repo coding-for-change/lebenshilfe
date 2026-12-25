@@ -18,6 +18,8 @@ type Props = {
   description?: React.ReactNode;
   children: React.ReactNode;
   bodyClassName?: string;
+  /** Room for a week calendar (desktop). */
+  wide?: boolean;
   /** Pinned action bar below the scrollable body (e.g. Bearbeiten/Speichern). */
   footer?: React.ReactNode;
 };
@@ -29,6 +31,7 @@ export function DetailSheet({
   description,
   children,
   bodyClassName,
+  wide = false,
   footer,
 }: Props) {
   return (
@@ -45,7 +48,8 @@ export function DetailSheet({
           // Mobile: full-screen takeover.
           "inset-0 h-[100dvh] w-screen rounded-none border-0 sm:max-w-none",
           // Desktop (md+): docked card on the right with a margin.
-          "md:inset-y-3 md:right-3 md:left-auto md:h-auto md:w-[calc(100%-1.5rem)] md:max-w-3xl md:rounded-2xl md:border md:shadow-2xl",
+          "md:inset-y-3 md:right-3 md:left-auto md:h-auto md:w-[calc(100%-1.5rem)] md:rounded-2xl md:border md:shadow-2xl",
+          wide ? "md:max-w-[1200px]" : "md:max-w-3xl",
         )}
       >
         <SheetHeader className="flex-row items-start justify-between gap-2 border-b">

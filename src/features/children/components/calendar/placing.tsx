@@ -71,8 +71,8 @@ export function placingClasses(
   return cn(
     "ring-2 ring-inset",
     strong
-      ? "bg-sky-500/25 ring-sky-700 font-semibold"
-      : "bg-sky-500/10 ring-sky-600/70",
+      ? "bg-cal-plan/25 ring-cal-plan font-semibold"
+      : "bg-cal-plan/10 ring-cal-plan/60",
   );
 }
 
@@ -219,7 +219,7 @@ export function PlacementBanner({
     <div
       ref={ref}
       tabIndex={-1}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-600/50 bg-sky-500/10 px-3 py-2 text-sm text-sky-950 outline-none dark:text-sky-100"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-cal-plan/40 bg-cal-plan-soft px-3 py-2 text-sm text-foreground outline-none"
     >
       <div className="flex min-w-0 flex-col gap-0.5">
         <span

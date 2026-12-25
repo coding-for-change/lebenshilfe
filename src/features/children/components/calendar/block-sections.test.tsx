@@ -52,6 +52,7 @@ import {
   BlockSectionButton,
   BlockSectionRow,
   sectionBadges,
+  sectionFills,
   sectionLabel,
   type DayContext,
 } from "./block-sections";
@@ -162,7 +163,6 @@ function renderButton(s: BlockSection, ctx = context()) {
         section={s}
         boxStart="08:00"
         boxEnd="12:30"
-        headerSpace={15}
         context={ctx}
       />
     </div>,
@@ -364,7 +364,7 @@ describe("a Zuweisung's section", () => {
 
   // Decided by the developer 2026-12-24: each mark a solid circle in the
   // section's corner, side by side, its meaning in the label and tooltip.
-  it("puts a section's marks side by side in its corner, and names them", () => {
+  it("puts a short section's marks side by side, and names them", () => {
     const fills: Fill[] = [
       { start: "08:00", end: "10:00", kind: "planMissing" },
     ];
@@ -384,18 +384,18 @@ describe("a Zuweisung's section", () => {
     render(
       <div className="relative h-40">
         <BlockSectionButton
-          section={section({ kind: "substitute", sick: true })}
+          section={section({ kind: "substitute", sick: true, end: "08:45" })}
           boxStart="08:00"
           boxEnd="12:00"
-          headerSpace={15}
           fills={fills}
           context={context()}
         />
       </div>,
     );
     const button = screen.getByRole("button", {
-      name: "Vertretung Lea Hoffmann 08:00–10:00, krank, Minusstunden",
+      name: "Vertretung Lea Hoffmann 08:00–08:45, krank, Minusstunden",
     });
+    expect(button.querySelector("[data-note]")).toBeNull();
     expect(
       [...button.querySelectorAll("[data-badge]")].map((b) => [
         b.getAttribute("data-badge"),
@@ -409,9 +409,89 @@ describe("a Zuweisung's section", () => {
     ]);
     // Solid, never red.
     for (const b of button.querySelectorAll("[data-badge]")) {
-      expect(b.className).toMatch(/bg-(violet|orange|stone)-[67]00/);
+      expect(b.className).toMatch(/bg-(cal-(check|standin)|stone-600)/);
       expect(b.className).not.toMatch(/red/);
     }
+  });
+
+  // Reworked 2026-12-25: where there is room, words instead of marks.
+  it("says its marks in words where it is long enough", () => {
+    const fills: Fill[] = [
+      { start: "08:00", end: "08:30", kind: "planEntry" },
+      { start: "08:30", end: "10:00", kind: "planMissing" },
+    ];
+    const { container } = render(
+      <BlockSectionButton
+        section={section({})}
+        boxStart="08:00"
+        boxEnd="12:00"
+        fills={fills}
+        context={context()}
+      />,
+    );
+    expect(container.querySelector('[data-note="minus"]')).toHaveTextContent(
+      "−1:30 ohne Eintrag",
+    );
+    expect(container.querySelector("[data-badge]")).toBeNull();
+  });
+
+  it("gives each person their own rail, side by side only the missing hours", () => {
+    // Someone else's entry fills the block; this person has none until 09:00.
+    const s = section({
+      lanes: 2,
+      unrecorded: {
+        spans: [{ start: "08:00", end: "09:00" }],
+        by: ["Jonas Vogel"],
+      },
+    });
+    const fills: Fill[] = [{ start: "08:00", end: "12:00", kind: "planEntry" }];
+    expect(sectionFills(s, fills)).toEqual([
+      { start: "08:00", end: "09:00", kind: "planMissing" },
+      { start: "09:00", end: "10:00", kind: "planEntry" },
+    ]);
+    render(
+      <BlockSectionButton
+        section={s}
+        boxStart="08:00"
+        boxEnd="12:00"
+        fills={fills}
+        context={context()}
+      />,
+    );
+    const button = screen.getByRole("button");
+    expect(button).toHaveTextContent("Lea H.");
+    expect(button).toHaveTextContent("bis 10:00");
+    expect(button.querySelector('[data-note="minus"]')).toHaveTextContent(
+      /^−1:00$/,
+    );
+  });
+
+  it("puts a short section's mark beside its name, also side by side", () => {
+    render(
+      <BlockSectionButton
+        section={section({ lanes: 2, end: "08:45" })}
+        boxStart="08:00"
+        boxEnd="12:00"
+        fills={[{ start: "08:00", end: "08:45", kind: "planMissing" }]}
+        context={context()}
+      />,
+    );
+    const button = screen.getByRole("button");
+    const line = screen.getByText("Lea H.").parentElement!;
+    expect(line.querySelector('[data-badge="minus"]')).not.toBeNull();
+    expect(button.querySelectorAll("[data-badge]")).toHaveLength(1);
+  });
+
+  it("draws a sick person's rail grey, and none for a gap nobody recorded", () => {
+    const fills: Fill[] = [
+      { start: "08:00", end: "12:00", kind: "planUnassigned" },
+    ];
+    expect(sectionFills(section({ kind: "sick" }), fills)).toEqual([
+      { start: "08:00", end: "10:00", kind: "greyedOut" },
+    ]);
+    expect(sectionFills(section({ kind: "open", name: "" }), fills)).toEqual(
+      [],
+    );
   });
 
   it("names a sick Schulbegleiter whom nobody covers", async () => {
@@ -581,17 +661,16 @@ describe("a ghost of the weekly Zuweisung", () => {
     const gap = screen.getByRole("button", {
       name: "ohne Zuweisung, 08:00–10:00, Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)",
     });
-    expect(gap).toHaveClass("outline-dashed");
+    expect(gap).toHaveClass("border-dashed");
     expect(
-      [...gap.querySelectorAll("[data-badge]")].map((b) => [
-        b.getAttribute("data-badge"),
-        b.getAttribute("title"),
+      [...gap.querySelectorAll("[data-note]")].map((n) => [
+        n.getAttribute("data-note"),
+        n.textContent,
       ]),
     ).toEqual([
-      ["unassigned", "ohne Zuweisung, 08:00–10:00"],
-      ["ghost", "Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)"],
+      ["unassigned", "!ohne Zuweisung"],
+      ["ghost", "sonst Lea Hoffmann"],
     ]);
-    expect(gap).toHaveTextContent(/^!$/);
 
     await user.click(gap);
     const panel = within(await screen.findByRole("dialog"));

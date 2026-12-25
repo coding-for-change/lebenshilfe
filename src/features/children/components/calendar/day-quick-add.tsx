@@ -36,7 +36,11 @@ import {
   type FormLessons,
 } from "./assignment-form";
 import { coverDay, toCoverVertretung, toWindow } from "@/lib/assignments";
-import { DAY_CHIPS, EntryList } from "@/components/calendar/plan-boxes";
+import {
+  ChipText,
+  DAY_CHIPS,
+  EntryList,
+} from "@/components/calendar/plan-boxes";
 import type { EntryView, Unplaced } from "../../child-day";
 import { useDeleteEntry } from "./use-delete-entry";
 import type { Span } from "@/lib/calendar-fill";
@@ -98,6 +102,8 @@ type Props = {
   /** Opens the "Wochenstundenplan" window ("Stundenplan anlegen"). */
   onOpenWeeklyPlan: () => void;
   onChanged: () => void;
+  /** Where the "+" goes in a day head (see addInCorner). */
+  addClassName?: string;
 };
 
 type Step = "choose" | AddKind;
@@ -121,6 +127,7 @@ export function DayQuickAddSection({
   placing,
   onOpenWeeklyPlan,
   onChanged,
+  addClassName,
 }: Props) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [step, setStep] = useState<Step>("choose");
@@ -226,9 +233,12 @@ export function DayQuickAddSection({
             type="button"
             aria-label="Zuweisung, Vertretung oder Krankheit hinzufügen"
             disabled={placing !== undefined}
-            className="flex h-6 items-center justify-center rounded-md border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors hover:border-primary hover:bg-accent/50 hover:text-foreground disabled:opacity-40"
+            className={cn(
+              "flex h-6 items-center justify-center rounded-md border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors hover:border-primary hover:bg-accent/50 hover:text-foreground disabled:opacity-40",
+              addClassName,
+            )}
           >
-            <Plus className="size-3" />
+            <Plus className="size-4" />
           </button>
         </PopoverTrigger>
         <PopoverContent
@@ -476,10 +486,6 @@ function AssignmentChip({
     placing?.kind === "vertretung" &&
     assignment.profileId !== placing.person.id;
   const times = assignmentTimeLabel(assignment);
-  const label =
-    times === "Ganzer Tag"
-      ? assignment.userName
-      : `${assignment.userName} ${times}`;
   const title = [
     `Zuweisung ${assignment.userName}, ${times}`,
     reason,
@@ -507,15 +513,13 @@ function AssignmentChip({
               ? DAY_CHIPS.sbSick.className
               : "bg-muted/40 text-muted-foreground border-muted-foreground/40",
             placing !== null &&
-              (target ? "ring-2 ring-sky-600/70 ring-inset" : "opacity-30"),
+              (target ? "ring-2 ring-cal-plan/60 ring-inset" : "opacity-30"),
           )}
         >
-          <span
-            aria-hidden
-            className="min-w-0 truncate"
-          >
-            {label}
-          </span>
+          <ChipText
+            name={assignment.userName}
+            times={times === "Ganzer Tag" ? null : times}
+          />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -604,9 +608,6 @@ function VertretungChip({
     vertretung.startTime && vertretung.endTime
       ? { start: vertretung.startTime, end: vertretung.endTime }
       : null;
-  const label = own
-    ? `${vertretung.substituteUserName} ${own.start}–${own.end}`
-    : vertretung.substituteUserName;
   const title = [
     `Vertretung: ${vertretung.substituteUserName} vertritt ${vertretung.replacedUserName}`,
     own ? `${own.start}–${own.end}` : null,
@@ -641,12 +642,11 @@ function VertretungChip({
             aria-hidden
             className="size-3 shrink-0"
           />
-          <span
-            className={cn("min-w-0 truncate", empty && "line-through")}
-            aria-hidden
-          >
-            {label}
-          </span>
+          <ChipText
+            name={vertretung.substituteUserName}
+            times={own ? `${own.start}–${own.end}` : null}
+            className={cn(empty && "line-through")}
+          />
         </button>
       </PopoverTrigger>
       <PopoverContent

@@ -13,8 +13,8 @@ export type AddKind = "assignment" | "vertretung" | "sbSick" | "childSick";
 
 /**
  * The four entries of the "+" menu, each with the icon and colour the legend
- * gives it: Zuweisung blue (the plan), Vertretung orange ⇆, Schulbegleiter
- * krank stone with a bed, Kind krank pink with a thermometer.
+ * gives it: Zuweisung slate (the plan), Vertretung sky ⇆, Schulbegleiter
+ * krank stone with a bed, Kind krank rose with a thermometer.
  */
 const ENTRIES: {
   kind: AddKind;

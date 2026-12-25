@@ -55,12 +55,8 @@ import {
   FillDeviationLines,
   ENTRY_ONLY_FRAME,
   EntryList,
-  FILL_CLASSES,
-  FillLayer,
   GHOST_FRAME,
-  PLAN_FRAME,
   TINT_HEADER,
-  VERTRETUNG_MARK,
 } from "@/components/calendar/plan-boxes";
 import { ScheduleFormSheet } from "./schedule-form-sheet";
 import {
@@ -205,11 +201,11 @@ export function CalendarMobileView({
     for (let wd = 0; wd < 7; wd++) {
       const iso = weekDates[wd];
       const dots: string[] = [];
-      if (dayPlans[wd].blocks.length) dots.push("bg-sky-500");
+      if (dayPlans[wd].blocks.length) dots.push("bg-cal-plan");
       if (assignmentsByWeekday.get(wd)?.length) dots.push("bg-primary");
       // The legend's colour of a Vertretung (decided 2026-12-24).
-      if (vertretungenByDate.get(iso)?.length) dots.push("bg-orange-500");
-      if (absencesByWeekday.get(wd)) dots.push("bg-pink-500");
+      if (vertretungenByDate.get(iso)?.length) dots.push("bg-cal-standin");
+      if (absencesByWeekday.get(wd)) dots.push("bg-rose-500");
       out.push(dots);
     }
     return out;
@@ -491,7 +487,7 @@ export function CalendarMobileView({
               <li
                 key={g.key}
                 className={cn(
-                  "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
+                  "flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
                   GHOST_FRAME,
                 )}
               >
@@ -528,7 +524,7 @@ export function CalendarMobileView({
             ))}
           </ul>
         ) : dayPlan.source === "day" ? (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-900 dark:text-sky-200">
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-cal-plan/30 bg-cal-plan-soft px-2 py-1 text-xs text-cal-plan">
             <span>Nur für diesen Tag geändert.</span>
             <button
               type="button"
@@ -553,22 +549,9 @@ export function CalendarMobileView({
                   key={s.id}
                   className={cn(
                     "flex gap-2 rounded-md border p-2",
-                    box ? PLAN_FRAME : "border-border text-muted-foreground",
-                    box?.coverers.some((c) => c.vertretung) && VERTRETUNG_MARK,
+                    !box && "text-muted-foreground",
                   )}
                 >
-                  <span
-                    aria-hidden
-                    className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
-                  >
-                    {box ? (
-                      <FillLayer
-                        start={box.start}
-                        end={box.end}
-                        fills={box.fills}
-                      />
-                    ) : null}
-                  </span>
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <button
                       type="button"
@@ -637,16 +620,10 @@ export function CalendarMobileView({
         )}
       </section>
 
-      {/* Recorded time outside the Stundenplan: Überstunden, violet. */}
+      {/* Recorded time outside the Stundenplan: Überstunden, amber. */}
       {childDay.extraBoxes.length > 0 ? (
-        <section
-          className={cn(
-            "rounded-lg p-3",
-            FILL_CLASSES.entryOnly,
-            ENTRY_ONLY_FRAME,
-          )}
-        >
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-violet-800 dark:text-violet-200">
+        <section className={cn("rounded-lg p-3", ENTRY_ONLY_FRAME)}>
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-cal-check-text">
             Einträge ohne Stundenplan (Überstunden, +)
           </h4>
           <ul className="flex flex-col gap-2">

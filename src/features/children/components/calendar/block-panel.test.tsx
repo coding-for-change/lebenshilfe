@@ -280,7 +280,7 @@ describe("BlockPanel", () => {
 });
 
 describe("missing entries in the panel", () => {
-  it('are violet with the "−", like the calendar, and say "(bis jetzt)" for a span that runs until now', () => {
+  it('are amber with the "−", like the calendar, and say "(bis jetzt)" for a span that runs until now', () => {
     render(<PersonMissingLines people={BOX.people} />);
 
     const line = screen.getByText(/^Ohne Eintrag von Jonas Vogel:/);
@@ -288,7 +288,7 @@ describe("missing entries in the panel", () => {
       "Ohne Eintrag von Jonas Vogel: 10:00–10:59 (bis jetzt)",
     );
     const row = line.parentElement!;
-    expect(row).toHaveClass("text-violet-700");
+    expect(row).toHaveClass("text-cal-check-text");
     expect(row.querySelector('[data-badge="minus"]')).toHaveTextContent("−");
   });
 

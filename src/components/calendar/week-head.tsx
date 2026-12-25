@@ -1,0 +1,143 @@
+"use client";
+
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { useBrowserPref } from "@/lib/browser-prefs";
+import { CalendarLegend, DayNumber } from "./plan-boxes";
+import { DAY_SHORT_DE, weekTitle } from "./week-utils";
+
+// What stands around the week grid in both admin calendars (child and
+// Schulbegleiter): the line with the week, the legend and the day heads.
+
+const parseOpen = (stored: unknown) =>
+  typeof stored === "boolean" ? stored : null;
+
+/**
+ * The week's arrows and title on the left, "Legende" and the calendar's own
+ * button (`children`) on the right. The legend is closed until asked for,
+ * and this browser remembers it for the signed-in user.
+ */
+export function CalendarToolbar({
+  weekStart,
+  onPrev,
+  onToday,
+  onNext,
+  showUnassigned,
+  children,
+}: {
+  weekStart: Date;
+  onPrev: () => void;
+  onToday: () => void;
+  onNext: () => void;
+  /** See CalendarLegend. */
+  showUnassigned?: boolean;
+  children: React.ReactNode;
+}) {
+  const [legend, setLegend] = useBrowserPref(
+    "calendar-legend",
+    false,
+    parseOpen,
+  );
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onPrev}
+          aria-label="Vorherige Woche"
+        >
+          <ChevronLeft />
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onToday}
+        >
+          Heute
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onNext}
+          aria-label="Nächste Woche"
+        >
+          <ChevronRight />
+        </Button>
+        <span className="ml-2 text-lg font-semibold tracking-tight">
+          {weekTitle(weekStart)}
+        </span>
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            aria-expanded={legend}
+            onClick={() => setLegend(!legend)}
+          >
+            Legende
+          </Button>
+          {children}
+        </span>
+      </div>
+      {legend ? <CalendarLegend showUnassigned={showUnassigned} /> : null}
+    </>
+  );
+}
+
+/**
+ * The columns of the week grid: the hours, then Mo … So. A weekend day with
+ * nothing on it (`narrow`) leaves its width to the others.
+ */
+export const weekColumns = (narrow: boolean[]): React.CSSProperties => ({
+  gridTemplateColumns: `52px ${narrow.map((n) => (n ? "44px" : "minmax(0, 1fr)")).join(" ")}`,
+});
+
+/**
+ * The head of a day: "Mo 21" and, in the corner, the "+" that `children`
+ * bring along (ADD_IN_CORNER); below, the day's chips.
+ */
+export function DayHead({
+  weekday,
+  isoDate,
+  today,
+  narrow,
+  className,
+  children,
+  ...props
+}: {
+  weekday: number;
+  isoDate: string;
+  today: boolean;
+  narrow: boolean;
+} & React.ComponentProps<"div">) {
+  return (
+    <div
+      data-day-head=""
+      className={cn(
+        "relative flex min-w-0 flex-col gap-1 border-l py-2",
+        narrow ? "items-center px-0.5" : "px-2",
+        className,
+      )}
+      {...props}
+    >
+      <div className={cn("flex items-center", narrow ? "flex-col" : "gap-1.5")}>
+        <span className="text-sm text-muted-foreground">
+          {DAY_SHORT_DE[weekday]}
+        </span>
+        <DayNumber
+          isoDate={isoDate}
+          today={today}
+        />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** The "+" of a day head: beside the date, or under it in a narrow day. */
+export const addInCorner = (narrow: boolean) =>
+  cn(
+    "size-7 border-transparent",
+    narrow ? "self-center" : "absolute top-2 right-1",
+  );

@@ -134,7 +134,13 @@ export function SchoolAssistantCombobox({
           className="h-8 w-full justify-between font-normal"
           disabled={options.length === 0}
         >
-          <span className={cn(!selected && "text-muted-foreground")}>
+          <span
+            title={selected?.name}
+            className={cn(
+              "min-w-0 truncate",
+              !selected && "text-muted-foreground",
+            )}
+          >
             {selected
               ? selected.name
               : options.length === 0
@@ -145,7 +151,8 @@ export function SchoolAssistantCombobox({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[--radix-popover-trigger-width] p-0"
+        // As wide as the field; long names wrap in the list.
+        className="w-(--radix-popover-trigger-width) min-w-60 p-0"
         align="start"
       >
         <Command defaultValue={required ? selected?.name : undefined}>

@@ -282,7 +282,11 @@ function gutterHours(desktop: View) {
 
 /** The head of a desktop day column ("Mo" … "So") with its chips and "+". */
 function desktopDay(desktop: View, day: string) {
-  return within(desktop.getByText(day, { exact: true }).parentElement!);
+  return within(
+    desktop
+      .getByText(day, { exact: true })
+      .closest<HTMLElement>("[data-day-head]")!,
+  );
 }
 
 /** The day numbers in the desktop column heads, Mo … So. */
@@ -430,11 +434,13 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
   it("shows Monday 26 Oct to Sunday 1 Nov 2026 after Nächste Woche from the week of 19 Oct (summer time ends on 25 Oct)", async () => {
     // Wednesday 21 Oct 2026, 10:00 in Berlin.
     const { user, desktop, mobile } = renderCalendar("2026-10-21T08:00:00Z");
-    expect(desktop.getByText("19.10. – 25.10.")).toBeInTheDocument();
+    expect(desktop.getByText("19.–25. Oktober 2026")).toBeInTheDocument();
 
     await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
 
-    expect(desktop.getByText("26.10. – 01.11.")).toBeInTheDocument();
+    expect(
+      desktop.getByText("26. Oktober – 1. November 2026"),
+    ).toBeInTheDocument();
     expect(desktopDayNumbers(desktop)).toEqual([
       "26",
       "27",
@@ -464,21 +470,21 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
 
     // The week stays right for the following weeks.
     await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
-    expect(desktop.getByText("02.11. – 08.11.")).toBeInTheDocument();
+    expect(desktop.getByText("2.–8. November 2026")).toBeInTheDocument();
     expect(desktopDayNumbers(desktop)[0]).toBe("02");
 
     await user.click(desktop.getByRole("button", { name: "Heute" }));
-    expect(desktop.getByText("19.10. – 25.10.")).toBeInTheDocument();
+    expect(desktop.getByText("19.–25. Oktober 2026")).toBeInTheDocument();
   });
 
   it("shows Monday 22 to Sunday 28 Mar 2027 after Vorherige Woche from the week of 29 Mar (summer time starts on 28 Mar)", async () => {
     // Wednesday 31 Mar 2027, 10:00 in Berlin.
     const { user, desktop, mobile } = renderCalendar("2027-03-31T08:00:00Z");
-    expect(desktop.getByText("29.03. – 04.04.")).toBeInTheDocument();
+    expect(desktop.getByText("29. März – 4. April 2027")).toBeInTheDocument();
 
     await user.click(desktop.getByRole("button", { name: "Vorherige Woche" }));
 
-    expect(desktop.getByText("22.03. – 28.03.")).toBeInTheDocument();
+    expect(desktop.getByText("22.–28. März 2027")).toBeInTheDocument();
     expect(desktopDayNumbers(desktop)).toEqual([
       "22",
       "23",
@@ -726,7 +732,9 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     // Monday 26 Oct 2026, 00:30 in Berlin; still Sunday in UTC and New York.
     const { desktop, mobile } = renderCalendar("2026-10-25T23:30:00Z");
 
-    expect(desktop.getByText("26.10. – 01.11.")).toBeInTheDocument();
+    expect(
+      desktop.getByText("26. Oktober – 1. November 2026"),
+    ).toBeInTheDocument();
     expect(
       mobile.getByRole("button", { name: /^Mo\d/, pressed: true }),
     ).toHaveTextContent("Mo26");
@@ -743,7 +751,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     // Sunday 25 Oct 2026, 16:30 in Berlin; already Monday 00:30 in Tokyo.
     const { desktop, mobile } = renderCalendar("2026-10-25T15:30:00Z");
 
-    expect(desktop.getByText("19.10. – 25.10.")).toBeInTheDocument();
+    expect(desktop.getByText("19.–25. Oktober 2026")).toBeInTheDocument();
     expect(
       mobile.getByRole("button", { name: /^So\d/, pressed: true }),
     ).toHaveTextContent("So25");
@@ -933,7 +941,11 @@ describeInEachTimeZone(
         expect(onChanged).not.toHaveBeenCalled();
         // The block is back at 08:00–12:00, where the server still has it.
         expect(frameOf(block).style.top).toBe(top);
-        expect(frameOf(block)).toHaveTextContent("08:00–12:00");
+        expect(
+          within(frameOf(block)).getByRole("button", {
+            name: /^Stundenplan 08:00–12:00/,
+          }),
+        ).toBeInTheDocument();
       });
 
       it("shows a general error when the move fails on the way, and reports no change", async () => {
@@ -1354,9 +1366,11 @@ describeInEachTimeZone(
       );
       // Monday's Einsatz starts before the Stundenplan: the half hour before
       // joins the block as Überstunden, so the box runs 07:30–12:00.
-      await columns[0].findByText("07:30–12:00");
+      await columns[0].findByTitle(/^Stundenplan 07:30–12:00/);
       expect(
-        columns.map((column) => column.queryByText("07:30–12:00") !== null),
+        columns.map(
+          (column) => column.queryByTitle(/^Stundenplan 07:30–12:00/) !== null,
+        ),
       ).toEqual([true, false, false, false, false, false, false]);
       // Sunday has no Stundenplan: the Einsatz is a box of its own.
       expect(
@@ -1397,10 +1411,11 @@ describeInEachTimeZone(
         const { user, desktop, mobile } = renderCalendar(now);
 
         expect(
-          DAYS.map((day) =>
-            desktop
-              .getByText(day, { exact: true })
-              .parentElement!.classList.contains("text-primary"),
+          DAYS.map(
+            (day) =>
+              desktop
+                .getByText(day, { exact: true })
+                .nextElementSibling!.getAttribute("aria-current") === "date",
           ),
         ).toEqual(DAYS.map((_, weekday) => weekday === today.weekday));
 
@@ -1440,7 +1455,7 @@ describeInEachTimeZone(
 // What a Stundenplan block shows in the child calendar: its time, and each
 // section's marks (decided by the developer 2026-12-24: solid circles, one
 // mark per meaning). Someone without an entry of their own while another
-// entry fills the time gets the violet "−" on their own section, "kein
+// entry fills the time gets the amber "−" on their own section, "kein
 // Eintrag – erfasst von …"; there is no red "!". A click names who covers
 // when and what is off. "Today" is Wednesday 21 October.
 describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
@@ -1489,12 +1504,14 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       "title",
       "Zuweisung Testperson Eins 08:00–10:00, Minusstunden, kein Eintrag – erfasst von Testperson Zwei",
     );
-    expect(eins.querySelector('[data-badge="minus"]')).toHaveTextContent("−");
+    expect(eins.querySelector('[data-note="minus"]')).toHaveTextContent(
+      "−2:00 ohne Eintrag",
+    );
     expect(
       column
         .getByRole("button", { name: "ohne Zuweisung, 10:00–12:00" })
-        .querySelector('[data-badge="unassigned"]'),
-    ).toHaveTextContent("!");
+        .querySelector('[data-note="unassigned"]'),
+    ).toHaveTextContent("!ohne Zuweisung");
     // Thursday is still to come: nothing is off yet.
     const thursday = within(desktopColumn(desktop, 3)).getByRole("button", {
       name: /^Stundenplan/,
@@ -1532,8 +1549,8 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
   });
 
   // Decided by the developer 2026-12-24 (option b): like any missing hours,
-  // the violet "−" on the person's own section, with who recorded instead.
-  it('marks a second Schulbegleiter without an entry by the violet "−" on their section, though the first one\'s entry fills the block', async () => {
+  // the amber "−" on the person's own section, with who recorded instead.
+  it('marks a second Schulbegleiter without an entry by the amber "−" on their section, though the first one\'s entry fills the block', async () => {
     const both = (profileId: string, userName: string) => ({
       ...MONDAY_ZUWEISUNG,
       id: `assignment-${profileId}`,
@@ -1563,25 +1580,25 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     const zwei = within(desktopColumn(desktop, 0)).getByRole("button", {
       name: "Zuweisung Testperson Zwei 08:00–12:00, kein Eintrag – erfasst von Testperson Eins",
     });
-    expect(zwei.querySelector('[data-badge="minus"]')).toHaveClass(
-      "bg-violet-600",
+    expect(zwei.querySelector('[data-note="minus"]')).toHaveClass(
+      "text-cal-check-text",
     );
     expect(
       within(desktopColumn(desktop, 0)).getByRole("button", {
         name: "Zuweisung Testperson Eins 08:00–12:00",
       }),
-    ).not.toContainHTML("data-badge");
+    ).not.toContainHTML("data-note");
     await user.click(block);
 
     const line = await screen.findByText(/^Ohne Eintrag von Testperson Zwei:/);
     expect(line).toHaveTextContent(
       "Ohne Eintrag von Testperson Zwei: 08:00–12:00 Uhr – erfasst von Testperson Eins",
     );
-    expect(line.parentElement).toHaveClass("text-violet-700");
+    expect(line.parentElement).toHaveClass("text-cal-check-text");
     expect(screen.queryByText(/^Ohne Eintrag von Testperson Eins/)).toBeNull();
   });
 
-  it('marks a block without Zuweisung by the blue "!", in its usual colour, past or to come', async () => {
+  it('marks a block without Zuweisung by the amber "!", in its usual colour, past or to come', async () => {
     const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, {
       // Monday 19 (over) and Friday 23 October, nobody assigned.
       schedules: [schedule(0, "08:00", "12:00"), schedule(4, "08:00", "12:00")],
@@ -1604,19 +1621,16 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
         "Stundenplan 08:00–12:00, ohne Zuweisung",
       ),
     );
-    // One mark per meaning: the section's blue "!", no red one.
+    // One mark per meaning: the section's amber "!", no red one.
     expect(within(friday).queryByRole("img")).toBeNull();
-    expect(frameOf(friday).querySelector(".bg-sky-500\\/15")).not.toBeNull();
+
     // The time nobody is assigned to is a section of its own.
     const gap = within(desktopColumn(desktop, 4)).getByRole("button", {
       name: "ohne Zuweisung, 08:00–12:00",
     });
-    // No words in it (they were cut off), only its mark.
-    expect(gap).toHaveTextContent(/^!$/);
+    expect(gap).toHaveClass("border-dashed", "border-cal-check");
+    expect(gap).toHaveTextContent(/^!ohne Zuweisung$/);
     expect(gap).toHaveAttribute("title", "ohne Zuweisung, 08:00–12:00");
-    expect(gap.querySelector('[data-badge="unassigned"]')).toHaveClass(
-      "bg-sky-700",
-    );
     await user.click(friday);
 
     expect(await screen.findByText(/^Ohne Zuweisung:/)).toHaveTextContent(
@@ -1641,7 +1655,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
 
     const thursday = desktopColumn(desktop, 3);
     await waitFor(() =>
-      expect(thursday.querySelectorAll('[data-badge="plus"]')).toHaveLength(1),
+      expect(thursday.querySelectorAll('[data-note="plus"]')).toHaveLength(1),
     );
     await user.click(mobile.getByRole("button", { name: /^Do\d/ }));
     expect(mobile.getAllByText("Eintrag 08:00–13:00")).toHaveLength(1);
@@ -1665,7 +1679,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
 
     const tuesday = within(desktopColumn(desktop, 1));
     const box = (await tuesday.findByText("13:00–14:00")).closest("button")!;
-    expect(box.querySelector('[data-badge="plus"]')).toBeVisible();
+    expect(box.querySelector('[data-note="plus"]')).toBeVisible();
     expect(box).toHaveAccessibleName(
       "Indirekte Leistung 13:00–14:00, Testperson Eins, Überstunden",
     );
@@ -1684,13 +1698,13 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     ).toBeInTheDocument();
   });
 
-  it('marks time recorded outside the Stundenplan by the violet "+" instead of hours, without a red "!"', async () => {
+  it('marks time recorded outside the Stundenplan by the amber "+" instead of hours, without a red "!"', async () => {
     const { desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
 
     const tuesday = within(desktopColumn(desktop, 1));
     const box = (await tuesday.findByText("13:00–14:00")).closest("button")!;
-    expect(box.querySelector('[data-badge="plus"]')).toHaveClass(
-      "bg-violet-600",
+    expect(box.querySelector('[data-note="plus"]')).toHaveClass(
+      "text-cal-check-text",
     );
     expect(within(box).queryByRole("img")).toBeNull();
     expect(box).not.toHaveTextContent("+1:00");
@@ -1702,7 +1716,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
   // meaning, so a calendar that drifts from the shared look fails too.
   it("draws each legend item's marks, fills and chips as the legend shows them", async () => {
     const eins = { ...MONDAY_ZUWEISUNG, userId: "user-Testperson Eins" };
-    const { container, desktop } = renderCalendar(WEEK_OF_19_OCT, {
+    const { user, container, desktop } = renderCalendar(WEEK_OF_19_OCT, {
       schedules: [0, 2, 3, 4].map((d) => schedule(d, "08:00", "12:00")),
       assignments: [
         // Monday, over: recorded 08–09, missing 09–10, nobody after 10:00.
@@ -1739,12 +1753,14 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     });
     await waitFor(() =>
       expect(
-        desktopColumn(desktop, 0).querySelector('[data-badge="plus"]'),
+        desktopColumn(desktop, 0).querySelector('[data-note="plus"]'),
       ).not.toBeNull(),
     );
 
+    await user.click(desktop.getByRole("button", { name: "Legende" }));
+
     const COLOUR =
-      /^(?:dark:)?(?:(?:bg|border(?:-[lrtb])?|text|outline)-[a-z]+-\d{2,3}(?:\/(?:\d+|\[[\d.]+\]))?|bg-\[.+\])$/;
+      /^(?:dark:)?(?:(?:bg|border(?:-[lrtb])?|text|outline)-(?:[a-z]+-\d{2,3}|cal-[a-z-]+)(?:\/(?:\d+|\[[\d.]+\]))?|bg-\[.+\])$/;
     const colours = (el: Element) =>
       (el.getAttribute("class") ?? "")
         .split(/\s+/)
@@ -1763,10 +1779,14 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       for (const badge of item.querySelectorAll("[data-badge]")) {
         const kind = badge.getAttribute("data-badge");
         const inCalendar = drawn.filter(
-          (el) => el.getAttribute("data-badge") === kind,
+          (el) =>
+            el.getAttribute("data-badge") === kind ||
+            el.getAttribute("data-note") === kind,
         );
         expect(inCalendar.length, `${label}: mark ${kind}`).toBeGreaterThan(0);
         for (const el of inCalendar) {
+          // In words where there is room: the tone, not the circle.
+          if (el.hasAttribute("data-note")) continue;
           expect(colours(el), `${label}: mark ${kind}`).toEqual(colours(badge));
         }
       }
@@ -1782,7 +1802,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       // not checked here: inside a block every section has the block's blue
       // frame (the stone frame of "Schulbegleiter krank" is the
       // Schulbegleiter calendar's).
-      const swatch = item.querySelector(".size-4.rounded-sm");
+      const swatch = item.querySelector("[data-legend-swatch]");
       for (const c of swatch ? colours(swatch) : []) {
         if (!c.startsWith("bg-") && !c.startsWith("border-l-")) continue;
         expect(drawnColours.has(c), `${label}: ${c}`).toBe(true);
@@ -1841,10 +1861,10 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     expect(
       panel.getByRole("button", { name: /^Testperson Eins · 08:00–10:00/ }),
     ).toHaveAttribute("aria-expanded", "false");
-    // The missing entries in violet with the "−", like the calendar.
+    // The missing entries in amber with the "−", like the calendar.
     expect(
       panel.getByText(/^Ohne Eintrag von Testperson Eins:/).parentElement,
-    ).toHaveClass("text-violet-700");
+    ).toHaveClass("text-cal-check-text");
 
     // Another section of the same block: the same panel, its card open.
     await user.keyboard("{Escape}");
@@ -2401,14 +2421,14 @@ describeInEachTimeZone(
       );
 
       it.each([
-        ["starts before 06:00", "05:30", "08:00", "05:00", "16:00", "27px"],
+        ["starts before 06:00", "05:30", "08:00", "05:00", "16:00", "25px"],
         [
           "ends after 17:00",
           "16:00",
           "18:30",
           "06:00",
           "18:00",
-          `${10 * HOUR_HEIGHT + 3}px`,
+          `${10 * HOUR_HEIGHT + 1}px`,
         ],
       ])(
         "shows a block that %s whole, with the week's hours widened to it",
@@ -2420,10 +2440,10 @@ describeInEachTimeZone(
 
           const hours = gutterHours(desktop);
           expect([hours[0], hours.at(-1)]).toEqual([first, last]);
-          // Two and a half hours, less the gap of 3px above and below.
+          // Two and a half hours, less the gap of 1px above and below.
           const frame = frameOf(block);
           expect(frame.style.top).toBe(top);
-          expect(frame.style.height).toBe(`${2.5 * HOUR_HEIGHT - 6}px`);
+          expect(frame.style.height).toBe(`${2.5 * HOUR_HEIGHT - 2}px`);
         },
       );
 

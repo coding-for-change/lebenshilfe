@@ -4,7 +4,7 @@ import { savePlanChange } from "../../emptied-vertretungen";
 import { useConfirm } from "@/components/use-confirm";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CalendarCog, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarCog } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,10 +15,8 @@ import {
 import { cn } from "@/lib/utils";
 import {
   DAY_LABELS_DE,
-  DAY_SHORT_DE,
   HOUR_HEIGHT,
   currentWeekStart,
-  germanWeekRangeLabel,
   hoursToTime,
   packEvents,
   parseTime,
@@ -44,14 +42,18 @@ import {
 import { formatDate } from "@/lib/utils";
 import { EventCreateForm } from "./event-create-dialog";
 import {
-  CalendarLegend,
   DayChip,
-  DayNumber,
   NowLine,
   EntryOnlyBox,
   TINT_COLUMN,
   TINT_HEADER,
 } from "@/components/calendar/plan-boxes";
+import {
+  CalendarToolbar,
+  DayHead,
+  addInCorner,
+  weekColumns,
+} from "@/components/calendar/week-head";
 import { PlanBlockBox, ScheduleGhostBox } from "./plan-block-box";
 import { addBackScheduleTime } from "./add-back-schedule";
 import type { DayContext } from "./block-sections";
@@ -423,6 +425,17 @@ export function KinderWeekCalendar({
     [dayViews, expanders],
   );
   const hours = hoursOf(range);
+  // An empty weekend leaves its width to the school days.
+  const narrow = weekDates.map(
+    (date, weekday) =>
+      weekday >= 5 &&
+      dayViews[weekday].items.length === 0 &&
+      dayViews[weekday].view.scheduleGhosts.length === 0 &&
+      dayViews[weekday].view.unplaced.assignments.length === 0 &&
+      dayViews[weekday].view.unplaced.vertretungen.length === 0 &&
+      !absencesByWeekday.has(weekday) &&
+      placingStart?.date !== date,
+  );
 
   /** What the forms of a column's day need (see DayContext). */
   const contextOf = (weekday: number): DayContext => {
@@ -585,35 +598,12 @@ export function KinderWeekCalendar({
       {/* Desktop: the 7-day drag-to-create grid. Hidden on phones, where the
           grid would be unreadable and drag fights page scroll. */}
       <div className="hidden flex-col gap-3 md:flex">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={goPrevWeek}
-              aria-label="Vorherige Woche"
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={goToday}
-            >
-              Heute
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={goNextWeek}
-              aria-label="Nächste Woche"
-            >
-              <ChevronRight />
-            </Button>
-          </div>
-          <span className="text-sm font-medium">
-            {germanWeekRangeLabel(weekStart)}
-          </span>
+        <CalendarToolbar
+          weekStart={weekStart}
+          onPrev={goPrevWeek}
+          onToday={goToday}
+          onNext={goNextWeek}
+        >
           <Button
             variant="outline"
             size="sm"
@@ -622,20 +612,20 @@ export function KinderWeekCalendar({
             <CalendarCog />
             Wochenstundenplan
           </Button>
-        </div>
-
-        <CalendarLegend />
+        </CalendarToolbar>
 
         <HourRangeProvider value={range}>
           <div
             className="overflow-hidden rounded-md border bg-card"
             ref={gridRef}
           >
-            <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b bg-muted/40 text-xs">
+            <div
+              className="grid border-b text-xs"
+              style={weekColumns(narrow)}
+            >
               <div />
               {DAY_LABELS_DE.map((label, weekday) => {
                 const isoDate = weekDates[weekday];
-                const isToday = isoDate === todayIso;
                 const dayAssignments = assignmentsByWeekday.get(weekday) ?? [];
                 const dayAbsence = absencesByWeekday.get(weekday) ?? null;
                 const dayHoliday = holidayByWeekday.get(weekday) ?? null;
@@ -646,24 +636,21 @@ export function KinderWeekCalendar({
                   weekday,
                 }));
                 return (
-                  <div
+                  <DayHead
                     key={label}
+                    weekday={weekday}
+                    isoDate={isoDate}
+                    today={isoDate === todayIso}
+                    narrow={narrow[weekday]}
                     inert={placing !== undefined && placing.date !== isoDate}
                     className={cn(
-                      "flex min-w-0 flex-col items-center gap-1 border-l px-1.5 py-2 first:border-l-0",
-                      isToday && "text-primary",
+                      // A Vertretung shows on its block, not on the whole day.
                       dayViews[weekday].view.tint &&
-                        TINT_HEADER[dayViews[weekday].view.tint!],
+                        dayViews[weekday].view.tint !== "vertretung" &&
+                        TINT_HEADER[dayViews[weekday].view.tint],
                       placing && placing.date !== isoDate && "opacity-40",
                     )}
                   >
-                    <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                      {DAY_SHORT_DE[weekday]}
-                    </div>
-                    <DayNumber
-                      isoDate={isoDate}
-                      today={isToday}
-                    />
                     {dayHoliday ? (
                       <DayChip
                         kind="holiday"
@@ -693,9 +680,10 @@ export function KinderWeekCalendar({
                         placing={placing}
                         onOpenWeeklyPlan={() => setWeeklyPlanOpen(true)}
                         onChanged={onChanged}
+                        addClassName={addInCorner(narrow[weekday])}
                       />
                     )}
-                  </div>
+                  </DayHead>
                 );
               })}
             </div>
@@ -706,14 +694,17 @@ export function KinderWeekCalendar({
               open={expanders}
               onChange={setExpanders}
             />
-            <div className="grid grid-cols-[64px_repeat(7,1fr)]">
+            <div
+              className="grid"
+              style={weekColumns(narrow)}
+            >
               {/* Hours gutter */}
               <div className="relative">
                 {hours.map((h) => (
                   <div
                     key={h}
                     style={{ height: HOUR_HEIGHT }}
-                    className="border-b pr-2 text-right text-[11px] text-muted-foreground"
+                    className="pr-2 text-right text-xs text-muted-foreground tabular-nums"
                   >
                     {String(h).padStart(2, "0")}:00
                   </div>
@@ -800,7 +791,6 @@ export function KinderWeekCalendar({
                           sickOpen={plan.sickOpen}
                           dayChanged={dayPlans[weekday].source === "day"}
                           onResetDay={() => resetDay(weekday)}
-                          vertretung={plan.coverers.some((c) => c.vertretung)}
                           entries={plan.entries}
                           context={contextOf(weekday)}
                           onMove={(s, e) => handleMoveBlock(ev, s, e)}
@@ -841,7 +831,7 @@ export function KinderWeekCalendar({
                       >
                         <PopoverAnchor asChild>
                           <div
-                            className="pointer-events-none absolute inset-x-1 z-30 rounded border-2 border-sky-500 bg-sky-500/15"
+                            className="pointer-events-none absolute inset-x-1 z-30 rounded border-2 border-cal-plan bg-cal-plan/10"
                             style={{
                               top: hourTop(dragSelection.startHour, range),
                               height: Math.max(
@@ -852,7 +842,7 @@ export function KinderWeekCalendar({
                               ),
                             }}
                           >
-                            <div className="absolute -top-5 left-0 rounded bg-sky-500 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                            <div className="absolute -top-5 left-0 rounded bg-cal-plan px-1.5 py-0.5 text-[10px] font-medium text-white">
                               {hoursToTime(dragSelection.startHour)}–
                               {hoursToTime(dragSelection.endHour)}
                             </div>
@@ -906,9 +896,9 @@ export function KinderWeekCalendar({
           Tipp: Klicken und ziehen Sie in der Wochenansicht, um für{" "}
           <strong>{childLabel}</strong> an einem Tag einen Block hinzuzufügen.
           Ein Klick in einen Block öffnet seine Übersicht, mit einer Karte je
-          Person; am Griff ⋮⋮ oben im Block verschieben Sie ihn. Änderungen im
-          Kalender gelten nur für diesen Tag; den Stundenplan für alle Wochen
-          ändern Sie unter „Wochenstundenplan“.
+          Person; am Griff ⋮⋮ oben rechts im Block verschieben Sie ihn.
+          Änderungen im Kalender gelten nur für diesen Tag; den Stundenplan für
+          alle Wochen ändern Sie unter „Wochenstundenplan“.
         </p>
       </div>
 

@@ -13,7 +13,6 @@ import {
   PLAN_FRAME,
   TINT_COLUMN,
   TINT_HEADER,
-  VERTRETUNG_MARK,
 } from "./plan-boxes";
 
 // The entries of a day in both calendars ("Zuweisung bearbeiten",
@@ -72,7 +71,9 @@ describe("the marks and the legend", () => {
       const { container, unmount } = render(<Badge kind={kind} />);
       const badge = container.querySelector("[data-badge]")!;
       expect(badge).toHaveClass("rounded-full", "text-white", "size-4");
-      expect(badge.className).toMatch(/bg-(violet|sky|orange|stone)-[67]00/);
+      expect(badge.className).toMatch(
+        /bg-(cal-(plan|check|standin)|stone-600)/,
+      );
       expect(badge.className).not.toMatch(/red/);
       expect(badge).toHaveAttribute("title", BADGES[kind].label);
       expect(badge).toHaveAttribute("aria-hidden", "true");
@@ -135,7 +136,7 @@ describe("the marks and the legend", () => {
   it("draws each item only in the colours the calendar uses for it", () => {
     const CALENDAR: Record<string, string[]> = {
       erfasst: [FILL_CLASSES.planEntry, PLAN_FRAME],
-      offen: [FILL_CLASSES.planAssigned, PLAN_FRAME],
+      geplant: [FILL_CLASSES.planAssigned, PLAN_FRAME],
       "ohne Zuweisung": [
         FILL_CLASSES.planUnassigned,
         PLAN_FRAME,
@@ -169,7 +170,6 @@ describe("the marks and the legend", () => {
       ],
       Vertretung: [
         PLAN_FRAME,
-        VERTRETUNG_MARK,
         BADGES.vertretung.className,
         DAY_CHIPS.vertretung.className,
       ],
@@ -177,7 +177,7 @@ describe("the marks and the legend", () => {
     // A colour class: bg-pink-500/20, border-l-orange-500, dark:text-…,
     // or an arbitrary background such as the stripes of "offen".
     const COLOUR =
-      /^(?:dark:)?(?:(?:bg|border(?:-[lrtb])?|text|outline)-[a-z]+-\d{2,3}(?:\/(?:\d+|\[[\d.]+\]))?|bg-\[.+\])$/;
+      /^(?:dark:)?(?:(?:bg|border(?:-[lrtb])?|text|outline)-(?:[a-z]+-\d{2,3}|cal-[a-z-]+)(?:\/(?:\d+|\[[\d.]+\]))?|bg-\[.+\])$/;
     const colours = (el: Element) =>
       [el, ...el.querySelectorAll("*")].flatMap((e) =>
         (e.getAttribute("class") ?? "")

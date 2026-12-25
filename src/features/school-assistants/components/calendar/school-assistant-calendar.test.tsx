@@ -330,14 +330,16 @@ describe("SchoolAssistantCalendar", () => {
   it("loads the week of today in Berlin, and the weeks before and after", async () => {
     const { user } = renderCalendar();
 
-    expect(await screen.findByText("16.11. – 22.11.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("16.–22. November 2026"),
+    ).toBeInTheDocument();
     expect(actions.getSchoolAssistantWeekAction).toHaveBeenLastCalledWith(
       "sb-1",
       MONDAY,
     );
 
     await user.click(screen.getByRole("button", { name: "Nächste Woche" }));
-    expect(screen.getByText("23.11. – 29.11.")).toBeInTheDocument();
+    expect(screen.getByText("23.–29. November 2026")).toBeInTheDocument();
     await waitFor(() =>
       expect(actions.getSchoolAssistantWeekAction).toHaveBeenLastCalledWith(
         "sb-1",
@@ -355,7 +357,7 @@ describe("SchoolAssistantCalendar", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Heute" }));
-    expect(screen.getByText("16.11. – 22.11.")).toBeInTheDocument();
+    expect(screen.getByText("16.–22. November 2026")).toBeInTheDocument();
   });
 
   it("shows each Einsatz with its child and school, the reasons in the day heads, and plus and minus hours only in the week's total", async () => {
@@ -385,6 +387,34 @@ describe("SchoolAssistantCalendar", () => {
     expect(desktop.queryByText(/^[+−]\d/)).not.toBeInTheDocument();
   });
 
+  it("puts the marks under the time where two children are side by side, and beside the name where there is no room", async () => {
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => {
+        const week = weekOf(weekStart);
+        week.children[1].days = [
+          day("2026-11-16", "09:00", "11:00"),
+          day("2026-11-17", "09:00", "09:45"),
+        ];
+        week.children[0].absenceDates = [];
+        return { ok: true, data: week };
+      },
+    );
+    const { container } = renderCalendar();
+    const { desktop } = await views(container);
+    const parts = (time: string) => {
+      const button = desktop.getByText(time).closest("button")!;
+      const name = within(button).getByText("Tom Berg").parentElement!;
+      const mark = button.querySelector('[data-badge="minus"]')!;
+      expect(mark).not.toBeNull();
+      return { name, mark };
+    };
+
+    const long = parts("09:00–11:00");
+    expect(long.name).not.toContainElement(long.mark as HTMLElement);
+    const short = parts("09:00–09:45");
+    expect(short.name).toContainElement(short.mark as HTMLElement);
+  });
+
   // Decided 2026-12-25: a Schulbegleiter can have several children at once, so
   // "ohne Zuweisung" says nothing here, and the faint Stundenplan looked like it.
   it("draws nothing for a day a Vertretung covers, and explains no „ohne Zuweisung“", async () => {
@@ -408,14 +438,15 @@ describe("SchoolAssistantCalendar", () => {
         };
       },
     );
-    const { container } = renderCalendar();
+    const { user, container } = renderCalendar();
     await screen.findAllByText("Lena Fischer: vertreten");
 
     expect(container.querySelector('[title^="Stundenplan "]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Legende" }));
     const legend = [...container.querySelectorAll("[data-legend-item]")].map(
       (i) => i.textContent,
     );
-    expect(legend).toContain("offen");
+    expect(legend).toContain("geplant");
     expect(legend.join()).not.toContain("ohne Zuweisung");
   });
 
@@ -514,10 +545,10 @@ describe("SchoolAssistantCalendar", () => {
     const monday = desktop.getByRole("button", {
       name: "Zuweisung Lena Fischer 08:00–12:00, Überstunden, Schulbegleiter krank",
     });
-    expect(monday.querySelector(".bg-violet-500\\/35")).not.toBeNull();
+    expect(monday.querySelector(".bg-cal-check")).not.toBeNull();
     expect(
-      [...monday.querySelectorAll("[data-badge]")].map((b) =>
-        b.getAttribute("data-badge"),
+      [...monday.querySelectorAll("[data-note]")].map((n) =>
+        n.getAttribute("data-note"),
       ),
     ).toEqual(["plus", "sbSick"]);
     // The phone lists the block with its details.
@@ -546,17 +577,17 @@ describe("SchoolAssistantCalendar", () => {
       name: "Vertretung Tom Berg 09:00–13:00, Schulbegleiter krank",
     });
     expect(wednesday).toHaveClass("text-muted-foreground");
-    expect(wednesday.querySelector(".bg-stone-400\\/50")).not.toBeNull();
+    expect(wednesday.querySelector(".bg-stone-300")).not.toBeNull();
     const monday = desktop.getByRole("button", {
       name: "Zuweisung Lena Fischer 08:00–12:30, Überstunden",
     });
     expect(monday).not.toHaveClass("text-muted-foreground");
-    expect(monday.querySelector(".bg-stone-400\\/50")).toBeNull();
+    expect(monday.querySelector(".bg-stone-300")).toBeNull();
 
     // Wednesday is the day the phone opens on.
     expect(mobile.getByRole("listitem")).toHaveClass("text-muted-foreground");
     expect(
-      mobile.getByRole("listitem").querySelector(".bg-stone-400\\/50"),
+      mobile.getByRole("listitem").querySelector(".bg-stone-300"),
     ).not.toBeNull();
   });
 

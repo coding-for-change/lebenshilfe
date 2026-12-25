@@ -341,8 +341,8 @@ export async function listUncheckedMatchesForUser(
 /**
  * What tells two children apart in the admin's lists and in the child picker
  * of Handlungsbedarf: the name, the school, the cost bearer, the pool (if
- * any) and the regular Schulbegleiter (one name per Zuweisung). Nothing
- * else of the child: no notes, no Bescheid.
+ * any) and the versions of its Zuweisungen, for the regular Schulbegleiter.
+ * Nothing else of the child: no notes, no Bescheid.
  */
 const CHILD_OPTION = {
   id: true,
@@ -352,8 +352,13 @@ const CHILD_OPTION = {
   kostentraeger: { select: { name: true } },
   pool: { select: { name: true } },
   assignmentPlans: {
-    where: { blocks: { some: {} } },
-    select: { profile: { select: { name: true } } },
+    select: {
+      id: true,
+      weekday: true,
+      validFrom: true,
+      blocks: { select: { startTime: true, endTime: true } },
+      profile: { select: { id: true, name: true } },
+    },
     orderBy: [{ profile: { name: "asc" } }, { id: "asc" }],
   },
 } satisfies Prisma.ChildSelect;

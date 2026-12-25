@@ -20,9 +20,14 @@ import {
   type ResolveIndirectRequestInput,
   type ResolveVertretungRequestInput,
 } from "./schemas";
-import { addDays, MONTHS_LONG, parseIsoDate } from "@/lib/dates";
+import {
+  addDays,
+  MONTHS_LONG,
+  parseIsoDate,
+  todayIsoBerlin,
+} from "@/lib/dates";
 import type { WindowBlock } from "@/lib/assignments";
-import { hasBlocksInRange } from "@/lib/schedule";
+import { hasBlocksInRange, versionInEffect } from "@/lib/schedule";
 import { formatIsoDateUtc } from "@/lib/utils";
 import type { AuditActor } from "@/lib/audit";
 import {
@@ -530,6 +535,31 @@ function asSeenBySchulbegleiter(request: PendingVertretungRequest) {
 }
 
 /**
+ * Whose Zuweisung with the child is in effect today, or starts later, each
+ * name once: someone whose Zuweisung has ended would mislead.
+ */
+function regularAssistantNames(
+  plans: Awaited<
+    ReturnType<typeof listChildOptions>
+  >[number]["assignmentPlans"],
+): string[] {
+  const today = todayIsoBerlin();
+  const versions = plans.map((p) => ({
+    ...p,
+    validFrom: formatIsoDateUtc(p.validFrom),
+  }));
+  const regular = versions.filter((v) => {
+    const own = versions.filter((o) => o.profile.id === v.profile.id);
+    return (
+      v.blocks.length > 0 &&
+      (v.validFrom > today ||
+        versionInEffect(own, v.weekday, today)?.id === v.id)
+    );
+  });
+  return [...new Set(regular.map((v) => v.profile.name))];
+}
+
+/**
  * A child as the admin's lists and the child picker of Handlungsbedarf show
  * it: the name, and what tells it apart from a child of the same name (its
  * school, cost bearer, pool and regular Schulbegleiter).
@@ -544,10 +574,7 @@ function childOption(
     schoolName: child.school?.name ?? null,
     kostentraegerName: child.kostentraeger?.name ?? null,
     poolName: child.pool?.name ?? null,
-    // One version per weekday and "gültig ab": each person once.
-    assistantNames: [
-      ...new Set(child.assignmentPlans.map((p) => p.profile.name)),
-    ],
+    assistantNames: regularAssistantNames(child.assignmentPlans),
   };
 }
 

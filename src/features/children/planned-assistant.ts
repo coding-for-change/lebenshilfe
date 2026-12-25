@@ -61,14 +61,15 @@ export function plannedSchoolAssistant(
 }
 
 /**
- * The profiles planned with the child on a date, each once. `withEmpty`
- * keeps the substitute of a Vertretung that has nothing to cover (any
- * more): the preselection of an admin's new entry still names them.
+ * The profiles planned with the child on a date, each once. `withoutTime`
+ * keeps those who have nothing to do then, on a day without lessons or as
+ * the substitute of a Vertretung with nothing to cover (any more): the
+ * preselection of an admin's new entry still names them.
  */
 function plannedPeople(
   plan: ChildPlan,
   date: string,
-  { withEmpty }: { withEmpty: boolean },
+  { withoutTime }: { withoutTime: boolean },
 ): string[] {
   const { coverers } = coverageOn(
     {
@@ -83,14 +84,17 @@ function plannedPeople(
   );
   return distinct(
     coverers
-      .filter((c) => !c.replaced && (withEmpty || !c.empty))
+      .filter(
+        (c) =>
+          !c.replaced && (withoutTime || c.timeUnknown || c.spans.length > 0),
+      )
       .map((c) => c.profileId),
   );
 }
 
 function plannedPerson(plan: ChildPlan, date: string): string | null {
   if (isValidIsoDate(date)) {
-    const people = plannedPeople(plan, date, { withEmpty: true });
+    const people = plannedPeople(plan, date, { withoutTime: true });
     if (people.length > 0) return onlyOne(people);
   }
   return onlyOne(
@@ -109,7 +113,9 @@ function plannedPerson(plan: ChildPlan, date: string): string | null {
 /**
  * Who is planned to be with the child on a date, each once: the people
  * assigned whom no Vertretung replaces entirely, and the substitutes, less
- * those whose Vertretung has nothing left to cover (decided 2026-12-24).
+ * those with nothing to do: a Vertretung with nothing left to cover (decided
+ * 2026-12-24), or no lessons at their time. Without any Stundenplan their
+ * time isn't known, and they stay.
  */
 export function childAssistantsOn(
   child: SerializedChild,
@@ -121,7 +127,7 @@ export function childAssistantsOn(
       (v) => [v.substituteProfileId, v.substituteUserName] as const,
     ),
   ]);
-  return plannedPeople(child, dateIso, { withEmpty: false }).map(
+  return plannedPeople(child, dateIso, { withoutTime: false }).map(
     (profileId) => ({
       profileId,
       name: names.get(profileId) ?? "",

@@ -74,6 +74,19 @@ describeInEachTimeZone("assistantsOnDay", () => {
     expect(assistantsOnDay(shortened, MON)).toEqual(SAM);
   });
 
+  it("names nobody on a day without lessons, and only who is there at the time of the lessons", () => {
+    const withLessons = (blocks: object[]) =>
+      ({ ...CHILD, scheduleDays: [{ date: MON, blocks }] }) as SerializedChild;
+    expect(assistantsOnDay(withLessons([]), MON)).toEqual([]);
+
+    const early = [{ id: "mon", startTime: "08:00", endTime: "10:00" }];
+    expect(assistantsOnDay(withLessons(early), MON)).toEqual(ALEX);
+    // Sam's Zuweisung is 08:00–12:00.
+    const late = [{ id: "mon", startTime: "13:00", endTime: "15:00" }];
+    const samOnly = { ...withLessons(late), vertretungen: [] };
+    expect(assistantsOnDay(samOnly, MON)).toEqual([]);
+  });
+
   it("names nobody on a holiday of the child's school, both ends included, a Vertretung's day too", () => {
     expect(assistantsOnDay(CHILD, NEXT_MON)).toEqual([]);
     expect(assistantsOnDay(CHILD, AFTER_MON)).toEqual([]);

@@ -675,6 +675,35 @@ describeDb(
         ]);
       });
 
+      it("names in the picker who is assigned now or will be, not who was", async () => {
+        const [former, current, coming] = await Promise.all([
+          createSchoolAssistant(),
+          createSchoolAssistant(),
+          createSchoolAssistant(),
+        ]);
+        await assign(child.id, former.profile.id, 0);
+        await assign(child.id, current.profile.id, 0);
+        const from = (profileId: string, date: string, blocks: object[]) =>
+          prisma.assignmentPlan.create({
+            data: {
+              childId: child.id,
+              profileId,
+              weekday: 0,
+              validFrom: new Date(`${date}T00:00:00.000Z`),
+              blocks: { create: blocks },
+            },
+          });
+        await from(former.profile.id, "2001-01-01", []);
+        await from(coming.profile.id, "2100-01-04", [
+          { startTime: "08:00", endTime: "12:00" },
+        ]);
+
+        const [option] = await VertretungRequestsFacade.listChildOptions();
+        expect(option.assistantNames.sort()).toEqual(
+          [current.profile.name, coming.profile.name].sort(),
+        );
+      });
+
       it("offers every child in the picker with the same values, and nothing else of the child", async () => {
         await prisma.child.update({
           where: { id: child.id },

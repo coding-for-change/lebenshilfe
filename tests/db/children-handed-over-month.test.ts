@@ -275,6 +275,20 @@ describeDb("children: the plan of a handed-over month", () => {
     );
   });
 
+  it("deletes a Vertretung that covers nothing any more, also after the hand-over", async () => {
+    const f = await fixture();
+    // Anna is not there at all that day: Clara has nothing to cover.
+    await prisma.assignmentDayBlock.deleteMany({
+      where: { day: { childId: f.child.id, date: dateOnly(OWN_MONDAY) } },
+    });
+    await createMonthlyReport(f.anna.user.id, { month: 11 });
+    await createMonthlyReport(f.clara.user.id, { month: 11 });
+
+    ok(await deleteVertretungAction(f.vertretung.id));
+
+    expect(await prisma.vertretung.count()).toBe(0);
+  });
+
   it("saves what leaves the handed-over month as it was: another weekday, a later start", async () => {
     const f = await fixture();
     await createMonthlyReport(f.anna.user.id, { month: 11 });

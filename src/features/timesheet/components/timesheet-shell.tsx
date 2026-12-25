@@ -507,13 +507,19 @@ export function SchoolAssistantApp({
             </nav>
           </header>
           <div className="mx-auto w-full max-w-2xl px-4 pt-4 pb-28 sm:pb-10">
-            <div className="mb-4 sm:hidden">
-              <p className="text-xs text-muted-foreground">Zeiterfassung</p>
-              <p className="text-lg font-semibold">
-                <span className="bg-gradient-to-r from-amber-500 to-rose-500 bg-clip-text text-transparent">
-                  {greeting}
-                </span>
-              </p>
+            {/* On larger screens the sidebar has the logo. */}
+            <div className="mb-4 flex items-center justify-between gap-4 sm:hidden">
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground">Zeiterfassung</p>
+                <p className="text-lg font-semibold break-words">{greeting}</p>
+              </div>
+              <Image
+                src="/lebenshilfe-muenchen-logo_2026.svg"
+                alt="Lebenshilfe München"
+                width={200}
+                height={80}
+                className="h-12 w-auto shrink-0"
+              />
             </div>
             {needsWeek && !ownWeek ? (
               <p

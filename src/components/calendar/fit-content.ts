@@ -11,6 +11,15 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 export const FIT_PART = { "data-fit": "" } as const;
 
 /**
+ * Marks a name, which is cut short with "…" (`truncate`) where the box is
+ * too narrow, and only left out where not even its first letters fit.
+ */
+export const FIT_NAME = { "data-fit": "name" } as const;
+
+/** Narrower than this (px), a shortened name says nothing any more. */
+const MIN_NAME = 24;
+
+/**
  * Hides every FIT_PART of the box that would not fit in it whole, so a
  * small box shows no cut-off text. Checks again on every render and when the
  * box changes size (a narrower window, more boxes side by side).
@@ -34,7 +43,7 @@ export function useHideClipped<T extends HTMLElement>() {
  * Shows the box's parts again, then, in document order, hides each one that
  * reaches past the box's inner right or bottom edge, or whose text is wider
  * than the part itself (a part stretched to the box's width keeps inside it
- * while its text runs over). Parts after a hidden one move up or left and
+ * while its text runs over; a FIT_NAME is shortened instead). Parts after a hidden one move up or left and
  * get their own chance to fit.
  */
 export function hideClipped(box: HTMLElement) {
@@ -48,7 +57,8 @@ export function hideClipped(box: HTMLElement) {
     if (
       r.right > right + 0.5 ||
       r.bottom > bottom + 0.5 ||
-      part.scrollWidth > part.clientWidth
+      (part.scrollWidth > part.clientWidth &&
+        (part.dataset.fit !== "name" || part.clientWidth < MIN_NAME))
     ) {
       part.style.display = "none";
     }

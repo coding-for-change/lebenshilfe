@@ -17,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import { MobileSheet } from "@/components/mobile-sheet";
 import { cn, formatDate } from "@/lib/utils";
 import {
-  minutesInBerlin,
   parseIsoDate,
   todayBerlinUtcMidnight,
   todayIsoBerlin,
@@ -32,40 +31,36 @@ import {
 } from "@/lib/schedule";
 import { DayQuickAddSection } from "./day-quick-add";
 import type { PlaceStart, Placing } from "./placing";
-import { blockBadges, blockMarkWords } from "./plan-block-box";
+import { blockMarkWords } from "./plan-block-box";
 import {
   BlockPanel,
   PersonMissingLines,
   SickOpenLine,
-  UnassignedLine,
   cardKey,
 } from "./block-panel";
 import { BlockSectionRow, type DayContext } from "./block-sections";
 import { useDeleteEntry } from "./use-delete-entry";
 import { formLessons, weeklyBlocksOn } from "../../day-lessons";
 import { holidayTitle } from "@/components/calendar/holiday-title";
-import { buildChildDay, type BlockSection } from "../../child-day";
+import type { BlockSection, ChildDay } from "../../child-day";
 import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
-import { pastUntilFor } from "@/lib/calendar-fill";
+import { overlaps } from "@/lib/calendar-fill";
 import {
   Badge,
-  Badges,
   DayChip,
-  DayNumber,
   FillDeviationLines,
   ENTRY_ONLY_FRAME,
   EntryList,
-  FILL_CLASSES,
-  FillLayer,
+  EntryRemarks,
   GHOST_FRAME,
-  PLAN_FRAME,
   TINT_HEADER,
-  VERTRETUNG_MARK,
 } from "@/components/calendar/plan-boxes";
+import { ADD_BESIDE_DATE } from "@/components/calendar/week-head";
+import { DayStrip } from "@/components/calendar/day-strip";
+import { weekMarks } from "../../week-check";
 import { ScheduleFormSheet } from "./schedule-form-sheet";
 import {
   DAY_LABELS_DE,
-  DAY_SHORT_DE,
   dayMonthLabel,
   germanWeekRangeLabel,
   weekIsoDates,
@@ -78,7 +73,6 @@ import type {
   SerializedAssignmentSource,
   SerializedSchoolHoliday,
   SerializedVertretung,
-  SerializedWorkEvent,
 } from "../../serialize";
 
 type SchoolAssistantOption = { id: string; name: string };
@@ -100,9 +94,8 @@ type Props = {
   assignmentSources: SerializedAssignmentSource[];
   absences: SerializedAbsence[];
   vertretungen: SerializedVertretung[];
-  workEventsByDate: Map<string, SerializedWorkEvent[]>;
-  /** False until the week's entries are loaded: then none counts as missing. */
-  entriesKnown: boolean;
+  /** The days Mo … So as the calendar draws them. */
+  days: ChildDay[];
   /** Schulbegleiter reported sick per date. */
   sickByDate: Map<string, Set<string>>;
   holidays: SerializedSchoolHoliday[];
@@ -137,8 +130,7 @@ export function CalendarMobileView({
   assignmentSources,
   absences,
   vertretungen,
-  workEventsByDate,
-  entriesKnown,
+  days,
   sickByDate,
   holidays,
   schoolAssistantOptions,
@@ -200,26 +192,7 @@ export function CalendarMobileView({
     return map;
   }, [vertretungen, weekDates]);
 
-  const dayDots = useMemo(() => {
-    const out: string[][] = [];
-    for (let wd = 0; wd < 7; wd++) {
-      const iso = weekDates[wd];
-      const dots: string[] = [];
-      if (dayPlans[wd].blocks.length) dots.push("bg-sky-500");
-      if (assignmentsByWeekday.get(wd)?.length) dots.push("bg-primary");
-      // The legend's colour of a Vertretung (decided 2026-12-24).
-      if (vertretungenByDate.get(iso)?.length) dots.push("bg-orange-500");
-      if (absencesByWeekday.get(wd)) dots.push("bg-pink-500");
-      out.push(dots);
-    }
-    return out;
-  }, [
-    weekDates,
-    dayPlans,
-    assignmentsByWeekday,
-    vertretungenByDate,
-    absencesByWeekday,
-  ]);
+  const marks = useMemo(() => weekMarks(days), [days]);
 
   const { ask, dialog: confirmDialog } = useConfirm();
   const selectedIso = weekDates[selectedWeekday];
@@ -279,24 +252,7 @@ export function CalendarMobileView({
       (h) => selectedIso >= h.startDate && selectedIso <= h.endDate,
     ) ?? null;
   const weeklyAssignments = weeklyAssignmentsOn(assignmentSources, selectedIso);
-  const childDay = buildChildDay({
-    blocks: dayPlan.blocks,
-    weeklyBlocks:
-      dayPlan.source === "day"
-        ? weeklyBlocksOn(schedulePlans, selectedIso)
-        : null,
-    hasPlan: hasStundenplan(dayPlan),
-    assignments: dayAssignments,
-    weeklyAssignments,
-    vertretungen: dayVertretungen,
-    entries: workEventsByDate.get(selectedIso) ?? [],
-    sickUserIds: sickByDate.get(selectedIso) ?? new Set(),
-    absent: dayAbsence !== null,
-    holiday: dayHolidayEntry !== null,
-    pastUntil: entriesKnown
-      ? pastUntilFor(selectedIso, todayIso, minutesInBerlin())
-      : 0,
-  });
+  const childDay = days[selectedWeekday];
   const planBoxById = new Map(childDay.planBoxes.map((p) => [p.block.id, p]));
   const lessons = formLessons(schedulePlans, dayPlan);
   const context: DayContext = {
@@ -361,67 +317,31 @@ export function CalendarMobileView({
         </Button>
       </div>
 
-      {/* Week strip */}
-      <div
+      <DayStrip
+        days={weekDates.map((isoDate, wd) => ({
+          isoDate,
+          mark: marks[wd],
+          tint: days[wd].tint,
+        }))}
+        selected={selectedWeekday}
+        today={todayIso}
         inert={still}
-        className={cn("grid grid-cols-7 gap-1", still && "opacity-40")}
-      >
-        {DAY_SHORT_DE.map((label, wd) => {
-          const iso = weekDates[wd];
-          const isSelected = wd === selectedWeekday;
-          const isToday = iso === todayIso;
-          return (
-            <button
-              key={label}
-              type="button"
-              onClick={() => setSelectedWeekday(wd)}
-              aria-pressed={isSelected}
-              className={cn(
-                "flex min-h-[3.25rem] flex-col items-center gap-1 rounded-lg border py-1.5 text-xs transition-colors",
-                isSelected
-                  ? "border-primary bg-primary/10"
-                  : "border-transparent hover:bg-accent",
-                isToday && !isSelected && "text-primary",
-              )}
-            >
-              <span className="uppercase text-muted-foreground">{label}</span>
-              <DayNumber
-                isoDate={iso}
-                today={isToday}
-              />
-              <span className="flex h-1.5 items-center gap-0.5">
-                {dayDots[wd].map((c, i) => (
-                  <span
-                    key={i}
-                    className={cn("size-1.5 rounded-full", c)}
-                  />
-                ))}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+        onSelect={setSelectedWeekday}
+      />
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold">
+      {/* The day: "+" beside its date; below, a sick day and what has no place
+          in a block. No "+" in the holidays: nothing is planned then. */}
+      <div className="relative flex flex-col gap-2">
+        <span className="flex min-h-9 items-center text-base font-semibold">
           {DAY_LABELS_DE[selectedWeekday]}, {dayMonthLabel(selectedIso)}
         </span>
         {dayHolidayEntry ? (
           <DayChip
             kind="holiday"
             title={holidayTitle(dayHolidayEntry)}
-            className="w-auto"
+            className="w-auto self-start"
           />
-        ) : null}
-      </div>
-
-      {/* The day: sick day, what has no place in a block, and "+". None in
-          the holidays: nothing is planned then. */}
-      {dayHolidayEntry ? null : (
-        <section className="rounded-lg border p-3">
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Ganztägig
-          </h4>
+        ) : (
           <DayQuickAddSection
             isoDate={selectedIso}
             childId={childId}
@@ -441,12 +361,13 @@ export function CalendarMobileView({
             placing={placing}
             onOpenWeeklyPlan={onOpenWeeklyPlan}
             onChanged={onChanged}
+            addClassName={ADD_BESIDE_DATE}
           />
-        </section>
-      )}
+        )}
+      </div>
 
-      {/* Why nothing is planned / Vertretung: tinted like the desktop column. */}
-      {childDay.tint ? (
+      {/* Why nothing is planned, tinted like the desktop column. */}
+      {childDay.tint === "sick" || childDay.tint === "holiday" ? (
         <p
           className={cn(
             "rounded-lg px-3 py-2 text-sm",
@@ -455,18 +376,14 @@ export function CalendarMobileView({
         >
           {childDay.tint === "sick"
             ? "Kind krank – kein Einsatz geplant, Stundenplan nicht änderbar."
-            : childDay.tint === "holiday"
-              ? `${dayHolidayEntry?.name ?? "Ferien"} – kein Einsatz geplant, Stundenplan nicht änderbar.`
-              : "Vertretung an diesem Tag."}
+            : `${dayHolidayEntry?.name ?? "Ferien"} – kein Einsatz geplant, Stundenplan nicht änderbar.`}
         </p>
       ) : null}
 
       {/* Stundenplan of this date: fill = Zuweisung / Eintrag. */}
       <section className="rounded-lg border p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Stundenplan
-          </h4>
+          <h4 className="text-sm font-semibold">Stundenplan</h4>
           <Button
             size="sm"
             variant="outline"
@@ -491,7 +408,7 @@ export function CalendarMobileView({
               <li
                 key={g.key}
                 className={cn(
-                  "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
+                  "flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
                   GHOST_FRAME,
                 )}
               >
@@ -528,7 +445,7 @@ export function CalendarMobileView({
             ))}
           </ul>
         ) : dayPlan.source === "day" ? (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-xs text-sky-900 dark:text-sky-200">
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-cal-plan/30 bg-cal-plan-soft px-2 py-1 text-xs text-cal-plan">
             <span>Nur für diesen Tag geändert.</span>
             <button
               type="button"
@@ -553,22 +470,9 @@ export function CalendarMobileView({
                   key={s.id}
                   className={cn(
                     "flex gap-2 rounded-md border p-2",
-                    box ? PLAN_FRAME : "border-border text-muted-foreground",
-                    box?.coverers.some((c) => c.vertretung) && VERTRETUNG_MARK,
+                    !box && "text-muted-foreground",
                   )}
                 >
-                  <span
-                    aria-hidden
-                    className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
-                  >
-                    {box ? (
-                      <FillLayer
-                        start={box.start}
-                        end={box.end}
-                        fills={box.fills}
-                      />
-                    ) : null}
-                  </span>
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <button
                       type="button"
@@ -585,11 +489,9 @@ export function CalendarMobileView({
                       }
                       className="flex items-center justify-between gap-2 text-left active:brightness-95"
                     >
-                      <span className="flex items-center gap-1.5">
-                        <span className="font-medium tabular-nums">
-                          {s.startTime}–{s.endTime}
-                        </span>
-                        {box ? <Badges kinds={blockBadges(box)} /> : null}
+                      {/* What is off stands once, below (its label says it). */}
+                      <span className="font-medium tabular-nums">
+                        {s.startTime}–{s.endTime}
                       </span>
                       {box ? (
                         <ChevronRight className="size-4 text-muted-foreground" />
@@ -621,8 +523,17 @@ export function CalendarMobileView({
                     )}
                     {box ? <FillDeviationLines fills={box.fills} /> : null}
                     {box ? <PersonMissingLines people={box.people} /> : null}
-                    {box ? <UnassignedLine spans={box.unassigned} /> : null}
                     {box ? <SickOpenLine spans={box.sickOpen} /> : null}
+                    {box ? (
+                      <EntryRemarks
+                        entries={childDay.entries.filter((e) =>
+                          overlaps(e, {
+                            start: box.block.startTime,
+                            end: box.block.endTime,
+                          }),
+                        )}
+                      />
+                    ) : null}
                     {box ? (
                       <EntryList
                         entries={box.entries}
@@ -637,16 +548,10 @@ export function CalendarMobileView({
         )}
       </section>
 
-      {/* Recorded time outside the Stundenplan: Überstunden, violet. */}
+      {/* Recorded time outside the Stundenplan: Überstunden, amber. */}
       {childDay.extraBoxes.length > 0 ? (
-        <section
-          className={cn(
-            "rounded-lg p-3",
-            FILL_CLASSES.entryOnly,
-            ENTRY_ONLY_FRAME,
-          )}
-        >
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-violet-800 dark:text-violet-200">
+        <section className={cn("rounded-lg p-3", ENTRY_ONLY_FRAME)}>
+          <h4 className="mb-2 text-xs font-semibold text-cal-check-text">
             Einträge ohne Stundenplan (Überstunden, +)
           </h4>
           <ul className="flex flex-col gap-2">
@@ -659,6 +564,7 @@ export function CalendarMobileView({
                     labelled
                   />
                 </div>
+                <EntryRemarks entries={x.entries} />
                 <EntryList
                   entries={x.entries}
                   onDelete={deleteEntry}

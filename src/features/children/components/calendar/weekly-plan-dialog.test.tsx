@@ -185,6 +185,27 @@ describe("WeeklyPlanDialog", () => {
     );
   });
 
+  it("keeps the other weekdays' lessons when the date is before the child's first Stundenplan", async () => {
+    const { user } = renderDialog(FEBRUARY);
+    // The window shows February's lessons. The server writes all weekdays
+    // here, so what it isn't sent would be emptied.
+    fireEvent.change(screen.getByLabelText("Montag Beginn"), {
+      target: { value: "08:30" },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+
+    expect(actions.saveWeeklyPlanAction).toHaveBeenCalledWith({
+      childId: "child-1",
+      validFrom: "2026-12-01",
+      weekdays: [0, 1, 2, 3, 4, 5, 6],
+      blocks: [
+        { weekday: 0, startTime: "08:30", endTime: "11:00" },
+        { weekday: 5, startTime: "09:00", endTime: "10:00" },
+      ],
+    });
+  });
+
   it("stays open and unsaved when the admin doesn't want to empty a Vertretung", async () => {
     actions.saveWeeklyPlanAction.mockResolvedValue({
       ok: true,

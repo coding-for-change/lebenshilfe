@@ -76,6 +76,7 @@ export function SchoolAssistantDetailSheet({
     <>
       <DetailSheet
         open={open}
+        wide={activeTab === "calendar"}
         onOpenChange={(next) => {
           if (!next) requestClose();
         }}
@@ -135,7 +136,8 @@ export function SchoolAssistantDetailSheet({
             }
             className="flex flex-1 flex-col gap-3 overflow-hidden"
           >
-            <TabsList className="grid w-full grid-cols-3">
+            {/* Equal tabs, but none narrower than its word (phone). */}
+            <TabsList className="w-full">
               <TabsTrigger value="general">Allgemeines</TabsTrigger>
               <TabsTrigger value="calendar">Kalender</TabsTrigger>
               <TabsTrigger value="sick-days">Krankheitstage</TabsTrigger>

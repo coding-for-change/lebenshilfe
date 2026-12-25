@@ -111,6 +111,26 @@ export type CalendarEvent = {
   eventKind?: EventKind;
 };
 
+/**
+ * "21.–27. Dezember 2026", "28. Dezember 2026 – 3. Januar 2027": the title
+ * of the week that starts on Monday `weekStart`.
+ */
+export function weekTitle(weekStart: Date): string {
+  const end = addDays(weekStart, 6);
+  const part = (date: Date, options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("de-DE", { ...options, timeZone: "UTC" }).format(
+      date,
+    );
+  const last = part(end, { day: "numeric", month: "long", year: "numeric" });
+  if (weekStart.getUTCFullYear() !== end.getUTCFullYear()) {
+    return `${part(weekStart, { day: "numeric", month: "long", year: "numeric" })} – ${last}`;
+  }
+  if (weekStart.getUTCMonth() !== end.getUTCMonth()) {
+    return `${part(weekStart, { day: "numeric", month: "long" })} – ${last}`;
+  }
+  return `${weekStart.getUTCDate()}.–${last}`;
+}
+
 /** "26.10. – 01.11." for the week that starts on Monday 2026-10-26. */
 export function germanWeekRangeLabel(weekStart: Date) {
   const end = addDays(weekStart, 6);

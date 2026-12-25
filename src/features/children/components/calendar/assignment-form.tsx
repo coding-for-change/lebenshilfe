@@ -542,7 +542,7 @@ export function AssignmentEditor({
         />
       ) : null}
       {replacedEntries.length > 0 ? (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
+        <p className="rounded-md border border-cal-check/30 bg-cal-check-soft px-2 py-1 text-xs text-cal-check-text">
           {replacing!.name} hat an diesem Tag schon{" "}
           {replacedEntries.map((e) => `${e.start}–${e.end}`).join(", ")}{" "}
           erfasst.{" "}
@@ -562,14 +562,14 @@ export function AssignmentEditor({
         <p className="text-xs text-muted-foreground">{PAST_START_HINT}</p>
       ) : null}
       {scope === "from" && laterVersions.length > 0 ? (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
+        <p className="rounded-md border border-cal-check/30 bg-cal-check-soft px-2 py-1 text-xs text-cal-check-text">
           Ersetzt die bereits geplante Zuweisung ab{" "}
           {laterVersions.map((d) => formatDate(parseIsoDate(d))).join(", ")}.
         </p>
       ) : null}
 
       {scope === "from" && differs ? (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
+        <p className="rounded-md border border-cal-check/30 bg-cal-check-soft px-2 py-1 text-xs text-cal-check-text">
           Dieser Tag weicht von der wöchentlichen Zuweisung ab. Mit „
           {editing ? "Speichern" : "Anlegen"}“ gilt jeden {weekday}:{" "}
           {timesLabel(windows)}.
@@ -633,8 +633,9 @@ export function AssignmentEditor({
         {editing ? (
           <Button
             type="button"
-            variant="destructive"
+            variant="ghost"
             size="sm"
+            className="text-destructive hover:text-destructive"
             onClick={() => save(kept, "Zuweisung entfernt.")}
             disabled={busy}
           >

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  deviations,
   entryOnlyRanges,
   fillPlanBlock,
   missingEntrySpans,
@@ -167,7 +166,7 @@ describe("intersectSpans, unionSpans and subtractSpans", () => {
   });
 });
 
-describe("entryOnlyRanges and deviations", () => {
+describe("entryOnlyRanges", () => {
   const planned = [span("10:00", "12:00")];
 
   it("finds recorded time outside the Stundenplan as connected ranges", () => {
@@ -182,20 +181,6 @@ describe("entryOnlyRanges and deviations", () => {
 
   it("finds nothing when everything recorded was planned", () => {
     expect(entryOnlyRanges(planned, [span("10:00", "12:00")])).toEqual([]);
-  });
-
-  it("splits a day into Minus- and Überstunden", () => {
-    // Planned 10–13, worked 11–14: 10–11 missing, 13–14 extra.
-    expect(
-      deviations([span("10:00", "13:00")], [span("11:00", "14:00")]),
-    ).toEqual({
-      minus: [span("10:00", "11:00")],
-      over: [span("13:00", "14:00")],
-    });
-  });
-
-  it("counts no Minusstunden without any entry (nothing recorded yet)", () => {
-    expect(deviations(planned, [])).toEqual({ minus: [], over: [] });
   });
 });
 

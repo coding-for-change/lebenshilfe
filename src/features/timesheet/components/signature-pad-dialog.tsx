@@ -111,9 +111,7 @@ export function SignaturePadDialog({
             {subtitle ?? `Unterschrift von ${signerLabel} erfassen.`}
           </DialogDescription>
         </DialogHeader>
-        <p className="text-xs uppercase tracking-wider text-muted-foreground">
-          {signerLabel}
-        </p>
+        <p className="text-xs text-muted-foreground">{signerLabel}</p>
 
         <div className="relative rounded-xl border-2 border-dashed border-border bg-white">
           {/* A drawing surface has no accessible role or name; the

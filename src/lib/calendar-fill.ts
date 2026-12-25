@@ -205,15 +205,5 @@ export function entryOnlyRanges(planned: Span[], entries: Span[]): Span[] {
   return spans(subtract(union(entries.map(iv)), union(planned.map(iv))));
 }
 
-/** Minus- (planned, not recorded) and Überstunden (recorded, not planned). */
-export function deviations(planned: Span[], entries: Span[]) {
-  const p = union(planned.map(iv));
-  const e = union(entries.map(iv));
-  return {
-    minus: entries.length > 0 ? spans(subtract(p, e)) : [],
-    over: spans(subtract(e, p)),
-  };
-}
-
 export const spanMinutes = (list: Span[]): number =>
   list.reduce((sum, s) => sum + toMin(s.end) - toMin(s.start), 0);

@@ -330,14 +330,16 @@ describe("SchoolAssistantCalendar", () => {
   it("loads the week of today in Berlin, and the weeks before and after", async () => {
     const { user } = renderCalendar();
 
-    expect(await screen.findByText("16.11. – 22.11.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("16.–22. November 2026"),
+    ).toBeInTheDocument();
     expect(actions.getSchoolAssistantWeekAction).toHaveBeenLastCalledWith(
       "sb-1",
       MONDAY,
     );
 
     await user.click(screen.getByRole("button", { name: "Nächste Woche" }));
-    expect(screen.getByText("23.11. – 29.11.")).toBeInTheDocument();
+    expect(screen.getByText("23.–29. November 2026")).toBeInTheDocument();
     await waitFor(() =>
       expect(actions.getSchoolAssistantWeekAction).toHaveBeenLastCalledWith(
         "sb-1",
@@ -355,7 +357,7 @@ describe("SchoolAssistantCalendar", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Heute" }));
-    expect(screen.getByText("16.11. – 22.11.")).toBeInTheDocument();
+    expect(screen.getByText("16.–22. November 2026")).toBeInTheDocument();
   });
 
   it("shows each Einsatz with its child and school, the reasons in the day heads, and plus and minus hours only in the week's total", async () => {
@@ -380,9 +382,37 @@ describe("SchoolAssistantCalendar", () => {
     ).toHaveTextContent("Lena Fischer");
     // Over: Monday 0:30, Thursday 1:00. Neither block nor day head says so.
     expect(screen.getByText("Diese Woche:").parentElement).toHaveTextContent(
-      "+1:30",
+      "Überstunden 1:30 h",
     );
     expect(desktop.queryByText(/^[+−]\d/)).not.toBeInTheDocument();
+  });
+
+  it("puts the marks under the time where two children are side by side, and beside the name where there is no room", async () => {
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => {
+        const week = weekOf(weekStart);
+        week.children[1].days = [
+          day("2026-11-16", "09:00", "11:00"),
+          day("2026-11-17", "09:00", "09:45"),
+        ];
+        week.children[0].absenceDates = [];
+        return { ok: true, data: week };
+      },
+    );
+    const { container } = renderCalendar();
+    const { desktop } = await views(container);
+    const parts = (time: string) => {
+      const button = desktop.getByText(time).closest("button")!;
+      const name = within(button).getByText("Tom Berg").parentElement!;
+      const mark = button.querySelector('[data-badge="minus"]')!;
+      expect(mark).not.toBeNull();
+      return { name, mark };
+    };
+
+    const long = parts("09:00–11:00");
+    expect(long.name).not.toContainElement(long.mark as HTMLElement);
+    const short = parts("09:00–09:45");
+    expect(short.name).toContainElement(short.mark as HTMLElement);
   });
 
   // Decided 2026-12-25: a Schulbegleiter can have several children at once, so
@@ -408,14 +438,15 @@ describe("SchoolAssistantCalendar", () => {
         };
       },
     );
-    const { container } = renderCalendar();
+    const { user, container } = renderCalendar();
     await screen.findAllByText("Lena Fischer: vertreten");
 
     expect(container.querySelector('[title^="Stundenplan "]')).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Legende" }));
     const legend = [...container.querySelectorAll("[data-legend-item]")].map(
       (i) => i.textContent,
     );
-    expect(legend).toContain("offen");
+    expect(legend).toContain("geplant");
     expect(legend.join()).not.toContain("ohne Zuweisung");
   });
 
@@ -508,16 +539,18 @@ describe("SchoolAssistantCalendar", () => {
 
     // Geplant 4:00 (Wednesday), Erfasst 1:30 + 4:00, all of Monday "+".
     const totals = screen.getByText("Diese Woche:").parentElement!;
-    expect(totals).toHaveTextContent("Geplant 4:00 h· Erfasst 5:30 h· +1:30");
+    expect(totals).toHaveTextContent(
+      "Geplant 4:00 h· Erfasst 5:30 h· Überstunden 1:30 h",
+    );
     expect(totals).not.toHaveTextContent("−");
 
     const monday = desktop.getByRole("button", {
       name: "Zuweisung Lena Fischer 08:00–12:00, Überstunden, Schulbegleiter krank",
     });
-    expect(monday.querySelector(".bg-violet-500\\/35")).not.toBeNull();
+    expect(monday.querySelector(".bg-cal-check")).not.toBeNull();
     expect(
-      [...monday.querySelectorAll("[data-badge]")].map((b) =>
-        b.getAttribute("data-badge"),
+      [...monday.querySelectorAll("[data-note]")].map((n) =>
+        n.getAttribute("data-note"),
       ),
     ).toEqual(["plus", "sbSick"]);
     // The phone lists the block with its details.
@@ -530,6 +563,86 @@ describe("SchoolAssistantCalendar", () => {
       "Überstunden (+): 08:00–09:30 Uhr (1:30 h)",
     );
     expect(details.queryByText(/Minusstunden/)).toBeNull();
+  });
+
+  it("says in a block's details what the rail shows: Überstunden and Minusstunden with their times", async () => {
+    const recorded = (
+      id: string,
+      childId: string,
+      date: string,
+      startTime: string,
+      endTime: string,
+      indirect = false,
+    ) => ({
+      id,
+      childId,
+      date,
+      startTime,
+      endTime,
+      signed: true,
+      indirect,
+      note: null,
+    });
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => {
+        const week = weekOf(weekStart);
+        const [lena, tom] = week.children;
+        return {
+          ok: true,
+          data: {
+            ...week,
+            children: [
+              {
+                ...lena,
+                absenceDates: [],
+                days: [
+                  {
+                    ...day(MONDAY, "08:00", "10:00"),
+                    planned: [
+                      { start: "08:00", end: "10:00", vertretung: false },
+                      { start: "10:00", end: "12:00", vertretung: false },
+                    ],
+                  },
+                  day("2026-11-17", "08:00", "12:00"),
+                ],
+              },
+              tom,
+            ],
+            entries: [
+              // One entry over two blocks in a row, and half an hour more.
+              recorded("long", "lena", MONDAY, "08:00", "12:30"),
+              recorded("late", "tom", MONDAY, "14:00", "15:00", true),
+            ],
+          },
+        };
+      },
+    );
+    const { user, container } = renderCalendar();
+    const { desktop } = await views(container);
+    const details = async (name: string) => {
+      await user.click(desktop.getByRole("button", { name }));
+      const text = (await screen.findByRole("dialog")).textContent;
+      await user.keyboard("{Escape}");
+      return text;
+    };
+
+    expect(await details("Zuweisung Lena Fischer 08:00–10:00")).not.toMatch(
+      /Überstunden|Minusstunden/,
+    );
+    expect(
+      await details("Zuweisung Lena Fischer 10:00–12:30, Überstunden"),
+    ).toContain("Überstunden (+): 12:00–12:30 Uhr (0:30 h)");
+    // No entry at all.
+    expect(
+      await details("Zuweisung Lena Fischer 08:00–12:00, Minusstunden"),
+    ).toContain("Minusstunden (−): 08:00–12:00 Uhr (4:00 h)");
+    // A box of its own.
+    const own = await details(
+      "Indirekte Leistung 14:00–15:00, Tom Berg, Überstunden",
+    );
+    expect(own).toContain("Tom Berg");
+    expect(own).toContain("Überstunden (+): 14:00–15:00 Uhr (1:00 h)");
+    expect(own).toContain("Kalender des Kindes öffnen");
   });
 
   it("greys out the Einsätze of the Schulbegleiter's sick day only, on the desktop and on the phone", async () => {
@@ -546,17 +659,17 @@ describe("SchoolAssistantCalendar", () => {
       name: "Vertretung Tom Berg 09:00–13:00, Schulbegleiter krank",
     });
     expect(wednesday).toHaveClass("text-muted-foreground");
-    expect(wednesday.querySelector(".bg-stone-400\\/50")).not.toBeNull();
+    expect(wednesday.querySelector(".bg-stone-300")).not.toBeNull();
     const monday = desktop.getByRole("button", {
       name: "Zuweisung Lena Fischer 08:00–12:30, Überstunden",
     });
     expect(monday).not.toHaveClass("text-muted-foreground");
-    expect(monday.querySelector(".bg-stone-400\\/50")).toBeNull();
+    expect(monday.querySelector(".bg-stone-300")).toBeNull();
 
     // Wednesday is the day the phone opens on.
     expect(mobile.getByRole("listitem")).toHaveClass("text-muted-foreground");
     expect(
-      mobile.getByRole("listitem").querySelector(".bg-stone-400\\/50"),
+      mobile.getByRole("listitem").querySelector(".bg-stone-300"),
     ).not.toBeNull();
   });
 
@@ -571,9 +684,8 @@ describe("SchoolAssistantCalendar", () => {
     );
 
     const dialog = within(await screen.findByRole("dialog"));
-    expect(
-      await dialog.findByText("Zuweisung bearbeiten · Lena Fischer"),
-    ).toBeInTheDocument();
+    // First what is there, then the form (decided 2026-12-25).
+    expect(dialog.queryByText(/^Zuweisung bearbeiten/)).toBeNull();
     // The block's overview on top, as in the child's calendar (decided by
     // the developer 2026-12-24): the child, the plan and what is off.
     expect(dialog.getByText("Geplant:").parentElement).toHaveTextContent(
@@ -587,6 +699,11 @@ describe("SchoolAssistantCalendar", () => {
     expect(
       dialog.getByRole("link", { name: /Kalender des Kindes öffnen/ }),
     ).toHaveAttribute("href", "/admin/children?childId=lena&tab=calendar");
+
+    await user.click(dialog.getByRole("button", { name: "Bearbeiten" }));
+    expect(
+      await dialog.findByText("Zuweisung bearbeiten · Lena Fischer"),
+    ).toBeInTheDocument();
   });
 
   describe("deleting an entry", () => {
@@ -876,7 +993,7 @@ describe("SchoolAssistantCalendar", () => {
     expect(mobile.getByRole("button", { pressed: true })).toHaveTextContent(
       "Mi18",
     );
-    expect(mobile.getByText("Mittwoch")).toBeInTheDocument();
+    expect(mobile.getByText("Mittwoch, 18.11.")).toBeInTheDocument();
     expect(
       mobile.getByText(/Keine Schule hinterlegt · Vertretung/),
     ).toBeInTheDocument();
@@ -1376,6 +1493,9 @@ describe("SchoolAssistantCalendar", () => {
       const { desktop } = await views(container);
 
       await user.click(desktop.getByText("08:00–12:30"));
+      await user.click(
+        await screen.findByRole("button", { name: "Bearbeiten" }),
+      );
       await screen.findByText("Zuweisung bearbeiten · Lena Fischer");
       await user.click(screen.getByRole("radio", { name: /Ab diesem Datum/ }));
       await user.click(screen.getByRole("button", { name: "Entfernen" }));
@@ -1409,6 +1529,9 @@ describe("SchoolAssistantCalendar", () => {
       const { desktop } = await views(container);
 
       await user.click(desktop.getByText("08:00–12:30"));
+      await user.click(
+        await screen.findByRole("button", { name: "Bearbeiten" }),
+      );
       await screen.findByText("Zuweisung bearbeiten · Lena Fischer");
       expect(screen.getByDisplayValue("08:00")).toBeInTheDocument();
       expect(screen.getByDisplayValue("12:00")).toBeInTheDocument();
@@ -1439,9 +1562,7 @@ describe("SchoolAssistantCalendar", () => {
       const { mobile } = await views(container);
 
       await user.click(mobile.getByRole("button", { name: /^Mo/ }));
-      await user.click(
-        mobile.getByRole("button", { name: "Zuweisung bearbeiten" }),
-      );
+      await user.click(mobile.getByRole("button", { name: "Bearbeiten" }));
       await mobile.findByText("Zuweisung bearbeiten · Lena Fischer");
       await user.click(mobile.getByRole("button", { name: /^Di/ }));
 
@@ -1449,7 +1570,7 @@ describe("SchoolAssistantCalendar", () => {
         mobile.queryByText("Zuweisung bearbeiten · Lena Fischer"),
       ).toBeNull();
       expect(
-        mobile.getByRole("button", { name: "Zuweisung bearbeiten" }),
+        mobile.getByRole("button", { name: "Bearbeiten" }),
       ).toBeInTheDocument();
     });
 
@@ -1472,6 +1593,9 @@ describe("SchoolAssistantCalendar", () => {
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
       await user.click(desktop.getByText("08:00–12:30"));
+      await user.click(
+        await screen.findByRole("button", { name: "Bearbeiten" }),
+      );
       expect(
         await screen.findByText(/wurde inzwischen geändert/),
       ).toBeInTheDocument();

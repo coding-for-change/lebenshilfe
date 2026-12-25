@@ -8,7 +8,12 @@ import {
   PopoverContent,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { toMin, type Fill, type Span } from "@/lib/calendar-fill";
+import {
+  formatMinutes,
+  toMin,
+  type Fill,
+  type Span,
+} from "@/lib/calendar-fill";
 import {
   timeToHours,
   type PositionedEvent,
@@ -18,10 +23,11 @@ import {
   useHourRange,
 } from "@/components/calendar/visible-hours";
 import {
+  BLOCK_TEXT,
+  ENTRY_ONLY_FRAME,
   FillLayer,
+  Notes,
   GHOST_FRAME,
-  PLAN_FRAME,
-  VERTRETUNG_MARK,
   badgeWords,
   slotStyle,
   type BadgeKind,
@@ -30,18 +36,8 @@ import {
 import { BlockPanel, cardKey } from "./block-panel";
 import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
 import { useBlockDrag } from "./use-block-drag";
-import {
-  BlockSectionButton,
-  sectionBadges,
-  type DayContext,
-} from "./block-sections";
+import { BlockSectionButton, type DayContext } from "./block-sections";
 import type { BlockPerson, BlockSection, ScheduleGhost } from "../../child-day";
-
-/** Height of the block's time on top of its frame, in px. */
-const HEADER = 15;
-
-/** Width of a mark with its gap, in px (see Badge). */
-const MARK_WIDTH = 18;
 
 /**
  * What a block's label names (decided by the developer 2026-12-24: one
@@ -61,6 +57,7 @@ export function blockBadges(box: Marked): BadgeKind[] {
   if (box.fills.some((f) => f.kind === "entryOnly")) kinds.push("plus");
   if (box.unassigned.length > 0) kinds.push("unassigned");
   if (box.sickOpen.length > 0) kinds.push("sbSick");
+  if (box.sections.some((s) => s.sickEntryOf)) kinds.push("sickEntry");
   return kinds;
 }
 
@@ -79,13 +76,12 @@ export const blockLabel = (span: Span, box: Marked) =>
   `Stundenplan ${span.start}–${span.end}${blockMarkWords(box)}`;
 
 /**
- * A Stundenplan block of the child calendar: the frame, filled by Zuweisung
- * and entries, with one section per Zuweisung, Vertretung or time without
- * Zuweisung inside (decided 2026-12-24; see BlockSectionButton), each with
- * its marks in the corner. A click anywhere on it opens one panel, the
+ * A Stundenplan block of the child calendar: one section per Zuweisung,
+ * Vertretung or time without Zuweisung (decided 2026-12-24; see
+ * BlockSectionButton), each with its own rail and marks. A click anywhere on it opens one panel, the
  * block's (BlockPanel, decided by the developer 2026-12-24); the section
  * clicked only decides which person's card is open. The handle ⋮⋮ in its
- * header moves the block on this date only: by dragging, or with Enter,
+ * corner moves the block on this date only: by dragging, or with Enter,
  * which opens its times.
  */
 export function PlanBlockBox({
@@ -101,12 +97,13 @@ export function PlanBlockBox({
   sickOpen,
   dayChanged,
   onResetDay,
-  vertretung,
   entries,
   context,
   onMove,
   onEditSchedule,
   onDelete,
+  onOpenPanel,
+  selected = false,
 }: {
   ev: PositionedEvent;
   /** Box range (may include joined Überstunden). */
@@ -128,7 +125,6 @@ export function PlanBlockBox({
   dayChanged: boolean;
   /** Back to the weekly Stundenplan for this date. */
   onResetDay: () => void;
-  vertretung: boolean;
   entries: (EntryLike & { userId?: string; userName: string })[];
   /** What the sections' forms need. */
   context: DayContext;
@@ -136,6 +132,14 @@ export function PlanBlockBox({
   /** The block's times in a form ("Stundenplan bearbeiten"). */
   onEditSchedule: () => void;
   onDelete: () => void;
+  /**
+   * The panel opens in the details column (DetailsColumn) instead of at the
+   * block, with the card to open first. While placing, the card still opens
+   * at the section tapped.
+   */
+  onOpenPanel?: (focus: string | null) => void;
+  /** Its panel is open in the details column. */
+  selected?: boolean;
 }) {
   // The panel, with the card opened first (see cardKey); while placing, the
   // section tapped.
@@ -162,28 +166,19 @@ export function PlanBlockBox({
       justDragged.current = dragged;
     },
   );
-  const headerRef = useHideClipped<HTMLButtonElement>();
-  // The time on top stays clear of the marks in the top-right corner of
-  // what starts with the box: Überstunden joined before the block, or the
-  // block's leftmost section.
-  const topMarks = fills.some(
-    (f) => f.kind === "entryOnly" && f.start === start,
-  )
-    ? { marks: 1, lanes: 1 }
-    : (() => {
-        const first = sections.find((s) => s.start === start && s.lane === 0);
-        return first
-          ? { marks: sectionBadges(first, fills).length, lanes: first.lanes }
-          : { marks: 0, lanes: 1 };
-      })();
   const label = blockLabel(
     { start, end },
     { fills, sections, unassigned, sickOpen },
   );
 
   function openPanel(section: BlockSection | null) {
+    const focus = section ? cardKey(section) : null;
+    if (onOpenPanel && !placingHere) {
+      onOpenPanel(focus);
+      return;
+    }
     setPanel({
-      focus: section ? cardKey(section) : null,
+      focus,
       section: placingHere ? section : null,
     });
   }
@@ -209,10 +204,8 @@ export function PlanBlockBox({
         <div
           data-plan-block=""
           className={cn(
-            "absolute z-10 overflow-hidden rounded bg-background text-[11px] leading-tight",
-            PLAN_FRAME,
-            vertretung && VERTRETUNG_MARK,
-            dragOffset !== null && "ring-2 ring-primary",
+            "group/block absolute z-10 rounded bg-background",
+            (dragOffset !== null || selected) && "ring-2 ring-primary",
           )}
           style={slotStyle(ev, range, dragOffset)}
           onPointerDown={(e) => e.stopPropagation()}
@@ -222,83 +215,70 @@ export function PlanBlockBox({
             if (!placingHere) openPanel(null);
           }}
         >
-          <FillLayer
-            start={start}
-            end={end}
-            fills={fills}
-            overBadge
+          {/* Behind the sections, and before them for the keyboard: the
+              whole block, with every card collapsed. */}
+          <button
+            type="button"
+            className="absolute inset-0 rounded focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            disabled={placingHere}
+            aria-label={label}
+            title={label}
+            onClick={(e) => {
+              e.stopPropagation();
+              openPanel(null);
+            }}
           />
+          {fills
+            .filter((f) => f.kind === "entryOnly")
+            .map((f) => (
+              <OverPart
+                key={f.start}
+                fill={f}
+                boxStart={start}
+                boxEnd={end}
+              />
+            ))}
           {sections.map((section) => (
             <BlockSectionButton
               key={section.key}
               section={section}
               boxStart={start}
               boxEnd={end}
-              headerSpace={HEADER}
               fills={fills}
               context={context}
               onPick={openPanel}
             />
           ))}
-          <div
-            className="absolute top-0 left-0 z-20 flex items-center"
-            style={{
-              height: HEADER,
-              width:
-                topMarks.marks > 0
-                  ? `calc(${100 / topMarks.lanes}% - ${topMarks.marks * MARK_WIDTH + 2}px)`
-                  : "100%",
+          <button
+            type="button"
+            // Named after what Enter does: the times, where the block also
+            // moves from the keyboard (WCAG 2.1.1) and without dragging
+            // (2.5.7).
+            aria-label={`Block ${blockStart}–${blockEnd}: Zeiten ändern (Ziehen verschiebt)`}
+            title="Ziehen zum Verschieben, Enter für die Zeiten"
+            // While placing, only the sections can be tapped.
+            disabled={placingHere}
+            // Shown while the pointer is on the block or the focus on the
+            // handle; always on a touch screen, which has no pointer.
+            className={cn(
+              "absolute top-0.5 right-0.5 z-20 grid h-5 w-4 cursor-grab place-items-center rounded-sm bg-background/90 text-muted-foreground opacity-0 group-hover/block:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:hidden pointer-coarse:opacity-100",
+              dragOffset !== null && "cursor-grabbing opacity-100",
+            )}
+            onPointerDown={handleGripPointerDown}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (justDragged.current) {
+                justDragged.current = false;
+                return;
+              }
+              onEditSchedule();
             }}
           >
-            <button
-              type="button"
-              // Named after what Enter does: the times, where the block also
-              // moves from the keyboard (WCAG 2.1.1) and without dragging
-              // (2.5.7).
-              aria-label={`Block ${blockStart}–${blockEnd}: Zeiten ändern (Ziehen verschiebt)`}
-              title="Ziehen zum Verschieben, Enter für die Zeiten"
-              // While placing, only the sections can be tapped.
-              disabled={placingHere}
-              className={cn(
-                "flex h-full shrink-0 cursor-grab items-center rounded-sm text-muted-foreground hover:bg-sky-950/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                dragOffset !== null && "cursor-grabbing",
-              )}
-              onPointerDown={handleGripPointerDown}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (justDragged.current) {
-                  justDragged.current = false;
-                  return;
-                }
-                onEditSchedule();
-              }}
-            >
-              <GripVertical
-                aria-hidden
-                className="size-3"
-              />
-            </button>
-            <button
-              ref={headerRef}
-              type="button"
-              className="flex h-full min-w-0 flex-1 items-center justify-between gap-1 pr-1 text-left text-[10px] hover:bg-sky-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-              disabled={placingHere}
-              aria-label={label}
-              title={label}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                openPanel(null);
-              }}
-            >
-              <span
-                {...FIT_PART}
-                className="min-w-0 overflow-hidden rounded bg-background/85 px-0.5 font-semibold whitespace-nowrap tabular-nums"
-              >
-                {start}–{end}
-              </span>
-            </button>
-          </div>
+            <GripVertical
+              aria-hidden
+              className="size-3.5"
+            />
+          </button>
         </div>
       </PopoverAnchor>
       <PopoverContent
@@ -334,6 +314,45 @@ export function PlanBlockBox({
         ) : null}
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Überstunden joined to a block: pale amber, with a wide rail. */
+function OverPart({
+  fill,
+  boxStart,
+  boxEnd,
+}: {
+  fill: Fill;
+  boxStart: string;
+  boxEnd: string;
+}) {
+  const s0 = toMin(boxStart);
+  const length = toMin(boxEnd) - s0;
+  const minutes = toMin(fill.end) - toMin(fill.start);
+  return (
+    <div
+      className={cn(
+        BLOCK_TEXT,
+        "pointer-events-none inset-x-0 py-0.5 pl-[18px]",
+        ENTRY_ONLY_FRAME,
+      )}
+      style={{
+        top: `${((toMin(fill.start) - s0) / length) * 100}%`,
+        height: `${(minutes / length) * 100}%`,
+      }}
+    >
+      <FillLayer
+        start={fill.start}
+        end={fill.end}
+        fills={[fill]}
+      />
+      {minutes >= 25 ? (
+        <Notes
+          notes={[{ kind: "plus", text: `${formatMinutes(minutes)} Überstd.` }]}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -374,7 +393,7 @@ export function ScheduleGhostBox({
         type="button"
         aria-label={label}
         title={label}
-        className="pointer-events-auto absolute inset-x-0 flex items-start gap-0.5 overflow-hidden px-1 text-[10px] text-sky-900 hover:bg-sky-500/10 dark:text-sky-200"
+        className="pointer-events-auto absolute inset-x-0 flex items-start gap-0.5 overflow-hidden px-1 text-[10px] text-cal-plan hover:bg-cal-plan-soft"
         style={{
           top: `${((toMin(first.start) - s0) / length) * 100}%`,
           height: `${((toMin(first.end) - toMin(first.start)) / length) * 100}%`,

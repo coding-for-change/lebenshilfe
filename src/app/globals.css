@@ -35,6 +35,18 @@
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
 
+  /* The calendars: quiet slate for the plan, so that colour appears only where
+     something is different: amber for "please check" (as in Handlungsbedarf),
+     sky for a Vertretung. All are Tailwind tones, as are rose and stone (sick
+     days) and emerald (holidays). Text tones have at least 4.5:1 on white and
+     on their tint. */
+  --color-cal-plan: #475569;
+  --color-cal-plan-soft: #f3f5f8;
+  --color-cal-check: #b45309;
+  --color-cal-check-text: #92400e;
+  --color-cal-check-soft: #fef8ec;
+  --color-cal-standin: #0369a1;
+
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);

@@ -233,7 +233,7 @@ export function HandoverDialog({
               {waiting && (
                 <div
                   role="alert"
-                  className="space-y-3 rounded-xl border border-amber-200 bg-amber-500/10 p-4 text-sm text-amber-900"
+                  className="space-y-3 rounded-xl border border-cal-check/30 bg-cal-check-soft p-4 text-sm text-cal-check-text"
                 >
                   {awaitingConfirmationCount > 0 && (
                     <p>
@@ -306,7 +306,7 @@ export function HandoverDialog({
               </div>
 
               <div className="rounded-xl border border-border overflow-hidden">
-                <div className="px-3 py-2 text-xs font-medium uppercase tracking-wider text-muted-foreground bg-muted/40">
+                <div className="px-3 py-2 text-xs font-medium text-muted-foreground bg-muted/40">
                   Tage im {MONTHS_LONG[month - 1]}
                 </div>
                 <ul className="max-h-64 overflow-auto divide-y divide-border">
@@ -327,11 +327,11 @@ export function HandoverDialog({
                           key={day}
                           className="flex items-start justify-between gap-2 px-3 py-2 text-sm"
                         >
-                          <span className="pt-0.5 font-mono tabular-nums text-muted-foreground">
+                          <span className="pt-0.5 tabular-nums text-muted-foreground">
                             {wd} {String(day).padStart(2, "0")}.
                           </span>
                           {sick ? (
-                            <Badge className="bg-rose-500/15 text-rose-700 border-rose-200">
+                            <Badge className="bg-stone-400/30 text-stone-900 border-stone-500/50">
                               Krank
                             </Badge>
                           ) : workEvents.length > 0 ? (
@@ -346,16 +346,16 @@ export function HandoverDialog({
                                       {e.child.firstName} {e.child.lastName}
                                     </span>
                                   )}
-                                  <span className="font-mono tabular-nums text-muted-foreground">
+                                  <span className="tabular-nums text-muted-foreground">
                                     {e.startTime}–{e.endTime}
                                   </span>
                                   {hasTimesToCheck(e) && <TimesToCheckBadge />}
                                   {e.type === "INDIRECT" ? (
-                                    <Badge className="bg-violet-500/15 text-violet-700 border-violet-200">
+                                    <Badge className="bg-muted text-foreground border-border">
                                       Indirekt
                                     </Badge>
                                   ) : isVertretung(e) ? (
-                                    <Badge className="bg-amber-500/15 text-amber-700 border-amber-200">
+                                    <Badge className="bg-cal-standin/10 text-cal-standin border-cal-standin/30">
                                       Vertretung
                                     </Badge>
                                   ) : null}
@@ -424,9 +424,7 @@ export function HandoverDialog({
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-muted/40 p-2">
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
-        {label}
-      </p>
+      <p className="text-xs text-muted-foreground">{label}</p>
       <p className="text-base font-semibold">{value}</p>
     </div>
   );

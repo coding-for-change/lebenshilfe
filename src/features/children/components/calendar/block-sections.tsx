@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Undo2, UserCheck } from "lucide-react";
+import { ChevronLeft, Pencil, Plus, Undo2, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -10,16 +10,34 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { toWindow } from "@/lib/assignments";
-import { overlaps, toMin, type Fill, type Span } from "@/lib/calendar-fill";
 import {
+  formatMinutes,
+  minutesOf,
+  overlaps,
+  toMin,
+  type Fill,
+  type Span,
+} from "@/lib/calendar-fill";
+import {
+  BLOCK_TEXT,
   Badge,
   Badges,
   EntryList,
-  VERTRETUNG_MARK,
+  FillLayer,
+  GREYED_OUT_FRAME,
+  Notes,
+  OPEN_FRAME,
+  PLAN_FRAME,
   badgeWords,
+  fitsNotes,
   type BadgeKind,
+  type Note,
 } from "@/components/calendar/plan-boxes";
-import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
+import {
+  FIT_NAME,
+  FIT_PART,
+  useHideClipped,
+} from "@/components/calendar/fit-content";
 import { AddBackAssignmentPanel } from "./add-back-assignment";
 import type {
   BlockSection,
@@ -113,25 +131,33 @@ const initials = (name: string) =>
     .join("")
     .slice(0, 3);
 
+const isSick = (s: BlockSection) => s.kind === "sick" || s.sick;
+
 /**
  * A section's marks, side by side in its top-right corner (decided by the
  * developer 2026-12-24): Minusstunden where its time is over without an
  * entry (`fills`), or without its person's own entry while someone else's
- * fills it (`unrecorded`), then what kind of time it is.
+ * fills it (`unrecorded`), then what kind of time it is (⇆ also where
+ * someone reported a Vertretung for its person), and an entry recorded at
+ * its time while sick.
  */
 export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
   const kinds: BadgeKind[] = [];
+  // Nobody waits for the entry of someone sick: what is missing at their
+  // time is another person's.
   if (
     s.unrecorded ||
-    fills.some((f) => f.kind === "planMissing" && overlaps(f, s))
+    (!isSick(s) &&
+      fills.some((f) => f.kind === "planMissing" && overlaps(f, s)))
   ) {
     kinds.push("minus");
   }
   if (s.kind === "open") kinds.push("unassigned");
   // Where nobody covers it; behind someone's time only the dashed outline.
   if (s.kind === "open" && s.ghosts.length > 0) kinds.push("ghost");
-  if (s.kind === "substitute") kinds.push("vertretung");
-  if (s.kind === "sick" || s.sick) kinds.push("sbSick");
+  if (s.kind === "substitute" || s.standIn) kinds.push("vertretung");
+  if (isSick(s)) kinds.push("sbSick");
+  if (s.sickEntryOf) kinds.push("sickEntry");
   return kinds;
 }
 
@@ -147,9 +173,12 @@ const gapText = (s: BlockSection) => `ohne Zuweisung, ${s.start}–${s.end}`;
  * own for (part of) the section, while Jonas's entry fills that time.
  */
 export const unrecordedText = (u: Unrecorded) =>
-  u.by.length > 0
-    ? `kein Eintrag – erfasst von ${u.by.join(", ")}`
-    : "kein Eintrag";
+  `kein Eintrag${u.noAccount ? " (noch kein Konto)" : ""}${
+    u.by.length > 0 ? ` – erfasst von ${u.by.join(", ")}` : ""
+  }`;
+
+/** "vertreten von Anna Schmidt": a Vertretung they reported themselves. */
+const standInText = (names: string[]) => `vertreten von ${names.join(", ")}`;
 
 /**
  * What a screen reader and the tooltip say about a section, with the marks
@@ -158,42 +187,110 @@ export const unrecordedText = (u: Unrecorded) =>
  */
 export function sectionLabel(s: BlockSection, fills: Fill[] = []): string {
   const time = `${s.start}–${s.end}`;
-  const overMissing = fills.some(
-    (f) => f.kind === "planMissing" && overlaps(f, s),
-  );
+  const overMissing =
+    !isSick(s) && fills.some((f) => f.kind === "planMissing" && overlaps(f, s));
   const minus = `${overMissing ? badgeWords(["minus"]) : ""}${
     s.unrecorded ? `, ${unrecordedText(s.unrecorded)}` : ""
   }`;
-  const ghosts = s.ghosts.map((g) => `, ${ghostText(g)}`).join("");
+  const more = [
+    ...(s.standIn ? [`, ${standInText(s.standIn)}`] : []),
+    ...s.ghosts.map((g) => `, ${ghostText(g)}`),
+    ...(s.sickEntryOf
+      ? [`, Eintrag trotz Krankmeldung: ${s.sickEntryOf.join(", ")}`]
+      : []),
+  ].join("");
   switch (s.kind) {
     case "assigned":
-      return `Zuweisung ${s.name} ${time}${minus}${ghosts}`;
+      return `Zuweisung ${s.name} ${time}${minus}${more}`;
     case "sick":
-      return `Schulbegleiter krank: ${s.name} ${time}${ghosts}`;
+      return `Schulbegleiter krank: ${s.name} ${time}${more}`;
     case "substitute":
       return s.sick
-        ? `Vertretung ${s.name} ${time}, krank${minus}${ghosts}`
-        : `Vertretung ${s.name} ${time}${minus}${ghosts}`;
+        ? `Vertretung ${s.name} ${time}, krank${minus}${more}`
+        : `Vertretung ${s.name} ${time}${minus}${more}`;
     case "open":
-      return `${gapText(s)}${ghosts}`;
+      return `${gapText(s)}${more}`;
   }
 }
 
 /**
- * The name inside a section (initials when it is short); its marks sit in
- * the corner (see SectionMarks). In a narrow section the name is cut short
- * ("Lea Hoff…"), its full form in the tooltip and the label. Time without
- * Zuweisung has no name, only its marks (decided by the developer
- * 2026-12-24: the words were cut off everywhere).
+ * The rail of a section: the block's fills within its time. Where its person
+ * has no entry of their own while someone else's fills the time, its rail
+ * says "no entry"; a sick person's is grey. Time without Zuweisung has a
+ * rail only where someone recorded it.
+ */
+export function sectionFills(s: BlockSection, fills: Fill[]): Fill[] {
+  const within = (x: Span): Span => ({
+    start: x.start > s.start ? x.start : s.start,
+    end: x.end < s.end ? x.end : s.end,
+  });
+  const missing = (s.unrecorded?.spans ?? []).map(within);
+  const own = fills.filter((f) => overlaps(f, s));
+  const cuts = [
+    ...new Set([
+      s.start,
+      s.end,
+      ...own.map(within).flatMap((f) => [f.start, f.end]),
+      ...missing.flatMap((m) => [m.start, m.end]),
+    ]),
+  ].sort();
+  const out: Fill[] = [];
+  cuts.slice(1).forEach((end, i) => {
+    const part = { start: cuts[i], end };
+    const drawn = own.find((f) => overlaps(f, part))?.kind;
+    const kind = missing.some((m) => overlaps(m, part))
+      ? "planMissing"
+      : isSick(s) && drawn !== "planEntry"
+        ? "greyedOut"
+        : drawn;
+    if (!kind || kind === "planUnassigned") return;
+    const last = out.at(-1);
+    if (last?.kind === kind && last.end === part.start) last.end = end;
+    else out.push({ ...part, kind });
+  });
+  return out;
+}
+
+/** A section's marks in words (see Notes): "− 0:45 ohne Eintrag". */
+function sectionNotes(
+  s: BlockSection,
+  fills: Fill[],
+  vertretungen: SerializedVertretung[],
+): Note[] {
+  const replaced = vertretungen.find(
+    (v) => v.id === s.vertretungId,
+  )?.replacedUserName;
+  const words: Record<BadgeKind, string> = {
+    minus: `${formatMinutes(minutesOf(sectionFills(s, fills), "planMissing"))} fehlt`,
+    plus: "",
+    unassigned: "ohne Zuweisung",
+    ghost: `sonst ${s.ghosts.map((g) => shortName(g.name)).join(", ")}`,
+    vertretung: s.standIn
+      ? standInText(s.standIn.map(shortName))
+      : replaced
+        ? `vertritt ${shortName(replaced)}`
+        : "Vertretung",
+    sbSick: s.kind === "sick" && !s.standIn ? "krank, offen" : "krank",
+    sickEntry: "Eintrag trotz Krankmeldung",
+  };
+  return sectionBadges(s, fills).map((kind) => ({ kind, text: words[kind] }));
+}
+
+/** "Lea H." for the narrow sections side by side. */
+const shortName = (name: string) => {
+  const parts = name.split(/\s+/).filter(Boolean);
+  return parts.length > 1 ? `${parts[0]} ${parts.at(-1)![0]}.` : name;
+};
+
+/**
+ * The name in a row of the phone's list (initials when its time is short);
+ * time without Zuweisung has no name, only its marks.
  */
 function SectionText({ section: s }: { section: BlockSection }) {
   if (s.kind === "open") return null;
   const short = toMin(s.end) - toMin(s.start) < SHORT_MINUTES;
   return (
-    <span
-      {...FIT_PART}
-      className="min-w-0 truncate rounded bg-background/85 px-0.5 font-medium"
-    >
+    <span className="min-w-0 truncate font-medium">
       {short ? initials(s.name) : s.name}
     </span>
   );
@@ -223,28 +320,30 @@ function SectionMarks({
 
 /** The weekly Zuweisung at a section's time: a dashed outline inside it. */
 const GHOST_OUTLINE =
-  "outline-1 outline-dashed -outline-offset-2 outline-sky-700/70";
+  "outline-1 outline-dashed -outline-offset-2 outline-cal-plan/70";
 
-/** A section's look, by kind. */
+/** A section's look, by kind: pale, dashed where nobody is assigned. */
 function sectionClasses(s: BlockSection) {
   return cn(
-    "flex items-start overflow-hidden text-left text-[10px] leading-tight hover:bg-sky-950/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-    s.kind === "substitute" && VERTRETUNG_MARK,
-    s.ghosts.length > 0 && GHOST_OUTLINE,
-    (s.kind === "sick" || s.sick) && "text-stone-900 dark:text-stone-100",
+    "hover:brightness-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+    s.kind === "open"
+      ? OPEN_FRAME
+      : s.kind === "sick" || s.sick
+        ? GREYED_OUT_FRAME
+        : PLAN_FRAME,
+    s.ghosts.length > 0 && s.kind !== "open" && GHOST_OUTLINE,
   );
 }
 
 /**
  * One section inside a block of the desktop grid, placed by time within the
- * box (`boxStart`–`boxEnd`) and by its lane. `headerSpace` keeps a section
- * that starts with the block clear of the block's time on top.
+ * box (`boxStart`–`boxEnd`) and by its lane: name, time and its marks in
+ * words, or the marks alone where it is too short or shares the width.
  */
 export function BlockSectionButton({
   section,
   boxStart,
   boxEnd,
-  headerSpace,
   fills = [],
   context,
   onPick,
@@ -252,7 +351,6 @@ export function BlockSectionButton({
   section: BlockSection;
   boxStart: string;
   boxEnd: string;
-  headerSpace: number;
   /** The block's fills: where its time is over without an entry. */
   fills?: Fill[];
   context: DayContext;
@@ -271,6 +369,14 @@ export function BlockSectionButton({
   const height = ((toMin(section.end) - toMin(section.start)) / length) * 100;
   const label = sectionLabel(section, fills);
   const marks = sectionBadges(section, fills).length;
+  const isOpen = section.kind === "open";
+  const shared = section.lanes > 1;
+  const minutes = toMin(section.end) - toMin(section.start);
+  const notes = sectionNotes(section, fills, context.vertretungen);
+  // Side by side there is room for the missing hours, not for words.
+  const inWords =
+    fitsNotes(section, marks, isOpen ? 0 : 40) &&
+    (!shared || notes.every((n) => n.kind === "minus"));
   const placing = placingState(section, context);
   const button = (
     <button
@@ -281,23 +387,24 @@ export function BlockSectionButton({
       disabled={placing !== null && !placing.target}
       {...targetProps(Boolean(placing?.target))}
       className={cn(
-        "absolute px-1",
-        // A clear line where one person's time ends and the next's
-        // begins; none on top of the block's own edge.
-        section.start !== boxStart &&
-          "border-t-2 border-background dark:border-background",
+        BLOCK_TEXT,
+        "z-10",
+        shared && "pl-3",
+        // A short section: one line, close to its edges.
+        minutes < 40 && "py-0",
         sectionClasses(section),
         placing?.classes,
       )}
       style={{
-        top: `${top}%`,
-        height: `${height}%`,
+        // A clear line where one person's time ends and the next's begins.
+        top: section.start === boxStart ? `${top}%` : `calc(${top}% + 1px)`,
+        height:
+          section.end === boxEnd ? `${height}%` : `calc(${height}% - 1px)`,
         left: `${(section.lane / section.lanes) * 100}%`,
-        width: `${100 / section.lanes}%`,
-        paddingTop: section.start === boxStart ? headerSpace : 2,
-        // The name keeps clear of the marks in the corner; under the
-        // block's time it is below them already.
-        paddingRight: section.start === boxStart ? undefined : marks * 17 + 4,
+        width:
+          section.lane === section.lanes - 1
+            ? `${100 / section.lanes}%`
+            : `calc(${100 / section.lanes}% - 2px)`,
       }}
       // A click opens the section; no drag-to-create underneath.
       onPointerDown={(e) => e.stopPropagation()}
@@ -310,12 +417,60 @@ export function BlockSectionButton({
           : undefined
       }
     >
-      <SectionText section={section} />
-      <SectionMarks
-        section={section}
-        fills={fills}
-        className="absolute top-0.5 right-0.5"
+      <FillLayer
+        start={section.start}
+        end={section.end}
+        fills={sectionFills(section, fills)}
       />
+      {isOpen ? null : (
+        <span className="flex w-full shrink-0 items-center gap-1">
+          <span
+            {...FIT_NAME}
+            className={cn(
+              "min-w-0 flex-1 truncate font-semibold",
+              shared ? "text-xs" : "text-[13px]",
+              minutes < 40 && "leading-4",
+            )}
+          >
+            {minutes < SHORT_MINUTES
+              ? initials(section.name)
+              : shared
+                ? shortName(section.name)
+                : section.name}
+          </span>
+          {/* Beside the name, where the mark is never cut off. */}
+          {!inWords ? (
+            <SectionMarks
+              section={section}
+              fills={fills}
+            />
+          ) : null}
+        </span>
+      )}
+      {isOpen ? null : (
+        <span
+          {...FIT_PART}
+          className="shrink-0 whitespace-nowrap tabular-nums"
+        >
+          {shared ? `bis ${section.end}` : `${section.start}–${section.end}`}
+        </span>
+      )}
+      {inWords ? (
+        <Notes
+          whole={shared}
+          notes={
+            shared
+              ? notes.map((n) => ({ ...n, text: n.text.split(" ")[0] }))
+              : notes
+          }
+        />
+      ) : isOpen ? (
+        <SectionMarks
+          section={section}
+          fills={fills}
+          className="shrink-0"
+        />
+      ) : null}
     </button>
   );
   if (onPick) return button;
@@ -371,21 +526,30 @@ export function BlockSectionRow({
       disabled={placing !== null && !placing.target}
       {...targetProps(Boolean(placing?.target))}
       className={cn(
-        "flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-xs",
+        "relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-md border py-2 pr-2 pl-4 text-left text-xs",
         sectionClasses(section),
-        section.kind === "open" && "border-sky-700/40",
-        (section.kind === "sick" || section.sick) &&
-          "border-stone-500/50 bg-stone-400/30",
         placing?.classes,
       )}
       onClick={onPick ? () => onPick(section) : undefined}
     >
+      <FillLayer
+        start={section.start}
+        end={section.end}
+        fills={sectionFills(section, fills)}
+      />
       <span className="flex min-w-0 items-center gap-1.5">
         <SectionText section={section} />
-        <SectionMarks
-          section={section}
-          fills={fills}
+        {/* What the lines below the rows say isn't marked here as well. */}
+        <Badges
+          kinds={sectionBadges(section, fills).filter(
+            (k) => k !== "minus" && k !== "sickEntry",
+          )}
         />
+        {section.kind === "open" ? (
+          <span className="font-medium text-cal-check-text">
+            ohne Zuweisung
+          </span>
+        ) : null}
       </span>
       <span className="shrink-0 tabular-nums text-muted-foreground">
         {section.start}–{section.end}
@@ -434,6 +598,9 @@ export function SectionPanel({
   );
   const entriesOf = (userId: string | null) =>
     userId === null ? [] : context.entries.filter((e) => e.userId === userId);
+  // First what is there, then "Bearbeiten" (decided by the developer
+  // 2026-12-25).
+  const [editing, setEditing] = useState(false);
   const [standIn, setStandIn] = useState(false);
   const [restoring, setRestoring] = useState<GhostPart | null>(null);
   const [creating, setCreating] = useState(false);
@@ -485,12 +652,15 @@ export function SectionPanel({
             type="button"
             size="sm"
             variant="outline"
-            className="justify-start"
+            // A long name goes to a second line, not out of the button.
+            className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal"
             title={ghostText(g)}
             onClick={() => setRestoring(g)}
           >
             <Undo2 />
-            Wieder hinzufügen: {g.name} {g.start}–{g.end}
+            <span className="min-w-0 break-words">
+              Wieder hinzufügen: {g.name} {g.start}–{g.end}
+            </span>
           </Button>
         ))}
       </div>
@@ -500,24 +670,43 @@ export function SectionPanel({
       (v) => v.id === section.vertretungId,
     );
     if (!vertretung) return <Gone />;
+    if (!editing) {
+      return (
+        <div className="flex flex-col gap-2">
+          {entryDialog}
+          <p className="text-xs">
+            Vertritt{" "}
+            <span className="font-medium">{vertretung.replacedUserName}</span>
+          </p>
+          <PersonEntries
+            entries={entriesOf(section.userId)}
+            onDelete={deleteEntry}
+          />
+          <EditButton onClick={() => setEditing(true)} />
+        </div>
+      );
+    }
     return (
-      <VertretungForm
-        childId={context.childId}
-        vertretung={vertretung}
-        replaced={peopleOf(context).find(
-          (p) => p.profileId === vertretung.replacedProfileId,
-        )}
-        // A Vertretung with nothing to cover has no section (coverDay gives
-        // it no time); it is a chip in the day head.
-        empty={false}
-        schoolAssistantOptions={context.schoolAssistantOptions}
-        entries={entriesOf(section.userId)}
-        onDone={done}
-        onChanged={context.onChanged}
-      />
+      <div className="flex flex-col gap-2">
+        <BackButton onClick={() => setEditing(false)} />
+        <VertretungForm
+          childId={context.childId}
+          vertretung={vertretung}
+          replaced={peopleOf(context).find(
+            (p) => p.profileId === vertretung.replacedProfileId,
+          )}
+          // A Vertretung with nothing to cover has no section (coverDay gives
+          // it no time); it is a chip in the day head.
+          empty={false}
+          schoolAssistantOptions={context.schoolAssistantOptions}
+          entries={entriesOf(section.userId)}
+          onDone={done}
+          onChanged={context.onChanged}
+        />
+      </div>
     );
   }
-  const form = (editing?: SerializedAssignment, initial?: Span) => (
+  const form = (existing?: SerializedAssignment, initial?: Span) => (
     <AssignmentForm
       childId={context.childId}
       childName={context.childName}
@@ -526,7 +715,7 @@ export function SectionPanel({
       dayAssignments={context.assignments}
       weeklyAssignments={context.weeklyAssignments}
       schoolAssistantOptions={context.schoolAssistantOptions}
-      editing={editing}
+      editing={existing}
       initial={initial}
       onSaved={done}
       onCancel={onDone}
@@ -535,7 +724,7 @@ export function SectionPanel({
   if (section.kind === "open") {
     return (
       <div className="flex flex-col gap-2">
-        <p className="flex items-center gap-1 text-xs font-medium text-sky-800 dark:text-sky-200">
+        <p className="flex items-center gap-1 text-xs font-medium text-cal-check-text">
           <Badge kind="unassigned" />
           Ohne Zuweisung: {section.start}–{section.end} Uhr
         </p>
@@ -565,6 +754,14 @@ export function SectionPanel({
   );
   if (!assignment) return <Gone />;
   const entries = entriesOf(section.userId);
+  if (editing) {
+    return (
+      <div className="flex flex-col gap-2">
+        <BackButton onClick={() => setEditing(false)} />
+        {form(assignment)}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-2">
       {entryDialog}
@@ -574,32 +771,85 @@ export function SectionPanel({
           {section.end} Uhr.
         </p>
       ) : null}
-      {/* Straight from the person's time (decided 2026-12-24): only "Wer
-          springt ein?" is left to ask. */}
-      <Button
-        type="button"
-        size="sm"
-        variant={section.kind === "sick" ? "default" : "outline"}
-        className="self-start"
-        onClick={() => setStandIn(true)}
-      >
-        <UserCheck />
-        Vertretung eintragen
-      </Button>
+      <PersonEntries
+        entries={entries}
+        onDelete={deleteEntry}
+      />
+      <div className="flex flex-wrap gap-2">
+        {/* Straight from the person's time (decided 2026-12-24): only "Wer
+            springt ein?" is left to ask. */}
+        <Button
+          type="button"
+          size="sm"
+          variant={section.kind === "sick" ? "default" : "outline"}
+          onClick={() => setStandIn(true)}
+        >
+          <UserCheck />
+          Vertretung eintragen
+        </Button>
+        <EditButton onClick={() => setEditing(true)} />
+      </div>
       {ghostButtons}
-      {form(assignment)}
-      {entries.length > 0 ? (
-        <div className="border-t pt-2">
-          <div className="mb-1 text-xs text-muted-foreground">
-            Einträge an diesem Tag
-          </div>
-          <EntryList
-            entries={entries}
-            onDelete={deleteEntry}
-          />
-        </div>
-      ) : null}
     </div>
+  );
+}
+
+/** The person's entries for the child that day, each with "Löschen". */
+function PersonEntries({
+  entries,
+  onDelete,
+}: {
+  entries: EntryView[];
+  onDelete: Parameters<typeof EntryList>[0]["onDelete"];
+}) {
+  if (entries.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Kein Eintrag an diesem Tag.
+      </p>
+    );
+  }
+  return (
+    <div>
+      <div className="mb-1 text-xs text-muted-foreground">
+        Einträge an diesem Tag
+      </div>
+      <EntryList
+        entries={entries}
+        onDelete={onDelete}
+      />
+    </div>
+  );
+}
+
+function EditButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="self-start"
+      onClick={onClick}
+    >
+      <Pencil />
+      Bearbeiten
+    </Button>
+  );
+}
+
+/** From the form back to what is there, without saving. */
+function BackButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="-ml-2 self-start text-muted-foreground"
+      onClick={onClick}
+    >
+      <ChevronLeft />
+      Zurück
+    </Button>
   );
 }
 

@@ -7,6 +7,7 @@ import {
   dayMonthLabel,
   dayOfMonthLabel,
   germanWeekRangeLabel,
+  weekTitle,
   weekIsoDates,
 } from "./week-utils";
 
@@ -137,6 +138,15 @@ describeInEachTimeZone("week calendar dates", () => {
 
   describe("labels", () => {
     it("formats the week range across months and years", () => {
+      expect(weekTitle(parseIsoDate("2026-12-21"))).toBe(
+        "21.–27. Dezember 2026",
+      );
+      expect(weekTitle(parseIsoDate("2026-10-26"))).toBe(
+        "26. Oktober – 1. November 2026",
+      );
+      expect(weekTitle(parseIsoDate("2026-12-28"))).toBe(
+        "28. Dezember 2026 – 3. Januar 2027",
+      );
       expect(germanWeekRangeLabel(parseIsoDate("2026-10-26"))).toBe(
         "26.10. – 01.11.",
       );

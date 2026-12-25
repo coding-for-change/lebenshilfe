@@ -160,7 +160,6 @@ function renderSection(s: BlockSection, ctx: DayContext) {
         section={s}
         boxStart="08:00"
         boxEnd="12:30"
-        headerSpace={15}
         context={ctx}
       />
     </div>,
@@ -241,14 +240,12 @@ describe("what can be tapped", () => {
           section={OPEN_SECTION}
           boxStart="08:00"
           boxEnd="12:30"
-          headerSpace={15}
           context={context({ placing: placingOf("vertretung", MIRA) })}
         />
         <BlockSectionButton
           section={LEA_SECTION}
           boxStart="08:00"
           boxEnd="12:30"
-          headerSpace={15}
           context={context({
             placing: { ...placingOf("vertretung", MIRA), date: "2026-10-23" },
           })}
@@ -1073,6 +1070,7 @@ describe("a saved Vertretung's form", () => {
       }),
     );
     const panel = within(await screen.findByRole("dialog"));
+    await user.click(panel.getByRole("button", { name: "Bearbeiten" }));
     expect(panel.getByText("Wer springt ein?")).toBeInTheDocument();
     expect(panel.queryByRole("radio")).toBeNull();
   });

@@ -200,7 +200,11 @@ describe("BlockPanel", () => {
     const jonas = card(/^Jonas Vogel · 10:00–12:30/);
     expect(lea).toHaveAttribute("aria-expanded", "false");
     expect(jonas).toHaveAttribute("aria-expanded", "true");
-    // Jonas's card: his Zuweisung, ready to change.
+    // Jonas's card: what is there; his Zuweisung opens with "Bearbeiten"
+    // (decided by the developer 2026-12-25).
+    expect(screen.queryByLabelText("Von")).toBeNull();
+    expect(screen.getByText("Kein Eintrag an diesem Tag.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Bearbeiten" }));
     expect(screen.getByLabelText("Von")).toHaveValue("10:00");
     // His card carries his marks.
     expect(jonas.querySelector('[data-badge="minus"]')).not.toBeNull();
@@ -209,8 +213,13 @@ describe("BlockPanel", () => {
     await user.click(lea);
     expect(lea).toHaveAttribute("aria-expanded", "true");
     expect(jonas).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByLabelText("Von")).toHaveValue("08:00");
     // Lea's card lists her entries, with "Löschen".
+    expect(screen.getByText("Einträge an diesem Tag")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Bearbeiten" }));
+    expect(screen.getByLabelText("Von")).toHaveValue("08:00");
+    // Back to what is there, without saving.
+    await user.click(screen.getByRole("button", { name: "Zurück" }));
+    expect(screen.queryByLabelText("Von")).toBeNull();
     expect(screen.getByText("Einträge an diesem Tag")).toBeInTheDocument();
   });
 
@@ -228,6 +237,62 @@ describe("BlockPanel", () => {
     // Lea has a card: her entry is not listed in the overview.
     expect(screen.queryByText("Einträge an diesem Tag")).toBeNull();
     expect(screen.queryByRole("button", { name: /Löschen/ })).toBeNull();
+  });
+
+  it("names a Vertretung reported by the substitute, an entry made while sick, and a missing account", () => {
+    const anna = {
+      id: "entry-anna",
+      start: "08:00",
+      end: "12:00",
+      userId: "user-anna",
+      userName: "Anna Schmidt",
+      indirect: false,
+      reported: true,
+      signed: true,
+      note: null,
+    };
+    renderPanel({
+      box: {
+        ...BOX,
+        people: [
+          {
+            ...person(
+              "Daniela Huber",
+              [{ start: "11:00", end: "12:30" }],
+              [{ start: "11:00", end: "12:30" }],
+            ),
+            filledBy: ["Anna Schmidt"],
+            noAccount: true,
+          },
+        ],
+      },
+      context: context({
+        entries: [
+          anna,
+          { ...anna, id: "sick", reported: false, whileSick: true },
+          // Another block's entry is not named here.
+          {
+            ...anna,
+            id: "later",
+            userName: "Ben Krause",
+            start: "13:00",
+            end: "14:00",
+          },
+        ],
+      }),
+    });
+
+    const text = document.body.textContent;
+    expect(text).toContain(
+      "Vertretung selbst gemeldet: Anna Schmidt, 08:00–12:00 Uhr",
+    );
+    expect(text).toContain(
+      "Anna Schmidt ist krank gemeldet, hat aber einen Eintrag 08:00–12:00 Uhr",
+    );
+    expect(text).toContain(
+      "Ohne Eintrag von Daniela Huber (hat noch kein Konto): 11:00–12:30 Uhr – erfasst von Anna Schmidt",
+    );
+    expect(text).not.toContain("Ben Krause");
   });
 
   it('opens the block\'s times and closes itself on "Stundenplan bearbeiten"', async () => {
@@ -280,7 +345,7 @@ describe("BlockPanel", () => {
 });
 
 describe("missing entries in the panel", () => {
-  it('are violet with the "−", like the calendar, and say "(bis jetzt)" for a span that runs until now', () => {
+  it('are amber with the "−", like the calendar, and say "(bis jetzt)" for a span that runs until now', () => {
     render(<PersonMissingLines people={BOX.people} />);
 
     const line = screen.getByText(/^Ohne Eintrag von Jonas Vogel:/);
@@ -288,7 +353,7 @@ describe("missing entries in the panel", () => {
       "Ohne Eintrag von Jonas Vogel: 10:00–10:59 (bis jetzt)",
     );
     const row = line.parentElement!;
-    expect(row).toHaveClass("text-violet-700");
+    expect(row).toHaveClass("text-cal-check-text");
     expect(row.querySelector('[data-badge="minus"]')).toHaveTextContent("−");
   });
 

@@ -50,6 +50,8 @@ export type EntryView = Span & {
   indirect: boolean;
   /** A Vertretung the Schulbegleiter reported themselves. */
   reported: boolean;
+  /** Recorded by someone reported sick that day: one of the two is wrong. */
+  whileSick?: true;
   /** Signed by the Schulbegleiter (own entry or confirmed). */
   signed: boolean;
   note: string | null;
@@ -72,6 +74,8 @@ export type BlockPerson = {
   missing: MissingSpan[];
   /** Who recorded in that time instead (another's entry fills it). */
   filledBy?: string[];
+  /** Without an account they cannot record anything yet. */
+  noAccount?: true;
 };
 
 /**
@@ -80,7 +84,12 @@ export type BlockPerson = {
  * any missing hours, the violet "−", with "kein Eintrag – erfasst von …"
  * (decided by the developer 2026-12-24).
  */
-export type Unrecorded = { spans: Span[]; by: string[] };
+export type Unrecorded = {
+  spans: Span[];
+  by: string[];
+  /** The person has no account, so they cannot record it yet. */
+  noAccount?: true;
+};
 
 /**
  * Time over without an entry. `running`: it ends now, today, while the
@@ -167,6 +176,12 @@ export type BlockSection = Span & {
   /** Its person's time without an entry of their own that another's entry
    *  fills (see Unrecorded). */
   unrecorded?: Unrecorded;
+  /** Who stood in for its person by a Vertretung they reported themselves:
+   *  no hours are missing, but its person was not there. */
+  standIn?: string[];
+  /** Who recorded at its time although reported sick, on one section per
+   *  entry: their own, else the first at its time. */
+  sickEntryOf?: string[];
 };
 
 /**
@@ -241,6 +256,7 @@ export function buildChildDay(input: Input): ChildDay {
             userName: e.userName,
             indirect: e.kind === "indirect",
             reported: e.reported,
+            ...(isSick(e.userId) ? { whileSick: true as const } : {}),
             signed: e.signed,
             note: e.note,
           },
@@ -372,7 +388,7 @@ export function buildChildDay(input: Input): ChildDay {
     /** A section's time without its person's own entry that another fills. */
     const unrecordedIn = (s: BlockSection): Unrecorded | undefined => {
       if (s.kind !== "assigned" && s.kind !== "substitute") return undefined;
-      if (s.sick || s.userId === null) return undefined;
+      if (s.sick) return undefined;
       const spans = subtractSpans(
         missingEntrySpans(
           [{ start: s.start, end: s.end }],
@@ -382,8 +398,24 @@ export function buildChildDay(input: Input): ChildDay {
         minus,
       );
       return spans.length > 0
-        ? { spans, by: recordedBy(s.userId, spans) }
+        ? {
+            spans,
+            by: recordedBy(s.userId, spans),
+            ...(s.userId === null ? { noAccount: true } : {}),
+          }
         : undefined;
+    };
+    /** Time a reported Vertretung stood in for `userId`, and by whom. */
+    const standInFor = (userId: string | null, time: Span[]) => {
+      const others = blockEntries.filter(
+        (e) => e.reported && e.userId !== userId,
+      );
+      const spans = subtractSpans(
+        intersectSpans(time, others),
+        blockEntries.filter((e) => e.userId === userId),
+      );
+      const by = others.filter((e) => spans.some((s) => overlaps(s, e)));
+      return { spans, by: [...new Set(by.map((e) => e.userName))] };
     };
 
     const blockGhosts = ghosts.flatMap((g) =>
@@ -397,13 +429,21 @@ export function buildChildDay(input: Input): ChildDay {
     return {
       ...span,
       block,
-      sections: blockSections(span, dayCoverers, blockGhosts, {
-        person,
-        assignments: input.assignments,
-      }).map((s) => {
-        const unrecorded = unrecordedIn(s);
-        return unrecorded ? { ...s, unrecorded } : s;
-      }),
+      sections: withSickEntries(
+        blockSections(span, dayCoverers, blockGhosts, {
+          person,
+          assignments: input.assignments,
+        }).map((s) => {
+          const unrecorded = unrecordedIn(s);
+          const standIn = s.kind === "open" ? [] : standInFor(s.userId, [s]).by;
+          return {
+            ...s,
+            ...(unrecorded ? { unrecorded } : {}),
+            ...(standIn.length > 0 ? { standIn } : {}),
+          };
+        }),
+        blockEntries.filter((e) => e.whileSick),
+      ),
       ghosts: blockGhosts,
       sickOpen: subtractSpans(
         sickOpen,
@@ -412,11 +452,11 @@ export function buildChildDay(input: Input): ChildDay {
       coverers,
       people: [...people.entries()].map(([key, p]) => {
         const userId = accounts.get(key) ?? null;
-        // Someone who is there and can record: what of their time is over
-        // without an entry of their own, even if someone else's entry fills
-        // the block. Only a reported Vertretung stands in.
+        // Someone who is there: what of their time is over without an entry
+        // of their own, even if someone else's entry fills the block. Only a
+        // reported Vertretung stands in.
         const missing =
-          p.out === null && userId !== null
+          p.out === null
             ? missingEntrySpans(p.spans, ownEntriesOf(userId), input.pastUntil)
             : [];
         const filledBy = recordedBy(userId, subtractSpans(missing, minus));
@@ -424,6 +464,12 @@ export function buildChildDay(input: Input): ChildDay {
           ...p,
           missing: markRunning(missing, p.spans, input.pastUntil),
           ...(filledBy.length > 0 ? { filledBy } : {}),
+          ...(userId === null ? { noAccount: true as const } : {}),
+          // A reported Vertretung for all of their time: they were not there.
+          ...(p.out === null &&
+          subtractSpans(p.spans, standInFor(userId, p.spans).spans).length === 0
+            ? { out: "vertreten" as const }
+            : {}),
         };
       }),
       fills,
@@ -637,6 +683,31 @@ function blockSections(
     ...s,
     ghosts: ghosts.filter((g) => overlaps(g, s)),
   }));
+}
+
+/**
+ * Marks each entry someone recorded while reported sick on one section at
+ * its time: the person's own, else the first.
+ */
+function withSickEntries(
+  sections: BlockSection[],
+  entries: EntryView[],
+): BlockSection[] {
+  const marked = new Map<BlockSection, string[]>();
+  for (const e of entries) {
+    const there = sections
+      .filter((s) => overlaps(s, e))
+      .sort((a, b) => a.start.localeCompare(b.start) || a.lane - b.lane);
+    const at = there.find((s) => s.userId === e.userId) ?? there[0];
+    const names = at ? (marked.get(at) ?? []) : null;
+    if (at && names && !names.includes(e.userName)) {
+      marked.set(at, [...names, e.userName]);
+    }
+  }
+  return sections.map((s) => {
+    const sickEntryOf = marked.get(s);
+    return sickEntryOf ? { ...s, sickEntryOf } : s;
+  });
 }
 
 /** Side by side what overlaps: the first free lane, by start. */

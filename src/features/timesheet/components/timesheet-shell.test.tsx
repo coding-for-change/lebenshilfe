@@ -925,10 +925,18 @@ describe("SchoolAssistantApp: a week the page has not loaded", () => {
     source: "plan" as const,
   });
 
-  function renderShell() {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
-    const user = userEvent.setup();
-    render(
+  const NOTHING_RECORDED = {
+    events: [],
+    childAbsences: [],
+    substituteOn: [],
+    pendingVertretungRequests: [],
+    pendingIndirectRequests: [],
+  };
+
+  function shell(
+    props: Partial<ComponentProps<typeof SchoolAssistantApp>> = {},
+  ) {
+    return (
       <SchoolAssistantApp
         today="2027-02-22"
         loadedFrom="2026-08-01"
@@ -942,8 +950,15 @@ describe("SchoolAssistantApp: a week the page has not loaded", () => {
         childAbsences={[]}
         assignedChildIdsByDate={{}}
         childSchoolHolidays={[]}
-      />,
+        {...props}
+      />
     );
+  }
+
+  function renderShell() {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
+    const user = userEvent.setup();
+    render(shell());
     return user;
   }
 
@@ -960,6 +975,7 @@ describe("SchoolAssistantApp: a week the page has not loaded", () => {
         assignedChildIdsByDate: { "2027-03-01": [CHILD.id, MIA.id] },
         schedules: [lessons(CHILD.id), lessons(MIA.id)],
         holidays: [],
+        ...NOTHING_RECORDED,
       },
     };
     let answer = () => {};
@@ -973,9 +989,7 @@ describe("SchoolAssistantApp: a week the page has not loaded", () => {
     expect(entries.getOwnChildrenInWeekOf).not.toHaveBeenCalled();
 
     await user.click(button("Nächste Woche"));
-    expect(
-      screen.getByText("Stundenplan dieser Woche wird geladen…"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Diese Woche wird geladen…")).toBeInTheDocument();
     answer();
     expect(await screen.findByText(/Mia Neu/)).toBeInTheDocument();
     expect(screen.getByText(/Ben Beispiel/)).toBeInTheDocument();
@@ -997,5 +1011,108 @@ describe("SchoolAssistantApp: a week the page has not loaded", () => {
     expect(
       await screen.findByText(/konnte nicht geladen werden/),
     ).toBeInTheDocument();
+    // An empty day doesn't claim that nothing is there.
+    expect(screen.getByText("Noch nicht geladen")).toBeInTheDocument();
+    expect(screen.queryByText("Keine Einträge")).not.toBeInTheDocument();
+  });
+
+  it("says in the week that nothing is there only once it knows, and shows requests still to be checked", async () => {
+    let answer = () => {};
+    entries.getOwnChildrenInWeekOf.mockReturnValue(
+      new Promise((resolve) => {
+        answer = () =>
+          resolve({
+            ok: true,
+            data: {
+              children: [],
+              assignedChildIdsByDate: {},
+              schedules: [],
+              holidays: [],
+              ...NOTHING_RECORDED,
+              pendingVertretungRequests: [
+                {
+                  id: "r1",
+                  date: "2027-03-02",
+                  childNameText: "Max Muster",
+                  startTime: "09:00",
+                  endTime: "10:00",
+                  status: "PENDING",
+                },
+              ],
+            },
+          });
+      }),
+    );
+    const user = renderShell();
+    await openTab(user, "Woche");
+    await user.click(button("Nächste Woche"));
+    expect(screen.getAllByText("Noch nicht geladen")).toHaveLength(7);
+    expect(screen.queryByText(/Nichts geplant/)).not.toBeInTheDocument();
+
+    answer();
+    expect(await screen.findByText("Max Muster")).toBeInTheDocument();
+    expect(screen.getAllByText("Nichts geplant oder erfasst")).toHaveLength(6);
+    expect(screen.queryByText("Noch nicht geladen")).not.toBeInTheDocument();
+  });
+
+  it("keeps showing every child when none is selected and a week brings a new one", async () => {
+    entries.getOwnChildrenInWeekOf.mockResolvedValue({
+      ok: true,
+      data: {
+        children: [CHILD, MIA],
+        assignedChildIdsByDate: { "2027-03-01": [CHILD.id, MIA.id] },
+        schedules: [lessons(CHILD.id), lessons(MIA.id)],
+        holidays: [],
+        ...NOTHING_RECORDED,
+      },
+    });
+    const user = renderShell();
+    await openTab(user, "Woche");
+    await user.click(screen.getByRole("button", { name: "Alle Kinder" }));
+    await user.click(
+      await screen.findByRole("checkbox", { name: /Ben Beispiel/ }),
+    );
+    await user.keyboard("{Escape}");
+
+    await user.click(button("Nächste Woche"));
+    expect(await screen.findByText(/Mia Neu/)).toBeInTheDocument();
+    expect(screen.getByText(/Ben Beispiel/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a Schulbegleiter with children", false],
+    ["one of a pool", true],
+  ])("shows what was recorded in it, for %s", async (_who, inPool) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(NOW) });
+    const recorded = {
+      ...signedEntry("march", "2027-03-01"),
+      startTime: "09:10",
+      endTime: "10:20",
+    };
+    const answer = (events: EntryWithChild[]) => ({
+      ok: true,
+      data: {
+        children: [],
+        assignedChildIdsByDate: {},
+        schedules: [],
+        holidays: [],
+        ...NOTHING_RECORDED,
+        // The page has the Sunday already: it must not show twice.
+        events: [...events, signedEntry("loaded", "2027-02-28")],
+      },
+    });
+    entries.getOwnChildrenInWeekOf.mockResolvedValue(answer([recorded]));
+    const user = userEvent.setup();
+    const { rerender } = render(shell({ inPool }));
+
+    await user.click(button("Nächste Woche"));
+    expect(await screen.findByText(/09:10/)).toBeInTheDocument();
+    expect(screen.queryByText("Keine Einträge")).not.toBeInTheDocument();
+
+    // After a save the page comes with new entries: the week loads again.
+    entries.getOwnChildrenInWeekOf.mockResolvedValue(answer([]));
+    rerender(shell({ inPool, events: [] }));
+    expect(await screen.findByText("Keine Einträge")).toBeInTheDocument();
+    expect(screen.queryByText(/09:10/)).not.toBeInTheDocument();
   });
 });

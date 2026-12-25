@@ -824,9 +824,7 @@ describe("DayQuickAddSection", () => {
         "title",
         "Zuweisung Testperson Eins, Ganzer Tag – außerhalb des Stundenplans",
       );
-      expect(
-        screen.getByText("Testperson Zwei 10:00–12:00"),
-      ).toBeInTheDocument();
+      expect(screen.getByText("10:00–12:00")).toBeInTheDocument();
       expect(assignmentChip("Testperson Zwei", "10:00–12:00")).toHaveAttribute(
         "title",
         "Zuweisung Testperson Zwei, 10:00–12:00 – außerhalb des Stundenplans – nur an diesem Tag",
@@ -1070,9 +1068,9 @@ describe("DayQuickAddSection", () => {
         "Vertretung: Testperson Zwei vertritt Testperson Drei – an diesem Tag gibt es nichts zu vertreten",
       );
       expect(chip).toHaveClass("text-muted-foreground");
-      expect(within(chip).getByText("Testperson Zwei")).toHaveClass(
-        "line-through",
-      );
+      expect(
+        within(chip).getByText("Testperson Zwei").closest("[aria-hidden]"),
+      ).toHaveClass("line-through");
       await user.click(chip);
       expect(
         await screen.findByText(
@@ -2027,7 +2025,7 @@ describe("a Zuweisung from a day that was changed on its own", () => {
         window("w2", "11:00", "12:00", "plan"),
       ],
     });
-    await user.click(screen.getByText("Testperson Eins 08:00–09:00"));
+    await user.click(screen.getByText("08:00–09:00"));
     await user.click(
       await screen.findByRole("radio", { name: /Ab diesem Datum/ }),
     );
@@ -2063,9 +2061,7 @@ describe("a day without lessons", () => {
         },
       ],
     });
-    expect(
-      screen.getByText("Testperson Eins 08:00–12:00").closest("[title]"),
-    ).toHaveAttribute(
+    expect(screen.getByText("08:00–12:00").closest("[title]")).toHaveAttribute(
       "title",
       expect.stringMatching(/außerhalb des Stundenplans/),
     );

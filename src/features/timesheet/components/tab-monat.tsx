@@ -1,12 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
+import { ChevronLeft, ChevronRight, Lock, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CalendarGrid } from "./calendar-grid";
 import { HandoverDialog } from "./handover-dialog";
-import { MONTHS_LONG, isMonthOverInBerlin, isSameUtcDay } from "@/lib/dates";
+import { MONTHS_LONG, isMonthOverInBerlin } from "@/lib/dates";
 import type { Event } from "@/generated/prisma";
 import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
 import { isMonthBeforeLoaded } from "../loaded-range";
@@ -111,8 +111,18 @@ export function TabMonat({
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+          <p className="flex items-center gap-1 text-xs text-muted-foreground">
             Lehrer Ansicht
+            {locked ? (
+              <>
+                {" · "}
+                <Lock
+                  aria-hidden
+                  className="size-3"
+                />{" "}
+                gesperrt
+              </>
+            ) : null}
           </p>
           <h1 className="text-xl font-semibold">
             {MONTHS_LONG[month - 1]} {year}
@@ -158,12 +168,9 @@ export function TabMonat({
           year={year}
           month={month}
           today={today}
-          selectedDate={
-            isSameUtcDay(selectedDate, viewDate) ? selectedDate : viewDate
-          }
+          selectedDate={selectedDate}
           events={monthEvents}
           onSelectDay={onSelectDay}
-          locked={locked}
           holidays={childSchoolHolidays}
           substituteOn={monthSubstituteOn}
         />

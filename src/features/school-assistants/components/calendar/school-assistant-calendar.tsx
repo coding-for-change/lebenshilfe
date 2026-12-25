@@ -7,8 +7,6 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   CalendarCog,
-  ChevronLeft,
-  ChevronRight,
   Pencil,
   Undo2,
   UserCheck,
@@ -30,38 +28,49 @@ import {
 } from "@/lib/dates";
 import {
   DAY_LABELS_DE,
-  DAY_SHORT_DE,
+  dayMonthLabel,
   HOUR_HEIGHT,
-  germanWeekRangeLabel,
   packEvents,
   currentWeekStart,
   parseTime,
   type CalendarEvent,
 } from "@/components/calendar/week-utils";
 import {
+  BLOCK_TEXT,
   Badges,
-  CalendarLegend,
+  Notes,
+  fitsNotes,
+  type Note,
   DayChip,
-  DayNumber,
   NowLine,
   DeviationLines,
   TotalsLine,
   ENTRY_ONLY_FRAME,
   EntryList,
   EntryOnlyBox,
-  FILL_CLASSES,
   FillLayer,
   GHOST_FRAME,
   GREYED_OUT_FRAME,
   PLAN_FRAME,
   TINT_COLUMN,
   TINT_HEADER,
-  VERTRETUNG_MARK,
   badgeWords,
   slotStyle,
   type BadgeKind,
 } from "@/components/calendar/plan-boxes";
-import { FIT_PART, useHideClipped } from "@/components/calendar/fit-content";
+import {
+  CalendarToolbar,
+  DayHead,
+  addInCorner,
+  weekColumns,
+  ADD_BESIDE_DATE,
+} from "@/components/calendar/week-head";
+import { DayStrip, type DayMark } from "@/components/calendar/day-strip";
+import {
+  FIT_NAME,
+  FIT_PART,
+  useHideClipped,
+} from "@/components/calendar/fit-content";
 import {
   PlacingAnnouncer,
   PlacingColumnLayer,
@@ -88,7 +97,12 @@ import {
   visibleHourRange,
 } from "@/components/calendar/visible-hours";
 import { getSchoolAssistantWeekAction } from "../../actions";
-import { minutesOf, toMin } from "@/lib/calendar-fill";
+import {
+  formatMinutes,
+  minutesOf,
+  toMin,
+  type FillKind,
+} from "@/lib/calendar-fill";
 import type { SerializedSchoolAssistantWeek } from "../../serialize";
 import {
   buildSchoolAssistantWeek,
@@ -113,6 +127,21 @@ function sbBadges(box: SbPlanBox): BadgeKind[] {
   if (box.vertretung) kinds.push("vertretung");
   if (box.sbSick) kinds.push("sbSick");
   return kinds;
+}
+
+/** The same marks in words (see Notes): "− 0:45 ohne Eintrag". */
+function sbNotes(box: SbPlanBox): Note[] {
+  const words: Record<BadgeKind, string> = {
+    minus: `${formatMinutes(minutesOf(box.fills, "planMissing"))} fehlt`,
+    plus: `${formatMinutes(minutesOf(box.fills, "entryOnly"))} Überstd.`,
+    vertretung: "Vertretung",
+    sbSick: "krank",
+    // Only in the child's calendar.
+    unassigned: "",
+    ghost: "",
+    sickEntry: "",
+  };
+  return sbBadges(box).map((kind) => ({ kind, text: words[kind] }));
 }
 
 /** The day-head chip of a note: the same kinds as the child calendar. */
@@ -247,35 +276,13 @@ export function SchoolAssistantCalendar({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => goToWeek(addDays(weekStart, -7))}
-            aria-label="Vorherige Woche"
-          >
-            <ChevronLeft />
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => goToWeek(currentWeekStart())}
-          >
-            Heute
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => goToWeek(addDays(weekStart, 7))}
-            aria-label="Nächste Woche"
-          >
-            <ChevronRight />
-          </Button>
-        </div>
-        <span className="text-sm font-medium">
-          {germanWeekRangeLabel(weekStart)}
-        </span>
+      <CalendarToolbar
+        weekStart={weekStart}
+        onPrev={() => goToWeek(addDays(weekStart, -7))}
+        onToday={() => goToWeek(currentWeekStart())}
+        onNext={() => goToWeek(addDays(weekStart, 7))}
+        childMarks={false}
+      >
         <Button
           variant="outline"
           size="sm"
@@ -284,7 +291,7 @@ export function SchoolAssistantCalendar({
           <CalendarCog />
           Wöchentliche Zuweisungen
         </Button>
-      </div>
+      </CalendarToolbar>
       {editingWeek ? (
         <SchoolAssistantWeeklyPlanDialog
           profileId={profileId}
@@ -293,7 +300,6 @@ export function SchoolAssistantCalendar({
           onSaved={planning.onSaved}
         />
       ) : null}
-      <CalendarLegend showUnassigned={false} />
       {days ? <WeekTotals days={days} /> : null}
       <PlacingAnnouncer />
       {placing ? (
@@ -328,9 +334,11 @@ export function SchoolAssistantCalendar({
       )}
 
       <p className="text-xs text-muted-foreground">
-        Ein Klick auf einen Block öffnet „Zuweisung bearbeiten“. Der Stundenplan
-        des Kindes ist blass dahinter zu sehen. Stundenplan und Vertretungen
-        ändern Sie im Kalender des jeweiligen Kindes.
+        <span className="max-md:hidden">
+          Ein Klick auf einen Block öffnet seine Details.{" "}
+        </span>
+        Stundenplan und Vertretungen ändern Sie im Kalender des jeweiligen
+        Kindes.
       </p>
     </div>
   );
@@ -436,7 +444,15 @@ function ChildLink({ childId }: { childId: string }) {
  * "+" of a day: the four entries of the child calendar's "+" (decided
  * 2026-12-24), the person being the calendar's.
  */
-function AddAssignment({ day, planning }: { day: SbDay; planning: Planning }) {
+function AddAssignment({
+  day,
+  planning,
+  className,
+}: {
+  day: SbDay;
+  planning: Planning;
+  className?: string;
+}) {
   const dayChildren = [
     ...new Map(
       day.planBoxes.map((b) => [
@@ -452,6 +468,7 @@ function AddAssignment({ day, planning }: { day: SbDay; planning: Planning }) {
       isoDate={day.date}
       label={`Zuweisung, Vertretung oder Krankheit hinzufügen (${DAY_LABELS_DE[day.weekday]})`}
       dayChildren={dayChildren}
+      className={className}
       disabled={planning.placing !== undefined}
       onPlace={(start) => planning.startPlacing(day.date, start)}
       onSaved={planning.onSaved}
@@ -460,8 +477,8 @@ function AddAssignment({ day, planning }: { day: SbDay; planning: Planning }) {
 }
 
 /**
- * What a block opens: for a Zuweisung "Zuweisung bearbeiten" right away
- * (`direct`, desktop) or behind a button (phone list); for a Vertretung
+ * What a block opens: first what is there, then "Bearbeiten", as in the
+ * child's calendar (decided by the developer 2026-12-25); for a Vertretung
  * its details (it is changed in the child's calendar). Below, the block's
  * entries with "Löschen" (the admin's soft delete), and the child's
  * calendar.
@@ -470,16 +487,14 @@ function PlanDetails({
   box,
   date,
   planning,
-  direct = false,
   onClose,
 }: {
   box: SbPlanBox;
   date: string;
   planning: Planning;
-  direct?: boolean;
   onClose?: () => void;
 }) {
-  const [editing, setEditing] = useState(direct);
+  const [editing, setEditing] = useState(false);
   const [standIn, setStandIn] = useState(false);
   const { deleteEntry, dialog: entryDialog } = useDeleteEntry(planning.onSaved);
   const entries =
@@ -554,12 +569,7 @@ function PlanDetails({
           </span>
         )}
       </div>
-      {/* On their own sick day nothing is planned: what they recorded
-          is all Überstunden. */}
-      <DeviationLines
-        planned={box.sbSick ? [] : [box.plan]}
-        entries={box.entries}
-      />
+      <DeviationLines fills={box.fills} />
     </>
   );
   if (editing && !box.vertretung) {
@@ -571,12 +581,12 @@ function PlanDetails({
           isoDate={date}
           editing={{ childId: box.childId, time: box.plan }}
           onSaved={() => {
-            setEditing(direct);
+            setEditing(false);
             onClose?.();
             planning.onSaved();
           }}
           onCancel={() => {
-            setEditing(direct);
+            setEditing(false);
             onClose?.();
           }}
         />
@@ -595,18 +605,19 @@ function PlanDetails({
           Eine Vertretung ändern Sie im Kalender des Kindes.
         </p>
       ) : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="self-start"
-          onClick={() => setEditing(true)}
-        >
-          <Pencil />
-          Zuweisung bearbeiten
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setEditing(true)}
+          >
+            <Pencil />
+            Bearbeiten
+          </Button>
+          {standInButton}
+        </div>
       )}
-      {standInButton}
       <ChildLink childId={box.childId} />
     </div>
   );
@@ -629,6 +640,12 @@ function SbPlanBlock({
 }) {
   const [open, setOpen] = useState(false);
   const boxRef = useHideClipped<HTMLButtonElement>();
+  const badges = sbBadges(box);
+  // Side by side there is no width for words.
+  const inWords = ev.cols === 1 && fitsNotes(box, badges.length);
+  // There the marks go under the time, if they can, and leave the name its
+  // width.
+  const marksBelow = !inWords && ev.cols > 1 && fitsNotes(box, 1);
   const range = useHourRange();
   return (
     <Popover
@@ -642,11 +659,11 @@ function SbPlanBlock({
           aria-label={blockLabel(box)}
           title={blockLabel(box)}
           className={cn(
-            "absolute z-10 flex flex-col overflow-hidden rounded bg-background text-left text-[11px] leading-tight hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            BLOCK_TEXT,
+            "z-10 hover:brightness-[0.97]",
             isGreyedOut(box)
               ? cn(GREYED_OUT_FRAME, "text-muted-foreground")
               : PLAN_FRAME,
-            box.vertretung && VERTRETUNG_MARK,
           )}
           style={slotStyle(ev, range)}
         >
@@ -655,37 +672,33 @@ function SbPlanBlock({
             end={box.end}
             fills={box.fills}
           />
-          <Badges
-            kinds={sbBadges(box)}
-            className="absolute top-0.5 right-0.5 z-10"
-          />
-          <span
-            className="relative flex flex-col items-start gap-0.5 px-1.5 py-1"
-            style={{ paddingRight: sbBadges(box).length * 17 + 4 }}
-          >
-            {/* The child's name is cut short in a narrow block rather
-                than hidden; the time and school go first. */}
+          <span className="flex w-full shrink-0 items-center gap-1">
+            {/* The child's name is cut short in a narrow block rather than
+                hidden; the time and school go first. */}
             <span
-              {...FIT_PART}
-              className="flex max-w-full min-w-0 items-center gap-0.5 rounded bg-background/85 px-1 font-medium"
+              {...FIT_NAME}
+              className="min-w-0 flex-1 truncate text-[13px] font-semibold"
             >
-              <span className="min-w-0 truncate">{box.childName}</span>
+              {box.childName}
             </span>
-            <span
-              {...FIT_PART}
-              className="rounded bg-background/85 px-1 whitespace-nowrap tabular-nums"
-            >
-              {box.start}–{box.end}
-            </span>
-            {box.schoolName ? (
-              <span
-                {...FIT_PART}
-                className="max-w-full rounded bg-background/85 px-1 text-[10px] whitespace-nowrap"
-              >
-                {box.schoolName}
-              </span>
-            ) : null}
+            {inWords || marksBelow ? null : <Badges kinds={badges} />}
           </span>
+          <span
+            {...FIT_PART}
+            className="shrink-0 whitespace-nowrap tabular-nums"
+          >
+            {box.start}–{box.end}
+          </span>
+          {inWords ? <Notes notes={sbNotes(box)} /> : null}
+          {marksBelow ? <Badges kinds={badges} /> : null}
+          {box.schoolName ? (
+            <span
+              {...FIT_PART}
+              className="shrink-0 whitespace-nowrap text-muted-foreground"
+            >
+              {box.schoolName}
+            </span>
+          ) : null}
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -699,7 +712,6 @@ function SbPlanBlock({
             box={box}
             date={date}
             planning={planning}
-            direct
             onClose={() => setOpen(false)}
           />
         ) : null}
@@ -784,7 +796,7 @@ function SbGhostBlock({
           aria-label={ghostLabel(ghost)}
           title={ghostLabel(ghost)}
           className={cn(
-            "absolute z-[5] flex flex-col items-start gap-0.5 overflow-hidden rounded px-1.5 py-1 text-left text-[10px] leading-tight text-sky-900 hover:bg-sky-500/10 dark:text-sky-200",
+            "absolute z-[5] flex flex-col items-start gap-0.5 overflow-hidden rounded px-1.5 py-1 text-left text-[10px] leading-tight text-cal-plan hover:bg-cal-plan-soft",
             GHOST_FRAME,
           )}
           style={slotStyle(ev, range)}
@@ -828,40 +840,47 @@ function DesktopWeek({
     expanders,
   );
   const hours = hoursOf(range);
+  // An empty weekend leaves its width to the school days.
+  const narrow = days.map(
+    (d) =>
+      d.weekday >= 5 &&
+      d.planBoxes.length + d.extraBoxes.length + d.ghosts.length === 0 &&
+      d.notes.length === 0 &&
+      planning.placing?.date !== d.date,
+  );
   return (
     <HourRangeProvider value={range}>
       <div className="overflow-hidden rounded-md border bg-card">
-        <div className="grid grid-cols-[64px_repeat(7,1fr)] border-b bg-muted/40 text-xs">
+        <div
+          className="grid border-b text-xs"
+          style={weekColumns(narrow)}
+        >
           <div />
           {days.map((day) => (
-            <div
+            <DayHead
               key={day.date}
+              weekday={day.weekday}
+              isoDate={day.date}
+              today={day.date === todayIso}
+              narrow={narrow[day.weekday]}
               inert={
                 planning.placing !== undefined &&
                 planning.placing.date !== day.date
               }
               className={cn(
-                "flex min-w-0 flex-col items-center gap-1 border-l px-1.5 py-2",
-                day.date === todayIso && "text-primary",
                 day.tint && TINT_HEADER[day.tint],
                 planning.placing &&
                   planning.placing.date !== day.date &&
                   "opacity-40",
               )}
             >
-              <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                {DAY_SHORT_DE[day.weekday]}
-              </div>
-              <DayNumber
-                isoDate={day.date}
-                today={day.date === todayIso}
-              />
               <DayNotes notes={day.notes} />
               <AddAssignment
                 day={day}
                 planning={planning}
+                className={addInCorner(narrow[day.weekday])}
               />
-            </div>
+            </DayHead>
           ))}
         </div>
         <HourExpander
@@ -870,13 +889,16 @@ function DesktopWeek({
           open={expanders}
           onChange={setExpanders}
         />
-        <div className="grid grid-cols-[64px_repeat(7,1fr)]">
+        <div
+          className="grid"
+          style={weekColumns(narrow)}
+        >
           <div>
             {hours.map((h) => (
               <div
                 key={h}
                 style={{ height: HOUR_HEIGHT }}
-                className="border-b pr-2 text-right text-[11px] text-muted-foreground"
+                className="pr-2 text-right text-xs text-muted-foreground tabular-nums"
               >
                 {String(h).padStart(2, "0")}:00
               </div>
@@ -991,12 +1013,24 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
               entries={extra.entries}
               label={extra.childName}
               onDelete={deleteEntry}
-            />
+            >
+              <ChildLink childId={extra.childId} />
+            </EntryOnlyBox>
           ) : null,
         )}
       </div>
     </div>
   );
+}
+
+/** How a day stands, for the phone's week strip. */
+function dayMark(day: SbDay): DayMark | null {
+  const fills = day.planBoxes.flatMap((b) => b.fills);
+  const has = (kind: FillKind) => fills.some((f) => f.kind === kind);
+  if (has("planMissing")) return "check";
+  if (has("planAssigned")) return "planned";
+  if (has("planEntry")) return "recorded";
+  return has("entryOnly") || day.extraBoxes.length > 0 ? "over" : null;
 }
 
 function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
@@ -1011,60 +1045,34 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
   return (
     <div className="flex flex-col gap-3">
       {entryDialog}
-      <div
+      <DayStrip
+        days={days.map((d) => ({
+          isoDate: d.date,
+          mark: dayMark(d),
+          tint: d.tint,
+        }))}
+        selected={weekday}
+        today={todayIso}
         inert={placing !== undefined}
-        className={cn("grid grid-cols-7 gap-1", placing && "opacity-40")}
-      >
-        {days.map((d, i) => {
-          const selected = i === weekday;
-          return (
-            <button
-              key={d.date}
-              type="button"
-              onClick={() => setWeekday(i)}
-              aria-pressed={selected}
-              className={cn(
-                "flex min-h-[3.25rem] flex-col items-center gap-1 rounded-lg border py-1.5 text-xs transition-colors",
-                selected
-                  ? "border-primary bg-primary/10"
-                  : "border-transparent hover:bg-accent",
-                d.tint && TINT_HEADER[d.tint],
-                d.date === todayIso && !selected && "text-primary",
-              )}
-            >
-              <span className="uppercase text-muted-foreground">
-                {DAY_SHORT_DE[d.weekday]}
-              </span>
-              <DayNumber
-                isoDate={d.date}
-                today={d.date === todayIso}
-              />
-              <span className="flex h-1.5 items-center gap-0.5">
-                {d.planBoxes.length > 0 ? (
-                  <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      d.planBoxes.every(isGreyedOut)
-                        ? "bg-stone-400"
-                        : "bg-sky-600",
-                    )}
-                  />
-                ) : null}
-                {d.extraBoxes.length > 0 ? (
-                  <span className="size-1.5 rounded-full bg-violet-500" />
-                ) : null}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+        onSelect={setWeekday}
+      />
 
-      <div className="text-sm font-semibold">{DAY_LABELS_DE[weekday]}</div>
-      {day.notes.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          <DayNotes notes={day.notes} />
-        </div>
-      ) : null}
+      <div className="relative flex flex-col gap-2">
+        <span className="flex min-h-9 items-center text-base font-semibold">
+          {DAY_LABELS_DE[weekday]}, {dayMonthLabel(day.date)}
+        </span>
+        <AddAssignment
+          key={day.date}
+          day={day}
+          planning={planning}
+          className={ADD_BESIDE_DATE}
+        />
+        {day.notes.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            <DayNotes notes={day.notes} />
+          </div>
+        ) : null}
+      </div>
 
       {placing && placing.date === day.date ? (
         <PlacingList
@@ -1092,7 +1100,7 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
               <li
                 key={`${day.date}:${g.key}`}
                 className={cn(
-                  "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
+                  "flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs",
                   GHOST_FRAME,
                 )}
               >
@@ -1131,7 +1139,6 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
                   isGreyedOut(box)
                     ? cn(GREYED_OUT_FRAME, "text-muted-foreground")
                     : PLAN_FRAME,
-                  box.vertretung && VERTRETUNG_MARK,
                 )}
               >
                 <Badges
@@ -1140,7 +1147,7 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
                 />
                 <span
                   aria-hidden
-                  className="relative w-3 shrink-0 overflow-hidden rounded-sm border"
+                  className="relative w-3 shrink-0"
                 >
                   <FillLayer
                     start={box.start}
@@ -1162,7 +1169,6 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
                 key={`${day.date}:${x.key}`}
                 className={cn(
                   "flex flex-col gap-1 rounded-md p-2",
-                  FILL_CLASSES.entryOnly,
                   ENTRY_ONLY_FRAME,
                 )}
               >
@@ -1170,12 +1176,11 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
                   {x.childName} ·{" "}
                   {x.entries.every((e) => e.indirect)
                     ? "Indirekte Leistung"
-                    : "ohne Stundenplan (Überstunden, +)"}{" "}
-                  ·{" "}
-                  <span className="tabular-nums">
-                    {x.start}–{x.end}
-                  </span>
+                    : "ohne Stundenplan"}
                 </span>
+                <DeviationLines
+                  fills={[{ start: x.start, end: x.end, kind: "entryOnly" }]}
+                />
                 <EntryList
                   entries={x.entries}
                   onDelete={deleteEntry}
@@ -1186,11 +1191,6 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
           </ul>
         )}
       </div>
-      <AddAssignment
-        key={day.date}
-        day={day}
-        planning={planning}
-      />
     </div>
   );
 }

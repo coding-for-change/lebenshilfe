@@ -239,20 +239,24 @@ export function SchoolAssistantApp({
     }
   }
 
-  // The plan of a shown week that lies partly or wholly outside what the page
-  // loaded comes from the server; only its days outside are taken from it.
+  // A shown week that lies partly or wholly outside what the page loaded
+  // comes from the server; only its days outside are taken from it.
   const isLoaded = (iso: string) => iso >= loadedFrom && iso <= loadedUntil;
   const shownMonday = startOfWeekUtc(
     activeTab === "woche" ? weekAnchor : selectedDate,
   );
   const needsWeek =
-    !inPool &&
     activeTab !== "monat" &&
     !(
       isLoaded(formatIsoDateUtc(shownMonday)) &&
       isLoaded(formatIsoDateUtc(addDays(shownMonday, 6)))
     );
-  const ownWeek = useOwnWeek(needsWeek ? formatIsoDateUtc(shownMonday) : null);
+  const ownWeek = useOwnWeek(
+    needsWeek ? formatIsoDateUtc(shownMonday) : null,
+    events,
+  );
+  // Until its week is here, an empty day says nothing about what is planned.
+  const isKnown = (iso: string) => isLoaded(iso) || !!ownWeek;
   const moreChildren = (ownWeek?.children ?? []).filter(
     (c) => !assignedChildren.some((a) => a.id === c.id),
   );
@@ -264,7 +268,10 @@ export function SchoolAssistantApp({
     .filter((id) => !offeredChildIds.includes(id));
   if (newlyOffered.length > 0) {
     setOfferedChildIds([...offeredChildIds, ...newlyOffered]);
-    setSelectedChildIds([...selectedChildIds, ...newlyOffered]);
+    // None selected shows everyone, the new ones included.
+    if (selectedChildIds.length > 0) {
+      setSelectedChildIds([...selectedChildIds, ...newlyOffered]);
+    }
   }
   const shownPlan = {
     assignedChildren: [...assignedChildren, ...moreChildren],
@@ -277,6 +284,29 @@ export function SchoolAssistantApp({
       ...ownWeek?.assignedChildIdsByDate,
       ...assignedChildIdsByDate,
     },
+  };
+
+  const withWeek = <T extends { date: string }>(loaded: T[], week?: T[]) => [
+    ...loaded,
+    ...(week ?? []).filter((x) => !isLoaded(x.date)),
+  ];
+  const shownDays = {
+    events: [
+      ...events,
+      ...(ownWeek?.events ?? []).filter(
+        (e) => !isLoaded(formatIsoDateUtc(e.date)),
+      ),
+    ],
+    childAbsences: withWeek(childAbsences, ownWeek?.childAbsences),
+    substituteOn: withWeek(substituteOn, ownWeek?.substituteOn),
+    pendingVertretungRequests: withWeek(
+      pendingVertretungRequests,
+      ownWeek?.pendingVertretungRequests,
+    ),
+    pendingIndirectRequests: withWeek(
+      pendingIndirectRequests,
+      ownWeek?.pendingIndirectRequests,
+    ),
   };
 
   const lockedMonths = useMemo(
@@ -326,16 +356,17 @@ export function SchoolAssistantApp({
             today={today}
             onSelectDate={setSelectedDate}
             onRequestNewEntry={openNewEntry}
-            events={events}
+            events={shownDays.events}
             lockedMonths={lockedMonths}
             assignedChildren={shownPlan.assignedChildren}
-            childAbsences={childAbsences}
+            childAbsences={shownDays.childAbsences}
             schedules={shownPlan.schedules}
             childSchoolHolidays={shownPlan.childSchoolHolidays}
             assignedChildIdsByDate={shownPlan.assignedChildIdsByDate}
-            substituteOn={substituteOn}
-            pendingVertretungRequests={pendingVertretungRequests}
-            pendingIndirectRequests={pendingIndirectRequests}
+            substituteOn={shownDays.substituteOn}
+            pendingVertretungRequests={shownDays.pendingVertretungRequests}
+            pendingIndirectRequests={shownDays.pendingIndirectRequests}
+            isKnown={isKnown}
           />
         );
       case "woche":
@@ -349,11 +380,14 @@ export function SchoolAssistantApp({
             assignedChildren={shownPlan.assignedChildren}
             selectedChildIds={selectedChildIds}
             onSelectedChildIdsChange={setSelectedChildIds}
-            events={events}
+            events={shownDays.events}
             schedules={shownPlan.schedules}
             childSchoolHolidays={shownPlan.childSchoolHolidays}
             assignedChildIdsByDate={shownPlan.assignedChildIdsByDate}
-            substituteOn={substituteOn}
+            substituteOn={shownDays.substituteOn}
+            pendingVertretungRequests={shownDays.pendingVertretungRequests}
+            pendingIndirectRequests={shownDays.pendingIndirectRequests}
+            isKnown={isKnown}
           />
         );
       case "monat":
@@ -507,15 +541,19 @@ export function SchoolAssistantApp({
             </nav>
           </header>
           <div className="mx-auto w-full max-w-2xl px-4 pt-4 pb-28 sm:pb-10">
-            <div className="mb-4 sm:hidden">
-              <p className="text-xs uppercase tracking-wider text-muted-foreground">
-                Zeiterfassung
-              </p>
-              <p className="text-lg font-semibold">
-                <span className="bg-gradient-to-r from-amber-500 to-rose-500 bg-clip-text text-transparent">
-                  {greeting}
-                </span>
-              </p>
+            {/* On larger screens the sidebar has the logo. */}
+            <div className="mb-4 flex items-center justify-between gap-4 sm:hidden">
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground">Zeiterfassung</p>
+                <p className="text-lg font-semibold break-words">{greeting}</p>
+              </div>
+              <Image
+                src="/lebenshilfe-muenchen-logo_2026.svg"
+                alt="Lebenshilfe München"
+                width={200}
+                height={80}
+                className="h-12 w-auto shrink-0"
+              />
             </div>
             {needsWeek && !ownWeek ? (
               <p
@@ -523,8 +561,8 @@ export function SchoolAssistantApp({
                 className="mb-3 rounded-lg border border-border bg-muted px-3 py-2 text-sm text-muted-foreground"
               >
                 {ownWeek === null
-                  ? "Der Stundenplan dieser Woche konnte nicht geladen werden. Bitte laden Sie die Seite neu."
-                  : "Stundenplan dieser Woche wird geladen…"}
+                  ? "Diese Woche konnte nicht geladen werden. Bitte laden Sie die Seite neu."
+                  : "Diese Woche wird geladen…"}
               </p>
             ) : null}
             {tabContent}
@@ -546,8 +584,8 @@ export function SchoolAssistantApp({
           assignedChildIdsByDate={assignedChildIdsByDate}
           currentUserName={currentUser.name}
           schedules={schedules}
-          substituteOn={substituteOn}
-          events={events}
+          substituteOn={shownDays.substituteOn}
+          events={shownDays.events}
           inPool={inPool}
           childSchoolHolidays={childSchoolHolidays}
           poolSchoolHolidays={poolSchoolHolidays}

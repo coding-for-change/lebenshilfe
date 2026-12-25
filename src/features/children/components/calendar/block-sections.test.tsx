@@ -52,6 +52,7 @@ import {
   BlockSectionButton,
   BlockSectionRow,
   sectionBadges,
+  sectionFills,
   sectionLabel,
   type DayContext,
 } from "./block-sections";
@@ -162,7 +163,6 @@ function renderButton(s: BlockSection, ctx = context()) {
         section={s}
         boxStart="08:00"
         boxEnd="12:30"
-        headerSpace={15}
         context={ctx}
       />
     </div>,
@@ -228,7 +228,7 @@ describe("a section's label", () => {
 });
 
 describe("a Zuweisung's section", () => {
-  it("opens Zuweisung bearbeiten with the person's entries of the day", async () => {
+  it("shows the person's entries of the day, and Zuweisung bearbeiten on “Bearbeiten”", async () => {
     const other: EntryView = {
       ...ENTRY,
       id: "entry-2",
@@ -247,7 +247,7 @@ describe("a Zuweisung's section", () => {
     );
 
     const panel = await screen.findByRole("dialog");
-    expect(panel).toHaveTextContent("Zuweisung bearbeiten · Lea Hoffmann");
+    expect(panel).not.toHaveTextContent("Zuweisung bearbeiten");
     expect(panel).toHaveTextContent("Einträge an diesem Tag");
     expect(
       within(panel).getByRole("button", {
@@ -255,6 +255,8 @@ describe("a Zuweisung's section", () => {
       }),
     ).toBeInTheDocument();
     expect(panel).not.toHaveTextContent("Jonas Vogel");
+    await user.click(within(panel).getByRole("button", { name: "Bearbeiten" }));
+    expect(panel).toHaveTextContent("Zuweisung bearbeiten · Lea Hoffmann");
   });
 
   it("deletes an entry after asking in the app's own dialog, with the admin's soft delete", async () => {
@@ -289,7 +291,7 @@ describe("a Zuweisung's section", () => {
     expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht.");
   });
 
-  it("deletes nothing when the admin says no, and keeps the form open", async () => {
+  it("deletes nothing when the admin says no, and keeps the details open", async () => {
     const { user, ctx } = renderButton(section({}));
 
     await user.click(
@@ -315,9 +317,7 @@ describe("a Zuweisung's section", () => {
         screen.queryByRole("dialog", { name: /löschen\?$/ }),
       ).not.toBeInTheDocument(),
     );
-    expect(
-      screen.getByText("Zuweisung bearbeiten · Lea Hoffmann"),
-    ).toBeVisible();
+    expect(screen.getByText("Einträge an diesem Tag")).toBeVisible();
     expect(actions.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
     expect(ctx.onChanged).not.toHaveBeenCalled();
   });
@@ -364,13 +364,23 @@ describe("a Zuweisung's section", () => {
 
   // Decided by the developer 2026-12-24: each mark a solid circle in the
   // section's corner, side by side, its meaning in the label and tooltip.
-  it("puts a section's marks side by side in its corner, and names them", () => {
+  it("puts a short section's marks side by side, and names them", () => {
     const fills: Fill[] = [
       { start: "08:00", end: "10:00", kind: "planMissing" },
     ];
+    expect(sectionBadges(section({ kind: "substitute" }), fills)).toEqual([
+      "minus",
+      "vertretung",
+    ]);
+    // The missing entry is someone else's: nobody waits for one of theirs.
     expect(
       sectionBadges(section({ kind: "substitute", sick: true }), fills),
-    ).toEqual(["minus", "vertretung", "sbSick"]);
+    ).toEqual(["vertretung", "sbSick"]);
+    const sick = section({ kind: "sick" });
+    expect(sectionBadges(sick, fills)).toEqual(["sbSick"]);
+    expect(sectionFills(sick, fills)).toEqual([
+      { start: "08:00", end: "10:00", kind: "greyedOut" },
+    ]);
     expect(sectionBadges(section({ kind: "open", name: "" }))).toEqual([
       "unassigned",
     ]);
@@ -384,18 +394,23 @@ describe("a Zuweisung's section", () => {
     render(
       <div className="relative h-40">
         <BlockSectionButton
-          section={section({ kind: "substitute", sick: true })}
+          section={section({
+            kind: "substitute",
+            sick: true,
+            end: "08:45",
+            sickEntryOf: ["Lea Hoffmann"],
+          })}
           boxStart="08:00"
           boxEnd="12:00"
-          headerSpace={15}
           fills={fills}
           context={context()}
         />
       </div>,
     );
     const button = screen.getByRole("button", {
-      name: "Vertretung Lea Hoffmann 08:00–10:00, krank, Minusstunden",
+      name: "Vertretung Lea Hoffmann 08:00–08:45, krank, Eintrag trotz Krankmeldung: Lea Hoffmann",
     });
+    expect(button.querySelector("[data-note]")).toBeNull();
     expect(
       [...button.querySelectorAll("[data-badge]")].map((b) => [
         b.getAttribute("data-badge"),
@@ -403,15 +418,143 @@ describe("a Zuweisung's section", () => {
         b.textContent,
       ]),
     ).toEqual([
-      ["minus", "Minusstunden", "−"],
       ["vertretung", "Vertretung", ""],
       ["sbSick", "Schulbegleiter krank", ""],
+      ["sickEntry", "Eintrag trotz Krankmeldung", ""],
     ]);
     // Solid, never red.
     for (const b of button.querySelectorAll("[data-badge]")) {
-      expect(b.className).toMatch(/bg-(violet|orange|stone)-[67]00/);
+      expect(b.className).toMatch(/bg-(cal-(check|standin)|stone-600)/);
       expect(b.className).not.toMatch(/red/);
     }
+  });
+
+  // Reworked 2026-12-25: where there is room, words instead of marks.
+  it("says its marks in words where it is long enough", () => {
+    const fills: Fill[] = [
+      { start: "08:00", end: "08:30", kind: "planEntry" },
+      { start: "08:30", end: "10:00", kind: "planMissing" },
+    ];
+    const { container } = render(
+      <BlockSectionButton
+        section={section({})}
+        boxStart="08:00"
+        boxEnd="12:00"
+        fills={fills}
+        context={context()}
+      />,
+    );
+    expect(container.querySelector('[data-note="minus"]')).toHaveTextContent(
+      "−1:30 fehlt",
+    );
+    expect(container.querySelector("[data-badge]")).toBeNull();
+  });
+
+  it("gives each person their own rail, side by side only the missing hours", () => {
+    // Someone else's entry fills the block; this person has none until 09:00.
+    const s = section({
+      lanes: 2,
+      unrecorded: {
+        spans: [{ start: "08:00", end: "09:00" }],
+        by: ["Jonas Vogel"],
+      },
+    });
+    const fills: Fill[] = [{ start: "08:00", end: "12:00", kind: "planEntry" }];
+    expect(sectionFills(s, fills)).toEqual([
+      { start: "08:00", end: "09:00", kind: "planMissing" },
+      { start: "09:00", end: "10:00", kind: "planEntry" },
+    ]);
+    render(
+      <BlockSectionButton
+        section={s}
+        boxStart="08:00"
+        boxEnd="12:00"
+        fills={fills}
+        context={context()}
+      />,
+    );
+    const button = screen.getByRole("button");
+    expect(button).toHaveTextContent("Lea H.");
+    expect(button).toHaveTextContent("bis 10:00");
+    expect(button.querySelector('[data-note="minus"]')).toHaveTextContent(
+      /^−1:00$/,
+    );
+  });
+
+  it("puts a short section's mark beside its name, also side by side", () => {
+    render(
+      <BlockSectionButton
+        section={section({ lanes: 2, end: "08:45" })}
+        boxStart="08:00"
+        boxEnd="12:00"
+        fills={[{ start: "08:00", end: "08:45", kind: "planMissing" }]}
+        context={context()}
+      />,
+    );
+    const button = screen.getByRole("button");
+    const line = screen.getByText("Lea H.").parentElement!;
+    expect(line.querySelector('[data-badge="minus"]')).not.toBeNull();
+    expect(button.querySelectorAll("[data-badge]")).toHaveLength(1);
+  });
+
+  it("says who stood in without a plan, who recorded while sick, and who has no account", () => {
+    const show = (over: Partial<BlockSection>) => {
+      const { container, unmount } = render(
+        <BlockSectionButton
+          section={section(over)}
+          boxStart="08:00"
+          boxEnd="12:00"
+          fills={[{ start: "08:00", end: "12:00", kind: "planEntry" }]}
+          context={context()}
+        />,
+      );
+      const seen = {
+        label: screen.getByRole("button").getAttribute("aria-label"),
+        notes: [...container.querySelectorAll("[data-note]")].map(
+          (n) => n.textContent,
+        ),
+      };
+      unmount();
+      return seen;
+    };
+
+    expect(show({ standIn: ["Anna Schmidt"] })).toEqual({
+      label: "Zuweisung Lea Hoffmann 08:00–10:00, vertreten von Anna Schmidt",
+      notes: ["vertreten von Anna S."],
+    });
+    expect(show({ kind: "sick", standIn: ["Anna Schmidt"] }).notes).toEqual([
+      "vertreten von Anna S.",
+      "krank",
+    ]);
+    expect(show({ sickEntryOf: ["Anna Schmidt"] })).toEqual({
+      label:
+        "Zuweisung Lea Hoffmann 08:00–10:00, Eintrag trotz Krankmeldung: Anna Schmidt",
+      notes: ["Eintrag trotz Krankmeldung"],
+    });
+    expect(
+      show({
+        userId: null,
+        unrecorded: {
+          spans: [{ start: "08:00", end: "10:00" }],
+          by: ["Anna Schmidt"],
+          noAccount: true,
+        },
+      }).label,
+    ).toBe(
+      "Zuweisung Lea Hoffmann 08:00–10:00, kein Eintrag (noch kein Konto) – erfasst von Anna Schmidt",
+    );
+  });
+
+  it("draws a sick person's rail grey, and none for a gap nobody recorded", () => {
+    const fills: Fill[] = [
+      { start: "08:00", end: "12:00", kind: "planUnassigned" },
+    ];
+    expect(sectionFills(section({ kind: "sick" }), fills)).toEqual([
+      { start: "08:00", end: "10:00", kind: "greyedOut" },
+    ]);
+    expect(sectionFills(section({ kind: "open", name: "" }), fills)).toEqual(
+      [],
+    );
   });
 
   it("names a sick Schulbegleiter whom nobody covers", async () => {
@@ -488,9 +631,11 @@ describe("a Vertretung's section", () => {
       }),
     );
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "Vertretung bearbeiten",
-    );
+    const panel = await screen.findByRole("dialog");
+    expect(panel).toHaveTextContent("Vertritt Lea Hoffmann");
+    expect(panel).toHaveTextContent("Kein Eintrag an diesem Tag.");
+    await user.click(within(panel).getByRole("button", { name: "Bearbeiten" }));
+    expect(panel).toHaveTextContent("Vertretung bearbeiten");
   });
 
   it("asks “Wer springt ein?” and names whom it replaces in one line (decided 2026-12-24)", async () => {
@@ -512,6 +657,7 @@ describe("a Vertretung's section", () => {
       }),
     );
     const panel = within(await screen.findByRole("dialog"));
+    await user.click(panel.getByRole("button", { name: "Bearbeiten" }));
     expect(panel.getByText("Wer fällt aus?")).toBeInTheDocument();
     expect(
       panel.getByText("Lea Hoffmann (krank)").parentElement,
@@ -542,6 +688,8 @@ describe("a Vertretung's section", () => {
       }),
     );
     const panel = within(await screen.findByRole("dialog"));
+    expect(panel.getByText("Einträge an diesem Tag")).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Bearbeiten" }));
     expect(
       panel.getByRole("button", { name: "Vertretung löschen" }),
     ).toBeInTheDocument();
@@ -581,17 +729,16 @@ describe("a ghost of the weekly Zuweisung", () => {
     const gap = screen.getByRole("button", {
       name: "ohne Zuweisung, 08:00–10:00, Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)",
     });
-    expect(gap).toHaveClass("outline-dashed");
+    expect(gap).toHaveClass("border-dashed");
     expect(
-      [...gap.querySelectorAll("[data-badge]")].map((b) => [
-        b.getAttribute("data-badge"),
-        b.getAttribute("title"),
+      [...gap.querySelectorAll("[data-note]")].map((n) => [
+        n.getAttribute("data-note"),
+        n.textContent,
       ]),
     ).toEqual([
-      ["unassigned", "ohne Zuweisung, 08:00–10:00"],
-      ["ghost", "Lea Hoffmann ist hier normalerweise eingeteilt (08:00–10:00)"],
+      ["unassigned", "!ohne Zuweisung"],
+      ["ghost", "sonst Lea H."],
     ]);
-    expect(gap).toHaveTextContent(/^!$/);
 
     await user.click(gap);
     const panel = within(await screen.findByRole("dialog"));
@@ -836,8 +983,8 @@ describe("on the phone", () => {
     expect(row).toHaveTextContent("08:00–10:00");
     await user.click(row);
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "Zuweisung bearbeiten · Lea Hoffmann",
-    );
+    const panel = await screen.findByRole("dialog");
+    await user.click(within(panel).getByRole("button", { name: "Bearbeiten" }));
+    expect(panel).toHaveTextContent("Zuweisung bearbeiten · Lea Hoffmann");
   });
 });

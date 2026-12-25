@@ -369,6 +369,15 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A signature must only cover what the person signing saw ([#491], [#524]). The total alone could stay the same while the entries behind it changed.
 - **Status:** Built in [#586].
 
+### Older and later weeks show what was recorded in them
+
+- **Date:** 2026-12-26 (decided by the developer)
+- **Decision:** When a Schulbegleiter opens a day or week outside the months the start page loads, the app also loads what they recorded in it: their entries and sick days, their Vertretungen, their open requests and their children's sick days. Until now only the Stundenplan came, so a week in which they had worked looked empty.
+- **How:** The start page and `getOwnChildrenInWeekOfAction` read it with one use case (`getOwnRecordedDays`), so both show the same and follow the same rules on what a substitute may see.
+- **While it loads:** An empty day says "Noch nicht geladen", also when loading failed, not that nothing is planned or recorded.
+- **Kept as is:** The month view and the hand-over still offer only the loaded months.
+- **Status:** Built in #TBD.
+
 ### Confirming an admin's correction works in a handed-over month
 
 - **Date:** 2026-12-18
@@ -531,6 +540,46 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** To see a block's details an admin had to hit the thin top edge, and new admins didn't find it; a click elsewhere opened something else, and a click on the top edge could move the block by accident. "10:00–10:59 Uhr" read like a typo for a day still running.
 - **Status:** Built in #TBD (calendar feedback).
 
+### The child's calendar has a details column: the week and what to check
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** From a window of 1200 px the child's calendar has a column on the right.
+  - While no block is open it shows "Diese Woche": the hours of the Stundenplan, recorded and "ohne Eintrag", and "Zu prüfen": someone's time without their entry, time without Zuweisung, a sick Schulbegleiter nobody stands in for, and entries made while sick. The same on several days is one line with its days; a click on a day opens its block. Überstunden are not listed: they are recorded, nothing is open.
+  - A click in a block opens the block's panel there instead of on top of the calendar, so the week stays visible; "Diese Woche" or Esc goes back. On a narrower screen the panel still opens at the block, since the days would get too small beside a column; on the phone in its sheet.
+  - Everywhere, a person's card first shows what is there (their entries), then "Bearbeiten" opens the form. "Entfernen", "Vertretung löschen" and "Block an diesem Tag entfernen" are quiet red text, no longer solid red buttons.
+- **Why:** A click opened an edit form that covered the calendar, where an admin mostly wants to look something up; and what needs attention had to be found block by block.
+- **Status:** Built in #TBD (calendar rework). The numbers are the calendar's own display, not the billing's.
+
+### The phone's week strip says how each day stands
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** On the phone both admin calendars share one week strip (`DayStrip`). Under each date is one rail in the look of the blocks' rails: filled (recorded), outlined (planned), hatched amber (something to check) or solid amber (only Überstunden); days off are tinted. In the child's calendar "something to check" is the same as in "Zu prüfen" of the details column. The "+" sits beside the day's date, a block marks a thing once, with its words, and time without Zuweisung says so instead of only "!".
+- **Why:** The coloured dots were the same on nearly every day and explained nowhere, and one missing entry was marked three times in the same block.
+- **Status:** Built in #TBD (calendar rework).
+
+### The Schulbegleiter's week is one row per day
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** The "Woche" tab shows a row per day instead of seven columns with an hour grid: the children's names and times, a rail on the left as in the admin calendars (filled = recorded, outlined = Stundenplan), the ⇆ mark of a Vertretung, holidays, "Krank" and the day's own hours. A tap opens the day. An entry stands in for the same child's Stundenplan at that time, and for the Vertretung it was recorded for. The day view's week strip is the shared `DayStrip` with the same marks, and the month of the "Lehrer Ansicht" draws its days the same way: a rail for recorded time, icons for Vertretung, sick days and holidays, whose names stand under the month. The month leaves out the Stundenplan, which is loaded only for the weeks around today. The day view's boxes share one card (`DayCard`) with the same rail; a sick child, the own sick day and holidays keep the colour and icon they have in the admin calendars.
+- **Not shown: missing entries.** The app is given a child's whole Stundenplan on a day the Schulbegleiter is assigned, not the times of their Zuweisung. Someone assigned 08:00–10:00 would see 10:00–13:00 marked as missing. Showing it needs their own times from the server first.
+- **Why:** Seven columns on a phone left about 45 px each, so names and times were cut off, and the colours differed from the admin calendars.
+- **Status:** Built in #TBD (calendar rework).
+
+### One look for all calendar screens and the entry form
+
+- **Date:** 2026-12-25 (decided by the developer: checked for inconsistencies)
+- **Decision:**
+  - Amber means only "something to check or to do", in the forms' notices too. What is only information is grey. A chosen kind of entry in "Neuer Eintrag" is black, whichever it is; Vertretung was orange and Krank red, as if something were wrong.
+  - The admin's calendar of a Schulbegleiter shows a block's details first and the form after "Bearbeiten", as the child's calendar does. Its week line names what it counts ("Ohne Eintrag 9:00 h", "Überstunden 1:30 h") instead of "−9:00" and "+1:30".
+  - The notes in a block are short enough for the narrow days beside the details column: "0:45 fehlt", "vertritt Lea H.", "krank, offen". Tooltip, label and details keep the full words.
+- **Status:** Built in #TBD (calendar rework).
+
+### Requests still to be checked show in the Schulbegleiter's week
+
+- **Date:** 2026-12-26 (found in a review; agreed with the developer)
+- **Decision:** Work by a typed name that the admins still have to check shows in "Woche" and the week strip too, as recorded, with "wird geprüft", whatever the child filter says. The month of the "Lehrer Ansicht" leaves it out: the teacher signs only what counts already.
+- **Status:** Built in #TBD (calendar rework).
+
 ### Adding from "+": choose, then tap
 
 - **Date:** 2026-12-24 (decided by the developer)
@@ -566,11 +615,29 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** Always on, with no setting: blue is the plan (filled: recorded; striped: open; faint with "!": ohne Zuweisung). Überstunden violet with "+", Minusstunden violet hatched with "−". Kind krank pink, Schulbegleiter krank warm grey (stone), Ferien green, Vertretung orange, each with an icon (palm tree, thermometer, bed, swap). Holiday chips read "Ferien" in both calendars, with the holiday's name and end in the tooltip. One legend for both calendars, without "ohne Zuweisung" in the Schulbegleiter's (2026-12-25). Checked: every text and mark meets WCAG AA (4.5:1; the lowest, "−" on the violet stripes, 4.7:1); the Minusstunden stripes and the sick frame were raised to 3:1 against the grid. Under simulated deuteranopia and protanopia (Machado 2009) violet stays clearly apart from pink and from stone; pink and stone come close under deuteranopia (CIEDE2000 about 7), so the two sick days are told apart by their icon and their words, never by colour alone.
 - **Why:** Red meant three things (a sick child, a sick Schulbegleiter, a deviation), and colour alone fails colour-blind admins.
 - **Status:** Built in #TBD (calendar feedback). A "colour-blind mode" setting was not needed: the marks are always there.
+- **Update 2026-12-25 (decided by the developer): quieter colours.** They replace the colours named in the older calendar entries: slate is the plan (instead of blue), amber is anything to check (Minusstunden, Überstunden, ohne Zuweisung; instead of violet and blue), sky is a Vertretung (instead of orange). Pink, stone and green stay. The colour sits in a rail on the left of each section, filled (recorded), outlined (planned) or hatched (missing), and the marks stand in words where there is room; the legend opens from a button.
 - **Update 2026-12-24 (decided by the developer):**
   - Every mark is a solid circle with a white glyph, the same size (16 px) in the blocks and in the legend, so it stands out on stripes: "−"/"+" violet-600, "!" (ohne Zuweisung) and ↺ (normalerweise eingeteilt) sky-700, ⇆ orange-700, the bed stone-600. White on them: 5.9, 5.9, 5.2 and 7.6:1.
   - One mark per meaning: where the violet "−" or "+" already shows, the red "!" is gone, and gaps carry no red "!". Red stays free for something truly urgent.
   - Someone planned whose time is over without an entry of their own, while someone else's entry fills that time (both planned "zusätzlich", or a stand-in nobody entered), is shown like any missing hours (decided by the developer 2026-12-24, option b): the violet "−" on that person's own section, with the tooltip and screen-reader text "kein Eintrag – erfasst von Jonas Vogel", and in the block's panel the violet line "Ohne Eintrag von Lea Hoffmann: 08:00–10:00 Uhr – erfasst von Jonas Vogel". The child's time stays "erfasst" (blue), so billing is unchanged. The red "!" ("Ohne eigenen Eintrag") is gone from the calendar and from the legend; there is no red mark left. No "Als Vertretung eintragen" button: the admin asks the person to record it, or enters them as sick or the Vertretung by hand.
   - The legend is larger (14 px text in the text colour) and shows each item only in the colours the calendar draws it with: Ferien and Kind krank as the day-head chips, erfasst and Minusstunden with the block's frame, Vertretung as the orange edge with its mark. Tests check both directions: the legend draws only the calendar's colours (`plan-boxes.test.tsx`), and the child calendar draws each legend item's mark, chip and fill where it shows that meaning (`week-calendar.test.tsx`).
+
+### The child's calendar says when someone else was there, or a sick person recorded
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** Three hints in the child's calendar; hours and billing stay as they are.
+  - A Vertretung someone reported themselves still counts as cover for its own times, so no hours are missing. The section of the person assigned now says so: "⇆ vertreten von Anna Schmidt", and the block's panel "Vertretung selbst gemeldet: Anna Schmidt, 08:00–13:00 Uhr". Covered for all of their time, the person is struck through as "vertreten". It is information, not a warning: they have nothing to record.
+  - An entry of someone reported sick that day gets an amber triangle, "Eintrag trotz Krankmeldung", on their own section, else on the first one at its time. The panel names it: "Anna Schmidt ist krank gemeldet, hat aber einen Eintrag 08:00–12:00 Uhr". One of the two is wrong, so an admin checks it. The entry counts as recorded all the same.
+  - Someone without an account is named like everyone else when their time is over without an entry, with "(hat noch kein Konto)". Until then they were left out.
+- **Why:** On two days next to each other one named a missing entry and the other said nothing, though in both someone else had recorded the time. A block filled by a reported Vertretung looked as if the person assigned had been there.
+- **Status:** Built in #TBD (calendar feedback).
+
+### Work and an own sick report on the same day: the form warns, but saves
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** In "Neuer Eintrag", work of any kind (Direkt, Vertretung, Indirekt, pool work) on a day the Schulbegleiter is reported sick themselves, by their own report or an admin's, shows an amber warning under the date before they sign. The other way round, an own sick report on a day with recorded work warns too and names the times. Both can still be saved, and the work counts as recorded; the child's calendar marks it "Eintrag trotz Krankmeldung". The form knows the days the page has loaded (six months back) and the week shown; for another date it says nothing.
+- **Why:** The Schulbegleiter knows best which of the two is wrong, and can put it right at once. Warn rather than block, as for work on a child's sick day: a sick report can be wrong, or they went to work later that day.
+- **Status:** Built in #TBD (calendar feedback).
 
 ### A Schulbegleiter's calendar shows no time "ohne Zuweisung"
 

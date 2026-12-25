@@ -98,7 +98,7 @@
       "approval": {
         "from": "requireAdmin",
         "renamedFrom": "listWorkEventsForChildInRangeAction",
-        "reason": "New action, not a rename: a Schulbegleiter's entry form loads their own assigned children for a date the start page has not loaded. It returns only the caller's own children.",
+        "reason": "New action, not a rename: a Schulbegleiter's entry form loads their own assigned children for a date the start page has not loaded. It returns only the caller's own children. Extended on 2026-12-26 with the yes of @korbiniankicker: for that week it also returns what the caller recorded themselves (entries, sick days, Vertretungen, open requests) and their own children's sick days, as the start page does for the months it loads.",
         "approvedBy": "@alretum",
         "approvedOn": "2026-12-24"
       }

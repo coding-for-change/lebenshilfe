@@ -74,6 +74,7 @@ export function ChildDetailSheet({
         }
         // Inner Tabs owns its own scroll container so the TabsList stays pinned.
         bodyClassName="overflow-hidden p-4"
+        wide={activeTab === "calendar"}
         // Only the "Allgemeines" tab has editable fields to save; the
         // Hauptadmin's data-subject export sits next to them. The other tabs
         // keep the full height for history and calendar.

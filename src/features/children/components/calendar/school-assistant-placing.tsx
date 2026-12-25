@@ -239,7 +239,6 @@ export function PlacingColumnLayer({
                 section={section}
                 boxStart={box.start}
                 boxEnd={box.end}
-                headerSpace={2}
                 fills={box.fills}
                 context={context}
               />
@@ -347,7 +346,7 @@ function UnplacedTarget({
           type="button"
           data-placing-target=""
           aria-label={`Zuweisung ${name}, Zeit nicht bekannt: hier eintragen`}
-          className="w-full rounded-md border border-dashed px-2 py-1.5 text-left text-xs ring-2 ring-inset ring-sky-600/70"
+          className="w-full rounded-md border border-dashed px-2 py-1.5 text-left text-xs ring-2 ring-inset ring-cal-plan/60"
         >
           {name} · Zeit nicht bekannt
         </button>
@@ -676,6 +675,7 @@ export function SchoolAssistantAddMenu({
   isoDate,
   label,
   dayChildren,
+  className,
   disabled,
   onPlace,
   onSaved,
@@ -687,6 +687,8 @@ export function SchoolAssistantAddMenu({
   label: string;
   /** The children planned with them that day: offered first for "Kind krank". */
   dayChildren: { id: string; name: string }[];
+  /** Where it goes in a day head (see addInCorner). */
+  className?: string;
   disabled?: boolean;
   onPlace: (start: {
     kind: Placing["kind"];
@@ -722,9 +724,12 @@ export function SchoolAssistantAddMenu({
           type="button"
           aria-label={label}
           disabled={disabled}
-          className="flex h-6 w-full items-center justify-center rounded-md border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors hover:border-primary hover:bg-accent/50 hover:text-foreground disabled:opacity-40"
+          className={cn(
+            "flex h-6 w-full items-center justify-center rounded-md border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors hover:border-primary hover:bg-accent/50 hover:text-foreground disabled:opacity-40",
+            className,
+          )}
         >
-          <Plus className="size-3" />
+          <Plus className="size-4" />
         </button>
       </PopoverTrigger>
       <PopoverContent

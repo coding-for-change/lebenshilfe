@@ -580,6 +580,165 @@ describe("NewEntrySheet saving", () => {
 // empty. The form has `noValidate`, so the browser no longer stops it. The
 // form refuses it before the signature, so nobody signs only to read
 // "Ungültiges Datum." from the server afterwards (finding on #362).
+// Decided by the developer 2026-12-25: the Schulbegleiter is warned, not
+// stopped, since they may have worked all the same.
+describe("NewEntrySheet for work on a day the user is reported sick", () => {
+  const NOW = "2026-12-03T09:00:00.000Z"; // a Thursday
+  const sickOn = (iso: string, deleted = false) => ({
+    id: `sick-${iso}`,
+    type: "SICK" as const,
+    date: day(iso),
+    childId: null,
+    startTime: null,
+    endTime: null,
+    deleted,
+  });
+  const warning = () =>
+    screen.queryByText(/^Sie sind an diesem Tag krank gemeldet/);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.createEvent.mockResolvedValue({
+      ok: true,
+      data: { createdCount: 1, signatureKey: "k" },
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("warns at the date for every kind of work, and still saves", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(NOW, { events: [sickOn("2026-12-02")] });
+    const date = sheet.openOn("2026-12-02");
+
+    expect(date).toHaveAccessibleDescription(
+      "Sie sind an diesem Tag krank gemeldet. Bitte prüfen Sie das Datum. Haben Sie trotzdem gearbeitet, können Sie den Eintrag speichern.",
+    );
+    for (const kind of ["Vertretung", "Indirekt", "Direkt"]) {
+      await user.click(screen.getByRole("button", { name: kind }));
+      expect(warning(), kind).toBeInTheDocument();
+    }
+
+    await user.click(
+      screen.getByRole("button", { name: "Speichern & signieren" }),
+    );
+    await user.click(screen.getByText("Unterschrift bestätigen"));
+    await waitFor(() =>
+      expect(save.createEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "WORK", date: "2026-12-02" }),
+      ),
+    );
+  });
+
+  it("warns in a pool too", () => {
+    mountSheet(NOW, { inPool: true, events: [sickOn("2026-12-02")] }).openOn(
+      "2026-12-02",
+    );
+    expect(warning()).toBeInTheDocument();
+  });
+
+  it("follows the date, and says nothing for a sick report or a deleted one", async () => {
+    const user = userEvent.setup();
+    const sheet = mountSheet(NOW, {
+      events: [sickOn("2026-12-02"), sickOn("2026-12-01", true)],
+    });
+    const date = sheet.openOn("2026-12-03");
+    expect(warning()).toBeNull();
+
+    fireEvent.change(date, { target: { value: "2026-12-02" } });
+    expect(warning()).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    expect(warning()).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Arbeit" }));
+    fireEvent.change(date, { target: { value: "2026-12-01" } });
+    expect(warning()).toBeNull();
+  });
+});
+
+describe("NewEntrySheet for an own sick report on a day with work", () => {
+  const work = (
+    id: string,
+    startTime: string,
+    endTime: string,
+    over: { type?: "WORK" | "INDIRECT"; deleted?: boolean } = {},
+  ) => ({
+    id,
+    type: "WORK" as const,
+    date: day("2026-12-02"),
+    childId: id,
+    startTime,
+    endTime,
+    ...over,
+  });
+  const warning = () =>
+    screen.queryByText(/^Sie haben an diesem Tag schon Arbeit eingetragen/);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    save.createEvent.mockResolvedValue({
+      ok: true,
+      data: { createdCount: 1, signatureKey: "k" },
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("names the recorded times once each, and still saves", async () => {
+    const user = userEvent.setup();
+    const date = mountSheet("2026-12-03T09:00:00.000Z", {
+      events: [
+        work("c", "13:00", "14:00", { type: "INDIRECT" }),
+        work("a", "08:00", "12:00"),
+        work("b", "08:00", "12:00"),
+        work("d", "15:00", "16:00", { deleted: true }),
+      ],
+    }).openOn("2026-12-02");
+    expect(warning()).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    // Not before the user says it is them: a child's sick report is no
+    // contradiction.
+    expect(warning()).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+    );
+    expect(date).toHaveAccessibleDescription(
+      "Sie haben an diesem Tag schon Arbeit eingetragen (08:00–12:00, 13:00–14:00 Uhr). Bitte prüfen Sie das Datum. Stimmt beides, können Sie die Krankmeldung speichern.",
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Speichern & signieren" }),
+    );
+    await user.click(screen.getByText("Unterschrift bestätigen"));
+    await waitFor(() =>
+      expect(save.createEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "SICK", date: "2026-12-02" }),
+      ),
+    );
+  });
+
+  it("says nothing for a child's sick report, or on a day without work", async () => {
+    const user = userEvent.setup();
+    const date = mountSheet("2026-12-03T09:00:00.000Z", {
+      events: [work("a", "08:00", "12:00")],
+    }).openOn("2026-12-02");
+    await user.click(screen.getByRole("button", { name: "Krank" }));
+    await user.click(screen.getByRole("button", { name: "Lina Beispielkind" }));
+    expect(warning()).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Zurück" }));
+    await user.click(
+      screen.getByRole("button", { name: "Ich (eigene Krankmeldung)" }),
+    );
+    expect(warning()).toBeInTheDocument();
+    fireEvent.change(date, { target: { value: "2026-12-04" } });
+    expect(warning()).toBeNull();
+  });
+});
+
 describe("NewEntrySheet with an incomplete date", () => {
   const INVALID_DATE_ERROR = "Ungültiges Datum.";
 
@@ -1487,7 +1646,7 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("");
     expect(
       screen.getByText("Kind krank melden").parentElement,
-    ).toHaveTextContent("Lina Beispielkind · 2026-12-01");
+    ).toHaveTextContent("Lina Beispielkind · 01.12.2026");
     await user.type(
       screen.getByLabelText("Notiz (optional)"),
       "Eltern haben angerufen",

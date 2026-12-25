@@ -368,9 +368,19 @@ describe("a Zuweisung's section", () => {
     const fills: Fill[] = [
       { start: "08:00", end: "10:00", kind: "planMissing" },
     ];
+    expect(sectionBadges(section({ kind: "substitute" }), fills)).toEqual([
+      "minus",
+      "vertretung",
+    ]);
+    // The missing entry is someone else's: nobody waits for one of theirs.
     expect(
       sectionBadges(section({ kind: "substitute", sick: true }), fills),
-    ).toEqual(["minus", "vertretung", "sbSick"]);
+    ).toEqual(["vertretung", "sbSick"]);
+    const sick = section({ kind: "sick" });
+    expect(sectionBadges(sick, fills)).toEqual(["sbSick"]);
+    expect(sectionFills(sick, fills)).toEqual([
+      { start: "08:00", end: "10:00", kind: "greyedOut" },
+    ]);
     expect(sectionBadges(section({ kind: "open", name: "" }))).toEqual([
       "unassigned",
     ]);
@@ -384,7 +394,12 @@ describe("a Zuweisung's section", () => {
     render(
       <div className="relative h-40">
         <BlockSectionButton
-          section={section({ kind: "substitute", sick: true, end: "08:45" })}
+          section={section({
+            kind: "substitute",
+            sick: true,
+            end: "08:45",
+            sickEntryOf: ["Lea Hoffmann"],
+          })}
           boxStart="08:00"
           boxEnd="12:00"
           fills={fills}
@@ -393,7 +408,7 @@ describe("a Zuweisung's section", () => {
       </div>,
     );
     const button = screen.getByRole("button", {
-      name: "Vertretung Lea Hoffmann 08:00–08:45, krank, Minusstunden",
+      name: "Vertretung Lea Hoffmann 08:00–08:45, krank, Eintrag trotz Krankmeldung: Lea Hoffmann",
     });
     expect(button.querySelector("[data-note]")).toBeNull();
     expect(
@@ -403,9 +418,9 @@ describe("a Zuweisung's section", () => {
         b.textContent,
       ]),
     ).toEqual([
-      ["minus", "Minusstunden", "−"],
       ["vertretung", "Vertretung", ""],
       ["sbSick", "Schulbegleiter krank", ""],
+      ["sickEntry", "Eintrag trotz Krankmeldung", ""],
     ]);
     // Solid, never red.
     for (const b of button.querySelectorAll("[data-badge]")) {

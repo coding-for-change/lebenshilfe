@@ -84,6 +84,42 @@ describe("weekChecks", () => {
     ).toContainEqual(["sickEntry", "Anna", "08:00-10:00", "0"]);
   });
 
+  it("names each of two people who are sick one after the other", () => {
+    const ben = {
+      ...anna,
+      id: "a-ben",
+      profileId: "p-ben",
+      userId: "u-ben",
+      userName: "Ben",
+      startTime: "10:00",
+      endTime: "12:00",
+    };
+    const checks = weekChecks([
+      day({
+        assignments: [anna, ben],
+        sickUserIds: new Set(["u-anna", "u-ben"]),
+      }),
+    ]);
+    expect(
+      checks.map((c) => [c.kind, c.name, c.spans, c.places[0].section?.name]),
+    ).toEqual([
+      ["sbSick", "Anna", [{ start: "08:00", end: "10:00" }], "Anna"],
+      ["sbSick", "Ben", [{ start: "10:00", end: "12:00" }], "Ben"],
+    ]);
+  });
+
+  it("names a sick person once for two Zuweisungen that touch", () => {
+    const later = { ...anna, id: "a2", startTime: "10:00", endTime: "12:00" };
+    expect(
+      brief([
+        day({
+          assignments: [anna, later],
+          sickUserIds: new Set(["u-anna"]),
+        }),
+      ]),
+    ).toEqual([["sbSick", "Anna", "08:00-12:00", "0"]]);
+  });
+
   it("has no block to open for an entry outside the Stundenplan", () => {
     const [check] = weekChecks([
       day({

@@ -1,4 +1,10 @@
-import { minutesOf, overlaps, spanMinutes } from "@/lib/calendar-fill";
+import {
+  intersectSpans,
+  minutesOf,
+  overlaps,
+  spanMinutes,
+  unionSpans,
+} from "@/lib/calendar-fill";
 import type { DayMark } from "@/components/calendar/day-strip";
 import type { BlockSection, ChildDay, MissingSpan } from "./child-day";
 
@@ -118,14 +124,18 @@ export function weekChecks(days: ChildDay[]): WeekCheck[] {
           at(box.sections.find((s) => s.kind === "open" && overlaps(s, span))),
         );
       }
-      for (const span of box.sickOpen) {
-        const section = box.sections.find(
-          (s) => (s.kind === "sick" || s.sick) && overlaps(s, span),
-        );
-        add(
-          { kind: "sbSick", name: section?.name ?? "", spans: [span] },
-          at(section),
-        );
+      // Per person: two who are sick one after the other are two checks, one
+      // person's Zuweisungen that touch are one.
+      const sick = box.sections.filter((s) => s.kind === "sick" || s.sick);
+      for (const profileId of new Set(sick.map((s) => s.profileId))) {
+        const own = sick.filter((s) => s.profileId === profileId);
+        for (const span of intersectSpans(box.sickOpen, unionSpans(own))) {
+          const section = own.find((s) => overlaps(s, span));
+          add(
+            { kind: "sbSick", name: own[0].name, spans: [span] },
+            at(section),
+          );
+        }
       }
     }
     for (const e of day.entries) {

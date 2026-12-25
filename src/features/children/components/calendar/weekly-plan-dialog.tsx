@@ -137,6 +137,10 @@ export function WeeklyPlanDialog({
     }
   }
 
+  // Before the child's first Stundenplan a save writes all seven weekdays, so
+  // what the window shows for each of them goes along.
+  const first = !hasVersionOn(versions, validFrom);
+
   async function handleSave() {
     setError(null);
     if (!validFrom) {
@@ -154,9 +158,9 @@ export function WeeklyPlanDialog({
               validFrom,
               // Only what was edited here: another admin may have changed the
               // other weekdays since the window opened.
-              weekdays: [...edited].sort(),
+              weekdays: first ? [0, 1, 2, 3, 4, 5, 6] : [...edited].sort(),
               blocks: days.flatMap((blocks, weekday) =>
-                edited.has(weekday)
+                first || edited.has(weekday)
                   ? blocks.map((b) => ({
                       weekday,
                       startTime: b.startTime,
@@ -189,8 +193,6 @@ export function WeeklyPlanDialog({
     .filter((d) => d <= today)
     .sort()
     .at(-1);
-  // A child without a Stundenplan on that date gets one for every weekday.
-  const first = !hasVersionOn(versions, validFrom);
   const replaced = [
     ...new Set(
       planned

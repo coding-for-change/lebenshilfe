@@ -131,6 +131,8 @@ const initials = (name: string) =>
     .join("")
     .slice(0, 3);
 
+const isSick = (s: BlockSection) => s.kind === "sick" || s.sick;
+
 /**
  * A section's marks, side by side in its top-right corner (decided by the
  * developer 2026-12-24): Minusstunden where its time is over without an
@@ -141,9 +143,12 @@ const initials = (name: string) =>
  */
 export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
   const kinds: BadgeKind[] = [];
+  // Nobody waits for the entry of someone sick: what is missing at their
+  // time is another person's.
   if (
     s.unrecorded ||
-    fills.some((f) => f.kind === "planMissing" && overlaps(f, s))
+    (!isSick(s) &&
+      fills.some((f) => f.kind === "planMissing" && overlaps(f, s)))
   ) {
     kinds.push("minus");
   }
@@ -151,7 +156,7 @@ export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
   // Where nobody covers it; behind someone's time only the dashed outline.
   if (s.kind === "open" && s.ghosts.length > 0) kinds.push("ghost");
   if (s.kind === "substitute" || s.standIn) kinds.push("vertretung");
-  if (s.kind === "sick" || s.sick) kinds.push("sbSick");
+  if (isSick(s)) kinds.push("sbSick");
   if (s.sickEntryOf) kinds.push("sickEntry");
   return kinds;
 }
@@ -182,9 +187,8 @@ const standInText = (names: string[]) => `vertreten von ${names.join(", ")}`;
  */
 export function sectionLabel(s: BlockSection, fills: Fill[] = []): string {
   const time = `${s.start}–${s.end}`;
-  const overMissing = fills.some(
-    (f) => f.kind === "planMissing" && overlaps(f, s),
-  );
+  const overMissing =
+    !isSick(s) && fills.some((f) => f.kind === "planMissing" && overlaps(f, s));
   const minus = `${overMissing ? badgeWords(["minus"]) : ""}${
     s.unrecorded ? `, ${unrecordedText(s.unrecorded)}` : ""
   }`;
@@ -236,7 +240,7 @@ export function sectionFills(s: BlockSection, fills: Fill[]): Fill[] {
     const drawn = own.find((f) => overlaps(f, part))?.kind;
     const kind = missing.some((m) => overlaps(m, part))
       ? "planMissing"
-      : s.kind === "sick" && drawn !== "planEntry"
+      : isSick(s) && drawn !== "planEntry"
         ? "greyedOut"
         : drawn;
     if (!kind || kind === "planUnassigned") return;

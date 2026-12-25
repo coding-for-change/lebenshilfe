@@ -569,12 +569,7 @@ function PlanDetails({
           </span>
         )}
       </div>
-      {/* On their own sick day nothing is planned: what they recorded
-          is all Überstunden. */}
-      <DeviationLines
-        planned={box.sbSick ? [] : [box.plan]}
-        entries={box.entries}
-      />
+      <DeviationLines fills={box.fills} />
     </>
   );
   if (editing && !box.vertretung) {
@@ -1018,7 +1013,9 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
               entries={extra.entries}
               label={extra.childName}
               onDelete={deleteEntry}
-            />
+            >
+              <ChildLink childId={extra.childId} />
+            </EntryOnlyBox>
           ) : null,
         )}
       </div>
@@ -1179,12 +1176,11 @@ function MobileWeek({ days, planning }: { days: SbDay[]; planning: Planning }) {
                   {x.childName} ·{" "}
                   {x.entries.every((e) => e.indirect)
                     ? "Indirekte Leistung"
-                    : "ohne Stundenplan (Überstunden, +)"}{" "}
-                  ·{" "}
-                  <span className="tabular-nums">
-                    {x.start}–{x.end}
-                  </span>
+                    : "ohne Stundenplan"}
                 </span>
+                <DeviationLines
+                  fills={[{ start: x.start, end: x.end, kind: "entryOnly" }]}
+                />
                 <EntryList
                   entries={x.entries}
                   onDelete={deleteEntry}

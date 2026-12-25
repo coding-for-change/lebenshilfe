@@ -565,6 +565,86 @@ describe("SchoolAssistantCalendar", () => {
     expect(details.queryByText(/Minusstunden/)).toBeNull();
   });
 
+  it("says in a block's details what the rail shows: Überstunden and Minusstunden with their times", async () => {
+    const recorded = (
+      id: string,
+      childId: string,
+      date: string,
+      startTime: string,
+      endTime: string,
+      indirect = false,
+    ) => ({
+      id,
+      childId,
+      date,
+      startTime,
+      endTime,
+      signed: true,
+      indirect,
+      note: null,
+    });
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => {
+        const week = weekOf(weekStart);
+        const [lena, tom] = week.children;
+        return {
+          ok: true,
+          data: {
+            ...week,
+            children: [
+              {
+                ...lena,
+                absenceDates: [],
+                days: [
+                  {
+                    ...day(MONDAY, "08:00", "10:00"),
+                    planned: [
+                      { start: "08:00", end: "10:00", vertretung: false },
+                      { start: "10:00", end: "12:00", vertretung: false },
+                    ],
+                  },
+                  day("2026-11-17", "08:00", "12:00"),
+                ],
+              },
+              tom,
+            ],
+            entries: [
+              // One entry over two blocks in a row, and half an hour more.
+              recorded("long", "lena", MONDAY, "08:00", "12:30"),
+              recorded("late", "tom", MONDAY, "14:00", "15:00", true),
+            ],
+          },
+        };
+      },
+    );
+    const { user, container } = renderCalendar();
+    const { desktop } = await views(container);
+    const details = async (name: string) => {
+      await user.click(desktop.getByRole("button", { name }));
+      const text = (await screen.findByRole("dialog")).textContent;
+      await user.keyboard("{Escape}");
+      return text;
+    };
+
+    expect(await details("Zuweisung Lena Fischer 08:00–10:00")).not.toMatch(
+      /Überstunden|Minusstunden/,
+    );
+    expect(
+      await details("Zuweisung Lena Fischer 10:00–12:30, Überstunden"),
+    ).toContain("Überstunden (+): 12:00–12:30 Uhr (0:30 h)");
+    // No entry at all.
+    expect(
+      await details("Zuweisung Lena Fischer 08:00–12:00, Minusstunden"),
+    ).toContain("Minusstunden (−): 08:00–12:00 Uhr (4:00 h)");
+    // A box of its own.
+    const own = await details(
+      "Indirekte Leistung 14:00–15:00, Tom Berg, Überstunden",
+    );
+    expect(own).toContain("Tom Berg");
+    expect(own).toContain("Überstunden (+): 14:00–15:00 Uhr (1:00 h)");
+    expect(own).toContain("Kalender des Kindes öffnen");
+  });
+
   it("greys out the Einsätze of the Schulbegleiter's sick day only, on the desktop and on the phone", async () => {
     actions.getSchoolAssistantWeekAction.mockImplementation(
       async (_profileId, weekStart) => ({

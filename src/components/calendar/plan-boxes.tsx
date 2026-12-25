@@ -19,7 +19,6 @@ import {
 import { cn } from "@/lib/utils";
 import { minutesInBerlin } from "@/lib/dates";
 import {
-  deviations,
   formatMinutes,
   spanMinutes,
   toMin,
@@ -27,6 +26,7 @@ import {
   type Fill,
   type FillKind,
   type Span,
+  unionSpans,
 } from "@/lib/calendar-fill";
 import { HOUR_HEIGHT, type PositionedEvent } from "./week-utils";
 import { hourTop, useHourRange, type HourRange } from "./visible-hours";
@@ -722,14 +722,12 @@ function formatDuration(spans: Span[]) {
 }
 
 /** "Minusstunden: 10:00–11:00 Uhr (1:00 h)" / "Überstunden: …". */
-export function DeviationLines({
-  planned,
-  entries,
-}: {
-  planned: Span[];
-  entries: Span[];
-}) {
-  const { minus, over } = deviations(planned, entries);
+export function DeviationLines({ fills }: { fills: Fill[] }) {
+  // From the rail's own parts, so the words and the rail always agree.
+  const of = (kind: FillKind) =>
+    unionSpans(fills.filter((f) => f.kind === kind));
+  const minus = of("planMissing");
+  const over = of("entryOnly");
   const line = (label: string, list: Span[]) => (
     <div className="text-xs font-medium text-cal-check-text">
       {label}:{" "}
@@ -780,6 +778,7 @@ export function EntryOnlyBox({
   entries,
   label,
   onDelete,
+  children,
 }: {
   ev: PositionedEvent;
   start: string;
@@ -789,6 +788,8 @@ export function EntryOnlyBox({
   label: string;
   /** Each entry gets "Löschen" (see EntryList). */
   onDelete?: (entry: EntryLike) => void;
+  /** Below the entries in the details, such as a link. */
+  children?: React.ReactNode;
 }) {
   const allIndirect =
     entries.length > 0 && entries.every((e) => e.indirect === true);
@@ -853,21 +854,26 @@ export function EntryOnlyBox({
         </button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-72 p-3"
+        className="w-80 p-3"
         align="start"
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="flex flex-col gap-2 text-sm">
-          <div className="text-xs font-medium text-cal-check-text">
-            {allIndirect
-              ? "Indirekte Leistung außerhalb des Stundenplans"
-              : "Eintrag ohne Stundenplan (Überstunden, +)"}
+          <div>
+            <div className="font-medium">{label}</div>
+            <div className="text-xs text-muted-foreground">
+              {allIndirect
+                ? "Indirekte Leistung außerhalb des Stundenplans"
+                : "Eintrag ohne Stundenplan"}
+            </div>
           </div>
+          <DeviationLines fills={[{ start, end, kind: "entryOnly" }]} />
           <EntryRemarks entries={entries} />
           <EntryList
             entries={entries}
             onDelete={onDelete}
           />
+          {children}
         </div>
       </PopoverContent>
     </Popover>

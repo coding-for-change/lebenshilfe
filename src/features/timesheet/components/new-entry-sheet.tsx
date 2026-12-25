@@ -166,7 +166,10 @@ function workOnSickDayWarning(work: EventLike[]): string {
 }
 
 /** No children known (yet) for the date. */
-const NOBODY: OwnWeek = {
+const NOBODY: Pick<
+  OwnWeek,
+  "children" | "assignedChildIdsByDate" | "schedules" | "holidays"
+> = {
   children: [],
   assignedChildIdsByDate: {},
   schedules: [],

@@ -19,6 +19,9 @@ import { ownDay, type OwnDayLine, type OwnWeekPlan } from "./own-day";
 import { hasTimesToCheck, ownTotals } from "./own-totals";
 import { TimesToCheckBadge } from "./times-to-check-badge";
 
+/** An empty day whose week is still loading, or could not be loaded. */
+export const NOT_LOADED = "Noch nicht geladen";
+
 const RAILS: Record<OwnDayLine["kind"], { label: string; className: string }> =
   {
     recorded: { label: "erfasst", className: FILL_CLASSES.planEntry },
@@ -83,6 +86,7 @@ export function WeekRows({
   today,
   selectedChildIds,
   plan,
+  isKnown = () => true,
   onSelectDay,
 }: {
   anchorDate: Date;
@@ -90,6 +94,8 @@ export function WeekRows({
   /** The filter; none selected shows all children. */
   selectedChildIds: string[];
   plan: OwnWeekPlan;
+  /** Whether the day (YYYY-MM-DD) has been loaded. */
+  isKnown?: (iso: string) => boolean;
   onSelectDay: (date: Date) => void;
 }) {
   const monday = startOfWeekUtc(anchorDate);
@@ -153,7 +159,9 @@ export function WeekRows({
                   ))}
                   {empty ? (
                     <span className="text-sm text-muted-foreground">
-                      Nichts geplant oder erfasst
+                      {isKnown(iso)
+                        ? "Nichts geplant oder erfasst"
+                        : NOT_LOADED}
                     </span>
                   ) : null}
                 </span>

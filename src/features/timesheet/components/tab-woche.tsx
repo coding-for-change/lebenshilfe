@@ -39,6 +39,8 @@ type Props = {
   substituteOn?: VertretungDay[];
   pendingVertretungRequests?: PendingVertretungRequestItem[];
   pendingIndirectRequests?: PendingIndirectRequestItem[];
+  /** Whether the day (YYYY-MM-DD) has been loaded. */
+  isKnown?: (iso: string) => boolean;
 };
 
 export function TabWoche({
@@ -57,6 +59,7 @@ export function TabWoche({
   substituteOn = [],
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
+  isKnown = () => true,
 }: Props) {
   const monday = startOfWeekUtc(anchorDate);
   const sunday = addDays(monday, 6);
@@ -129,6 +132,7 @@ export function TabWoche({
           pendingVertretungRequests,
           pendingIndirectRequests,
         }}
+        isKnown={isKnown}
         onSelectDay={onSelectDay}
       />
     </div>

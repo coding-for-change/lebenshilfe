@@ -224,8 +224,10 @@ The event that started the run sets what fails. A pull request fails on the buil
 - One person can cover for two people at once. Their own time is then counted once
   (`timeOfPerson`), on the start page and in the Schulbegleiter calendar.
 - The start page loads six months back to the end of next month. For another date the entry form
-  and the day and week views ask for the caller's own children and their Stundenplan of that week
-  (`useOwnWeek`, `getOwnChildrenInWeekOfAction`). Entries and Vertretungen are not loaded then.
+  and the day and week views ask for the caller's own week (`useOwnWeek`,
+  `getOwnChildrenInWeekOfAction`): their children with the Stundenplan, and their entries, sick
+  days, Vertretungen and open requests, read by the same use case as the start page's
+  (`getOwnRecordedDays`).
 - Someone with a child on single dates only (a Vertretung or a one-day Zuweisung) gets the
   child's plan and sick days for those dates, without notes; the regular team gets all of them.
 - A window without times ("Ganzer Tag") is the whole Stundenplan of the date. Without any

@@ -28,6 +28,7 @@ flowchart LR
     uc_get_child_day["get-child-day"]
     uc_get_child_week_entries["get-child-week-entries"]
     uc_get_onboarding_state["get-onboarding-state"]
+    uc_get_own_recorded_days["get-own-recorded-days"]
     uc_get_school_assistant_week["get-school-assistant-week"]
     uc_invite_admin_user["invite-admin-user"]
     uc_list_own_entries["list-own-entries"]
@@ -75,6 +76,9 @@ flowchart LR
   uc_get_onboarding_state --> f_invitations
   uc_get_onboarding_state --> f_school_assistants
   uc_get_onboarding_state --> f_users
+  uc_get_own_recorded_days --> f_children
+  uc_get_own_recorded_days --> f_vertretung_requests
+  uc_get_own_recorded_days -.-> uc_list_own_entries
   uc_get_school_assistant_week --> f_children
   uc_get_school_assistant_week --> f_school_assistants
   uc_get_school_assistant_week --> f_timesheet
@@ -103,6 +107,7 @@ flowchart LR
 | `get-child-day`                      | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
 | `get-child-week-entries`             | `children`, `timesheet`                                                                                           | —                             | —                  | —                        |
 | `get-onboarding-state`               | `invitations`, `school-assistants`, `users`                                                                       | —                             | —                  | —                        |
+| `get-own-recorded-days`              | `children`, `vertretung-requests`                                                                                 | —                             | —                  | `list-own-entries`       |
 | `get-school-assistant-week`          | `children`, `school-assistants`, `timesheet`                                                                      | —                             | —                  | —                        |
 | `invite-admin-user`                  | `invitations`, `school-assistants`, `users`                                                                       | `users/schemas`               | —                  | —                        |
 | `list-own-entries`                   | `timesheet`, `vertretung-requests`                                                                                | —                             | —                  | —                        |

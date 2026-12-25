@@ -369,6 +369,15 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A signature must only cover what the person signing saw ([#491], [#524]). The total alone could stay the same while the entries behind it changed.
 - **Status:** Built in [#586].
 
+### Older and later weeks show what was recorded in them
+
+- **Date:** 2026-12-26 (decided by the developer)
+- **Decision:** When a Schulbegleiter opens a day or week outside the months the start page loads, the app also loads what they recorded in it: their entries and sick days, their Vertretungen, their open requests and their children's sick days. Until now only the Stundenplan came, so a week in which they had worked looked empty.
+- **How:** The start page and `getOwnChildrenInWeekOfAction` read it with one use case (`getOwnRecordedDays`), so both show the same and follow the same rules on what a substitute may see.
+- **While it loads:** An empty day says "Noch nicht geladen", also when loading failed, not that nothing is planned or recorded.
+- **Kept as is:** The month view and the hand-over still offer only the loaded months.
+- **Status:** Built in #TBD.
+
 ### Confirming an admin's correction works in a handed-over month
 
 - **Date:** 2026-12-18
@@ -626,7 +635,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 ### Work and an own sick report on the same day: the form warns, but saves
 
 - **Date:** 2026-12-25 (decided by the developer)
-- **Decision:** In "Neuer Eintrag", work of any kind (Direkt, Vertretung, Indirekt, pool work) on a day the Schulbegleiter is reported sick themselves, by their own report or an admin's, shows an amber warning under the date before they sign. The other way round, an own sick report on a day with recorded work warns too and names the times. Both can still be saved, and the work counts as recorded; the child's calendar marks it "Eintrag trotz Krankmeldung". The form knows the days the page has loaded (six months back); for an older date it says nothing.
+- **Decision:** In "Neuer Eintrag", work of any kind (Direkt, Vertretung, Indirekt, pool work) on a day the Schulbegleiter is reported sick themselves, by their own report or an admin's, shows an amber warning under the date before they sign. The other way round, an own sick report on a day with recorded work warns too and names the times. Both can still be saved, and the work counts as recorded; the child's calendar marks it "Eintrag trotz Krankmeldung". The form knows the days the page has loaded (six months back) and the week shown; for another date it says nothing.
 - **Why:** The Schulbegleiter knows best which of the two is wrong, and can put it right at once. Warn rather than block, as for work on a child's sick day: a sick report can be wrong, or they went to work later that day.
 - **Status:** Built in #TBD (calendar feedback).
 

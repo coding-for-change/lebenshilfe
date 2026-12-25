@@ -25,6 +25,7 @@ import {
   formatEntryDayAndTime,
 } from "@/lib/utils";
 import { DayCard } from "./day-card";
+import { NOT_LOADED } from "./week-rows";
 import { WeekStrip } from "./week-strip";
 import { deleteEventAction } from "../actions";
 import { cancelChildSickAction } from "@/features/children/actions";
@@ -85,6 +86,8 @@ type Props = {
   substituteOn?: VertretungDay[];
   pendingVertretungRequests?: PendingVertretungRequestItem[];
   pendingIndirectRequests?: PendingIndirectRequestItem[];
+  /** Whether the day (YYYY-MM-DD) has been loaded. */
+  isKnown?: (iso: string) => boolean;
 };
 
 /** "Unterschrift ausstehend": something is left to do. */
@@ -126,6 +129,7 @@ export function TabDay({
   substituteOn = [],
   pendingVertretungRequests = [],
   pendingIndirectRequests = [],
+  isKnown = () => true,
 }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   // The correction whose "Ablehnen" asks first (RejectCorrectionDialog).
@@ -904,7 +908,9 @@ export function TabDay({
         !dayPendingRequests.some((r) => r.status === "PENDING") &&
         dayPendingIndirectRequests.length === 0 && (
           <Card className="flex flex-col items-center gap-3 border-dashed py-10 text-center">
-            <p className="text-sm text-muted-foreground">Keine Einträge</p>
+            <p className="text-sm text-muted-foreground">
+              {isKnown(selectedDateIso) ? "Keine Einträge" : NOT_LOADED}
+            </p>
             {!locked && (
               <Button onClick={onRequestNewEntry}>
                 <Plus className="size-4" /> Eintrag hinzufügen

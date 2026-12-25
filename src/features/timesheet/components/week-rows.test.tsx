@@ -69,6 +69,36 @@ const plan: OwnWeekPlan = {
   ],
   assignedChildIdsByDate: { "2026-12-15": ["ben"] },
   substituteOn: [],
+  // Saturday: a Vertretung by a typed name, and one an admin has assigned
+  // (its entry shows instead), and indirect work.
+  pendingVertretungRequests: [
+    {
+      id: "r1",
+      date: "2026-12-19",
+      childNameText: "Max Muster",
+      startTime: "09:00",
+      endTime: "10:00",
+      status: "PENDING",
+    },
+    {
+      id: "r2",
+      date: "2026-12-19",
+      childNameText: "Tom Erledigt",
+      startTime: "11:00",
+      endTime: "12:00",
+      status: "RESOLVED",
+    },
+  ],
+  pendingIndirectRequests: [
+    {
+      id: "r3",
+      date: "2026-12-19",
+      childNameText: "Ida Muster",
+      startTime: "13:00",
+      endTime: "14:00",
+      note: null,
+    },
+  ],
 };
 
 describeInEachTimeZone("the Schulbegleiter's week", () => {
@@ -97,6 +127,16 @@ describeInEachTimeZone("the Schulbegleiter's week", () => {
     expect(within(rows[2]).getAllByText("Krank").length).toBeGreaterThan(0);
     expect(rows[3]).toHaveTextContent("Winterferien");
     expect(rows[4]).toHaveTextContent("Zeiten prüfen");
+    expect(rows[5]).toHaveTextContent(
+      "Max Muster, erfasst09:00–10:00wird geprüft",
+    );
+    expect(
+      within(rows[5]).getByRole("img", { name: "Vertretung" }),
+    ).toBeInTheDocument();
+    expect(rows[5]).toHaveTextContent(
+      "Ida Muster, erfasst13:00–14:00indirektwird geprüft",
+    );
+    expect(rows[5]).not.toHaveTextContent("Tom Erledigt");
     expect(rows[6]).toHaveTextContent("Nichts geplant oder erfasst");
 
     await userEvent.click(within(rows[1]).getByRole("button"));
@@ -119,6 +159,7 @@ describeInEachTimeZone("the Schulbegleiter's week", () => {
     expect(button(/^Mi\s*16/)).toHaveAttribute("title", "Krank");
     expect(button(/^Mi\s*16/)).toHaveAttribute("aria-pressed", "true");
     expect(button(/^Do\s*17/)).toHaveAttribute("title", "Ferien");
+    expect(button(/^Sa\s*19/)).toHaveAttribute("title", "erfasst");
     expect(button(/^So\s*20/)).not.toHaveAttribute("title");
 
     await userEvent.click(button(/^Do\s*17/));

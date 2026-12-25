@@ -998,4 +998,27 @@ describe("SchoolAssistantApp: a week the page has not loaded", () => {
       await screen.findByText(/konnte nicht geladen werden/),
     ).toBeInTheDocument();
   });
+
+  it("keeps showing every child when none is selected and a week brings a new one", async () => {
+    entries.getOwnChildrenInWeekOf.mockResolvedValue({
+      ok: true,
+      data: {
+        children: [CHILD, MIA],
+        assignedChildIdsByDate: { "2027-03-01": [CHILD.id, MIA.id] },
+        schedules: [lessons(CHILD.id), lessons(MIA.id)],
+        holidays: [],
+      },
+    });
+    const user = renderShell();
+    await openTab(user, "Woche");
+    await user.click(screen.getByRole("button", { name: "Alle Kinder" }));
+    await user.click(
+      await screen.findByRole("checkbox", { name: /Ben Beispiel/ }),
+    );
+    await user.keyboard("{Escape}");
+
+    await user.click(button("Nächste Woche"));
+    expect(await screen.findByText(/Mia Neu/)).toBeInTheDocument();
+    expect(screen.getByText(/Ben Beispiel/)).toBeInTheDocument();
+  });
 });

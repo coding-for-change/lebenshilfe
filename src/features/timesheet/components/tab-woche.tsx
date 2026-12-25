@@ -13,7 +13,12 @@ import { WeekRows } from "./week-rows";
 import { ChildrenFilter, type ChildOption } from "./children-filter";
 import type { Event } from "@/generated/prisma";
 import type { DatedBlock } from "@/lib/schedule";
-import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
+import type {
+  ChildSchoolHolidayItem,
+  PendingIndirectRequestItem,
+  PendingVertretungRequestItem,
+  VertretungDay,
+} from "./timesheet-shell";
 import type { AssignedChildIdsByDate } from "../weekday";
 
 type Props = {
@@ -32,6 +37,8 @@ type Props = {
   childSchoolHolidays?: ChildSchoolHolidayItem[];
   assignedChildIdsByDate: AssignedChildIdsByDate;
   substituteOn?: VertretungDay[];
+  pendingVertretungRequests?: PendingVertretungRequestItem[];
+  pendingIndirectRequests?: PendingIndirectRequestItem[];
 };
 
 export function TabWoche({
@@ -48,6 +55,8 @@ export function TabWoche({
   childSchoolHolidays = [],
   assignedChildIdsByDate,
   substituteOn = [],
+  pendingVertretungRequests = [],
+  pendingIndirectRequests = [],
 }: Props) {
   const monday = startOfWeekUtc(anchorDate);
   const sunday = addDays(monday, 6);
@@ -117,6 +126,8 @@ export function TabWoche({
           childSchoolHolidays,
           assignedChildIdsByDate,
           substituteOn,
+          pendingVertretungRequests,
+          pendingIndirectRequests,
         }}
         onSelectDay={onSelectDay}
       />

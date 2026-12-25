@@ -565,6 +565,12 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
   - The notes in a block are short enough for the narrow days beside the details column: "0:45 fehlt", "vertritt Lea H.", "krank, offen". Tooltip, label and details keep the full words.
 - **Status:** Built in #TBD (calendar rework).
 
+### Requests still to be checked show in the Schulbegleiter's week
+
+- **Date:** 2026-12-26 (found in a review; agreed with the developer)
+- **Decision:** Work by a typed name that the admins still have to check shows in "Woche" and the week strip too, as recorded, with "wird geprüft", whatever the child filter says. The month of the "Lehrer Ansicht" leaves it out: the teacher signs only what counts already.
+- **Status:** Built in #TBD (calendar rework).
+
 ### Adding from "+": choose, then tap
 
 - **Date:** 2026-12-24 (decided by the developer)

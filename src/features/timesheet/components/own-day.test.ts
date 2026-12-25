@@ -55,6 +55,8 @@ const plan = (over: Partial<OwnWeekPlan> = {}): OwnWeekPlan => ({
   childSchoolHolidays: [],
   assignedChildIdsByDate: { [MONDAY]: ["ben", "lina"] },
   substituteOn: [],
+  pendingVertretungRequests: [],
+  pendingIndirectRequests: [],
   ...over,
 });
 const brief = (p: OwnWeekPlan, shows?: (id: string) => boolean) =>

@@ -453,6 +453,8 @@ export function TabDay({
           childSchoolHolidays,
           assignedChildIdsByDate,
           substituteOn,
+          pendingVertretungRequests,
+          pendingIndirectRequests,
         }}
       />
 

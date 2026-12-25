@@ -63,6 +63,7 @@ function Line({ line }: { line: OwnDayLine }) {
               labelled
             />
           ) : null}
+          {line.inCheck ? <span>wird geprüft</span> : null}
           {line.entry && hasTimesToCheck(line.entry) ? (
             <TimesToCheckBadge />
           ) : null}

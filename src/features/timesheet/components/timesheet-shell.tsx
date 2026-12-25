@@ -264,7 +264,10 @@ export function SchoolAssistantApp({
     .filter((id) => !offeredChildIds.includes(id));
   if (newlyOffered.length > 0) {
     setOfferedChildIds([...offeredChildIds, ...newlyOffered]);
-    setSelectedChildIds([...selectedChildIds, ...newlyOffered]);
+    // None selected shows everyone, the new ones included.
+    if (selectedChildIds.length > 0) {
+      setSelectedChildIds([...selectedChildIds, ...newlyOffered]);
+    }
   }
   const shownPlan = {
     assignedChildren: [...assignedChildren, ...moreChildren],
@@ -354,6 +357,8 @@ export function SchoolAssistantApp({
             childSchoolHolidays={shownPlan.childSchoolHolidays}
             assignedChildIdsByDate={shownPlan.assignedChildIdsByDate}
             substituteOn={substituteOn}
+            pendingVertretungRequests={pendingVertretungRequests}
+            pendingIndirectRequests={pendingIndirectRequests}
           />
         );
       case "monat":

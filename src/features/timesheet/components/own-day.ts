@@ -3,7 +3,12 @@ import type { DatedBlock } from "@/lib/schedule";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { overlaps, type Span } from "@/lib/calendar-fill";
 import type { ChildOption } from "./children-filter";
-import type { ChildSchoolHolidayItem, VertretungDay } from "./timesheet-shell";
+import type {
+  ChildSchoolHolidayItem,
+  PendingIndirectRequestItem,
+  PendingVertretungRequestItem,
+  VertretungDay,
+} from "./timesheet-shell";
 import type { AssignedChildIdsByDate } from "../weekday";
 
 /**
@@ -29,6 +34,8 @@ export type OwnDayLine = {
   name: string | null;
   indirect: boolean;
   vertretung: boolean;
+  /** Recorded by a typed name the admins still have to check. */
+  inCheck: boolean;
   entry: OwnDayEntry | null;
 };
 
@@ -48,6 +55,12 @@ export type OwnWeekPlan = {
   childSchoolHolidays: ChildSchoolHolidayItem[];
   assignedChildIdsByDate: AssignedChildIdsByDate;
   substituteOn: VertretungDay[];
+  /**
+   * Work by a typed name the admins still have to check. The month leaves it
+   * out: the teacher signs only what counts already.
+   */
+  pendingVertretungRequests?: PendingVertretungRequestItem[];
+  pendingIndirectRequests?: PendingIndirectRequestItem[];
 };
 
 const spanOf = (t: {
@@ -104,9 +117,32 @@ export function ownDay(
             v.childId === e.childId && (!at || !time || overlaps(at, time))
           );
         }),
+      inCheck: false,
       entry: e,
     };
   });
+  // No child is known yet, so these show whatever the filter says.
+  const inCheck = (
+    r: PendingVertretungRequestItem | PendingIndirectRequestItem,
+    indirect: boolean,
+  ): OwnDayLine => ({
+    key: `request-${r.id}`,
+    kind: "recorded",
+    time: spanOf(r),
+    name: r.childNameText,
+    indirect,
+    vertretung: !indirect,
+    inCheck: true,
+    entry: null,
+  });
+  lines.push(
+    ...(plan.pendingVertretungRequests ?? [])
+      .filter((r) => r.date === iso && r.status === "PENDING")
+      .map((r) => inCheck(r, false)),
+    ...(plan.pendingIndirectRequests ?? [])
+      .filter((r) => r.date === iso)
+      .map((r) => inCheck(r, true)),
+  );
   // Nothing is planned on their own sick day.
   if (!sick) {
     for (const v of vertretungen) {
@@ -120,6 +156,7 @@ export function ownDay(
         name: v.childName,
         indirect: false,
         vertretung: true,
+        inCheck: false,
         entry: null,
       });
     }
@@ -137,6 +174,7 @@ export function ownDay(
         name: nameOf(s.childId),
         indirect: false,
         vertretung: false,
+        inCheck: false,
         entry: null,
       });
     }

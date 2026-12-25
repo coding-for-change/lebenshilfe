@@ -18,7 +18,6 @@ import type { SerializedSchoolAssistantWeek } from "./serialize";
  * - planned: one block per Zuweisung (or Vertretung) and Stundenplan block,
  *   the time the shared cover rules (`@/lib/assignments`) give this
  *   Schulbegleiter with each child, with the child's name;
- * - the child's Stundenplan of the day, faint behind (`lessons`);
  * - their weekly Zuweisung where a change for that day took it away, as a
  *   ghost to add back (`ghosts`, decided 2026-12-24);
  * - entries outside the planned time are separate violet boxes (Überstunden).
@@ -67,9 +66,6 @@ export type SbNote = {
   title: string;
 };
 
-/** A child's Stundenplan block, faint behind the day's blocks. */
-export type SbLesson = Span & { key: string; childName: string };
-
 /** Their weekly Zuweisung time a change for that day took away. */
 export type SbGhost = Span & {
   key: string;
@@ -82,7 +78,6 @@ export type SbDay = {
   weekday: number;
   planBoxes: SbPlanBox[];
   extraBoxes: SbExtraBox[];
-  lessons: SbLesson[];
   ghosts: SbGhost[];
   notes: SbNote[];
   /**
@@ -136,7 +131,6 @@ export function buildSchoolAssistantWeek(
       weekday,
       planBoxes: [],
       extraBoxes: [],
-      lessons: [],
       ghosts: [],
       sickChildIds: [],
       notes: selfSick
@@ -202,14 +196,6 @@ export function buildSchoolAssistantWeek(
         }
       }
       if (planDay && !absent && !holiday) {
-        for (const l of planDay.lessons) {
-          day.lessons.push({
-            key: `${child.id}:lesson:${l.start}`,
-            start: l.start,
-            end: l.end,
-            childName: child.name,
-          });
-        }
         for (const g of planDay.regular) {
           day.ghosts.push({
             key: `${child.id}:ghost:${g.start}`,

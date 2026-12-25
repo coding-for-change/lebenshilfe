@@ -94,6 +94,8 @@ describe("the marks and the legend", () => {
     const { container } = render(<CalendarLegend />);
     const legend = container.firstElementChild!;
     expect(legend).toHaveClass("text-sm", "text-foreground");
+    // Each group on its own line, however short it is.
+    expect(legend).toHaveClass("flex-col");
     for (const title of ["Plan:", "Abweichung:", "Tag:"]) {
       expect(screen.getByText(title)).toHaveClass("font-semibold");
     }

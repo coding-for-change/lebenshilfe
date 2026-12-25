@@ -247,8 +247,8 @@ The event that started the run sets what fails. A pull request fails on the buil
   (`saveSchoolAssistantWeeklyPlan`, "Wöchentliche Zuweisungen") changes several children in one
   transaction, under all their locks, and only the children and weekdays it names; each change
   can carry `extendSchedule` for its child and weekday. Its week payload
-  (`getChildrenPlanForSchoolAssistant`) sends per child and day the planned blocks, the
-  child's lessons (drawn faint behind them) and `regular`: the weekly Zuweisung time a change
+  (`getChildrenPlanForSchoolAssistant`) sends per child and day the planned blocks
+  and `regular`: the weekly Zuweisung time a change
   for that day took away, which the calendar shows as a ghost to add back.
 - **"Ersetzen" is one save.** A Zuweisung change can carry `replace` (`AssignmentChangeSchema`):
   another Schulbegleiter's complete windows with the child in the same scope, shortened by the

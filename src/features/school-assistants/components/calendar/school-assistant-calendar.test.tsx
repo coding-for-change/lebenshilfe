@@ -95,16 +95,12 @@ import { SchoolAssistantCalendar } from "./school-assistant-calendar";
 const NOW = new Date("2026-11-18T09:00:00Z");
 const MONDAY = "2026-11-16";
 
-/**
- * A day planned with a child, by Zuweisung or as a Vertretung; the child's
- * Stundenplan is that time.
- */
+/** A day planned with a child, by Zuweisung or as a Vertretung. */
 const day = (date: string, start: string, end: string, vertretung = false) => ({
   date,
   planned: [{ start, end, vertretung }],
   replaced: false,
   timeUnknown: false,
-  lessons: [{ start, end }],
   regular: [] as { start: string; end: string }[],
 });
 
@@ -382,15 +378,45 @@ describe("SchoolAssistantCalendar", () => {
     expect(
       desktop.getByTitle("Ferien (Brückentag, bis 20.11.2026): Lena Fischer"),
     ).toHaveTextContent("Lena Fischer");
-    // Lena's Stundenplan shows faint behind her blocks.
-    expect(
-      desktop.getAllByTitle("Stundenplan Lena Fischer 08:00–12:00"),
-    ).toHaveLength(1);
     // Over: Monday 0:30, Thursday 1:00. Neither block nor day head says so.
     expect(screen.getByText("Diese Woche:").parentElement).toHaveTextContent(
       "+1:30",
     );
     expect(desktop.queryByText(/^[+−]\d/)).not.toBeInTheDocument();
+  });
+
+  // Decided 2026-12-25: a Schulbegleiter can have several children at once, so
+  // "ohne Zuweisung" says nothing here, and the faint Stundenplan looked like it.
+  it("draws nothing for a day a Vertretung covers, and explains no „ohne Zuweisung“", async () => {
+    actions.getSchoolAssistantWeekAction.mockImplementation(
+      async (_profileId, weekStart) => {
+        const week = weekOf(weekStart);
+        const covered = {
+          ...day(MONDAY, "08:00", "12:00"),
+          planned: [],
+          replaced: true,
+          // The child's Stundenplan, as the server sent it until then.
+          lessons: [{ start: "08:00", end: "12:00" }],
+        };
+        return {
+          ok: true,
+          data: {
+            ...week,
+            children: [{ ...week.children[0], days: [covered] }],
+            entries: [],
+          },
+        };
+      },
+    );
+    const { container } = renderCalendar();
+    await screen.findAllByText("Lena Fischer: vertreten");
+
+    expect(container.querySelector('[title^="Stundenplan "]')).toBeNull();
+    const legend = [...container.querySelectorAll("[data-legend-item]")].map(
+      (i) => i.textContent,
+    );
+    expect(legend).toContain("offen");
+    expect(legend.join()).not.toContain("ohne Zuweisung");
   });
 
   it("plans no time on the Schulbegleiter's sick days, whether someone stands in or not", async () => {
@@ -655,7 +681,6 @@ describe("SchoolAssistantCalendar", () => {
                     // Monday shortened to 08–10, Thursday taken away.
                     {
                       ...day("2026-11-16", "08:00", "10:00"),
-                      lessons: [{ start: "08:00", end: "12:00" }],
                       regular: [{ start: "10:00", end: "12:00" }],
                     },
                     {

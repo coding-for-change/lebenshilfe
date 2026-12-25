@@ -293,7 +293,7 @@ export function SchoolAssistantCalendar({
           onSaved={planning.onSaved}
         />
       ) : null}
-      <CalendarLegend />
+      <CalendarLegend showUnassigned={false} />
       {days ? <WeekTotals days={days} /> : null}
       <PlacingAnnouncer />
       {placing ? (
@@ -822,12 +822,7 @@ function DesktopWeek({
     : [];
   const range = visibleHourRange(
     [
-      ...days.flatMap((d) => [
-        ...d.planBoxes,
-        ...d.extraBoxes,
-        ...d.lessons,
-        ...d.ghosts,
-      ]),
+      ...days.flatMap((d) => [...d.planBoxes, ...d.extraBoxes, ...d.ghosts]),
       ...placingBlocks.map((b) => ({ start: b.startTime, end: b.endTime })),
     ],
     expanders,
@@ -911,14 +906,6 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
   const range = useHourRange();
   const hours = hoursOf(range);
   // The week's hours reach every box (DesktopWeek): no cutting needed.
-  const toEv = (key: string, start: string, end: string): CalendarEvent => ({
-    layer: "event",
-    weekday: day.weekday,
-    startHour: parseTime(start),
-    endHour: parseTime(end),
-    id: key,
-    label: "",
-  });
   const items = useMemo(() => {
     const plans = new Map(day.planBoxes.map((b) => [b.key, b]));
     const extras = new Map(day.extraBoxes.map((b) => [b.key, b]));
@@ -964,19 +951,6 @@ function DayColumn({ day, planning }: { day: SbDay; planning: Planning }) {
         />
       ))}
       {day.date === todayIsoBerlin() ? <NowLine /> : null}
-      {/* The children's Stundenplan, faint behind the blocks. */}
-      {day.lessons.map((l) => (
-        <div
-          key={l.key}
-          aria-hidden
-          title={`Stundenplan ${l.childName} ${l.start}–${l.end}`}
-          className="pointer-events-none absolute z-0 rounded border border-sky-700/25 bg-sky-500/[0.07]"
-          style={slotStyle(
-            { ...toEv(l.key, l.start, l.end), col: 0, cols: 1 },
-            range,
-          )}
-        />
-      ))}
       {placing && placingHere ? (
         <PlacingColumnLayer
           placing={placing}

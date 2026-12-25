@@ -30,11 +30,14 @@ function datesReached(
   return dates;
 }
 
-/** What the plan says the person does on a date, comparable as text. */
+/**
+ * What the plan says the person does on a date, comparable as text. The
+ * substitute of a Vertretung with nothing to cover is not there.
+ */
 function plannedOn(plan: ChildPlanSources, profileId: string, date: string) {
   return JSON.stringify(
     coverageOn(plan, date)
-      .coverers.filter((c) => c.profileId === profileId)
+      .coverers.filter((c) => c.profileId === profileId && !c.empty)
       .map((c) => [
         c.role,
         c.spans.map((s) => [s.start, s.end]),

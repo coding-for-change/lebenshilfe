@@ -143,7 +143,10 @@ function staleDateHint(date: string, todayIso: string): string {
 }
 
 /** No children known (yet) for the date. */
-const NOBODY: OwnWeek = {
+const NOBODY: Pick<
+  OwnWeek,
+  "children" | "assignedChildIdsByDate" | "schedules" | "holidays"
+> = {
   children: [],
   assignedChildIdsByDate: {},
   schedules: [],

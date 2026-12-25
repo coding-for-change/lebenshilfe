@@ -5,11 +5,12 @@ import { serverAction } from "@/lib/server-action";
 import { revalidatePath } from "next/cache";
 import { requireAuth } from "@/lib/auth-guards";
 import { auditActor } from "@/lib/audit";
-import type { IsoDate } from "@/lib/dates";
+import { addDays, startOfWeekUtc, type IsoDate } from "@/lib/dates";
 import { parseValidIsoDate } from "@/lib/iso-date";
 import { formatIsoDateUtc } from "@/lib/utils";
 import { TimesheetFacade } from "./facade";
 import { ChildrenFacade } from "@/features/children/facade";
+import { getOwnRecordedDays } from "@/use-cases/get-own-recorded-days";
 import { createTimesheetEvent } from "@/use-cases/create-timesheet-event";
 import { createIndirectEventByName } from "@/use-cases/create-indirect-event-by-name";
 import type {
@@ -21,16 +22,20 @@ import type {
 } from "./schemas";
 
 /**
- * The caller's assigned children in the week of a date the start page has not
- * loaded (an entry recorded late, or a child's sick day far ahead).
+ * The caller's own week of a date the start page has not loaded: their
+ * assigned children with the Stundenplan (an entry recorded late, or a
+ * child's sick day far ahead), and what they recorded, as the start page
+ * shows it for the months it loads.
  */
 export const getOwnChildrenInWeekOfAction = serverAction(
   async (date: string) => {
     const user = await requireAuth();
-    const week = await ChildrenFacade.getOwnChildrenInWeekOf(
-      user.id,
-      parseValidIsoDate(date),
-    );
+    const day = parseValidIsoDate(date);
+    const monday = startOfWeekUtc(day);
+    const [week, recorded] = await Promise.all([
+      ChildrenFacade.getOwnChildrenInWeekOf(user.id, day),
+      getOwnRecordedDays(user.id, monday, addDays(monday, 7)),
+    ]);
     return {
       ...week,
       holidays: week.holidays.map((h) => ({
@@ -38,6 +43,11 @@ export const getOwnChildrenInWeekOfAction = serverAction(
         startDate: formatIsoDateUtc(h.startDate) as IsoDate,
         endDate: formatIsoDateUtc(h.endDate) as IsoDate,
       })),
+      events: recorded.events,
+      childAbsences: recorded.childAbsences,
+      substituteOn: recorded.substituteOn,
+      pendingVertretungRequests: recorded.pendingVertretungRequests,
+      pendingIndirectRequests: recorded.pendingIndirectRequests,
     };
   },
 );

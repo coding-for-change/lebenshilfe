@@ -355,6 +355,14 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** A signature must only cover what the person signing saw ([#491], [#524]). The total alone could stay the same while the entries behind it changed.
 - **Status:** Built in [#586].
 
+### Older and later weeks show what was recorded in them
+
+- **Date:** 2026-12-26 (decided by the developer)
+- **Decision:** When a Schulbegleiter opens a day or week outside the months the start page loads, the app also loads what they recorded in it: their entries and sick days, their Vertretungen, their open requests and their children's sick days. Until now only the Stundenplan came, so a week in which they had worked looked empty.
+- **How:** The start page and `getOwnChildrenInWeekOfAction` read it with one use case (`getOwnRecordedDays`), so both show the same and follow the same rules on what a substitute may see.
+- **Kept as is:** The month view and the hand-over still offer only the loaded months.
+- **Status:** Built in #TBD.
+
 ### Confirming an admin's correction works in a handed-over month
 
 - **Date:** 2026-12-18

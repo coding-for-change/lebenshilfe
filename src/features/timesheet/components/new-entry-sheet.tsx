@@ -147,6 +147,24 @@ function staleDateHint(date: string, todayIso: string): string {
   return `Inzwischen ist ein neuer Tag: Das Datum ${when}. Bitte prüfen.`;
 }
 
+/** The warning for work on a day the user is reported sick themselves. */
+const OWN_SICK_DAY_WARNING =
+  "Sie sind an diesem Tag krank gemeldet. Bitte prüfen Sie das Datum. Haben Sie trotzdem gearbeitet, können Sie den Eintrag speichern.";
+
+/** The warning for an own sick report on a day the user has recorded work. */
+function workOnSickDayWarning(work: EventLike[]): string {
+  // The same time with several children is named once.
+  const times = [
+    ...new Set(
+      work.flatMap((e) =>
+        e.startTime && e.endTime ? [`${e.startTime}–${e.endTime}`] : [],
+      ),
+    ),
+  ].sort();
+  const named = times.length > 0 ? ` (${times.join(", ")} Uhr)` : "";
+  return `Sie haben an diesem Tag schon Arbeit eingetragen${named}. Bitte prüfen Sie das Datum. Stimmt beides, können Sie die Krankmeldung speichern.`;
+}
+
 /** No children known (yet) for the date. */
 const NOBODY: OwnWeek = {
   children: [],
@@ -703,6 +721,25 @@ export function NewEntrySheet({
   const dateInvalid = !isValidIsoDate(date);
   const futureDateBlocked = !allowFutureDate && !dateInvalid && date > todayIso;
 
+  // Work and an own sick report on the same day: one of the two is wrong, so
+  // the form says so before the user signs, whichever comes second. It only
+  // warns, both can be saved (decided 2026-12-25). It knows the days the page
+  // has loaded.
+  const ownDayEntries = events.filter(
+    (e) => !e.deleted && formatIsoDateUtc(e.date) === date,
+  );
+  const sickOrWorkWarning = match({ type, sickTarget })
+    .with({ type: EventType.WORK }, () =>
+      !futureDateBlocked && ownDayEntries.some((e) => e.type === "SICK")
+        ? OWN_SICK_DAY_WARNING
+        : null,
+    )
+    .with({ type: EventType.SICK, sickTarget: "self" }, () => {
+      const work = ownDayEntries.filter((e) => e.type !== "SICK");
+      return work.length > 0 ? workOnSickDayWarning(work) : null;
+    })
+    .otherwise(() => null);
+
   const canProceed = useMemo(() => {
     if (type === EventType.SICK) {
       // A child sick report submits via its own button, not the form.
@@ -1055,9 +1092,10 @@ export function NewEntrySheet({
                     ? "date-invalid"
                     : futureDateBlocked
                       ? "date-future"
-                      : dateHint
-                        ? "date-hint"
-                        : undefined
+                      : cn(
+                          dateHint && "date-hint",
+                          sickOrWorkWarning && "date-sick",
+                        ) || undefined
                 }
                 onChange={(e) => setDate(e.target.value)}
               />
@@ -1087,6 +1125,19 @@ export function NewEntrySheet({
                     className="mt-0.5 size-4 shrink-0"
                   />
                   <span>{dateHint}</span>
+                </p>
+              )}
+              {sickOrWorkWarning && (
+                <p
+                  id="date-sick"
+                  role="status"
+                  className="flex items-start gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                >
+                  <TriangleAlert
+                    aria-hidden
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  <span>{sickOrWorkWarning}</span>
                 </p>
               )}
             </div>

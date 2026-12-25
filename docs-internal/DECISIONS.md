@@ -582,6 +582,13 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** On two days next to each other one named a missing entry and the other said nothing, though in both someone else had recorded the time. A block filled by a reported Vertretung looked as if the person assigned had been there.
 - **Status:** Built in #TBD (calendar feedback).
 
+### Work and an own sick report on the same day: the form warns, but saves
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** In "Neuer Eintrag", work of any kind (Direkt, Vertretung, Indirekt, pool work) on a day the Schulbegleiter is reported sick themselves, by their own report or an admin's, shows an amber warning under the date before they sign. The other way round, an own sick report on a day with recorded work warns too and names the times. Both can still be saved, and the work counts as recorded; the child's calendar marks it "Eintrag trotz Krankmeldung". The form knows the days the page has loaded (six months back); for an older date it says nothing.
+- **Why:** The Schulbegleiter knows best which of the two is wrong, and can put it right at once. Warn rather than block, as for work on a child's sick day: a sick report can be wrong, or they went to work later that day.
+- **Status:** Built in #TBD (calendar feedback).
+
 ### A Schulbegleiter's calendar shows no time "ohne Zuweisung"
 
 - **Date:** 2026-12-25 (decided by the developer)

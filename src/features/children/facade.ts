@@ -2410,10 +2410,9 @@ export const ChildrenFacade = {
    * on a date of it or covered by a Vertretung in it, and when: `days` has
    * each of those dates with the time planned for them (by Stundenplan
    * block), `replaced` when Vertretungen take over all of it, `timeUnknown`
-   * when the child has no Stundenplan to say when, the child's `lessons`
-   * that date, and `regular`: the time their weekly Zuweisung gives that a
-   * change for that day took away (shown as a ghost to add back; a date
-   * with only that is listed too). `reported` are the
+   * when the child has no Stundenplan to say when, and `regular`: the time
+   * their weekly Zuweisung gives that a change for that day took away (shown
+   * as a ghost to add back; a date with only that is listed too). `reported` are the
    * Vertretungen reported for the children. The children in `alsoChildIds`
    * (those of the Schulbegleiter's entries) come back in any case, without
    * days when nothing was planned with them. For the admin's Schulbegleiter
@@ -2475,7 +2474,6 @@ export const ChildrenFacade = {
             planned,
             replaced,
             timeUnknown,
-            lessons: schedule?.blocks ?? [],
             regular,
           },
         ];

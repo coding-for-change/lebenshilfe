@@ -339,41 +339,53 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
 
 /**
  * The same legend in both calendars (decided by the developer 2026-12-24:
- * larger, labels in the text colour). An item never breaks from its mark.
+ * larger, labels in the text colour), each group on its own line. An item
+ * never breaks from its mark.
+ * Only the child's calendar shows time "ohne Zuweisung": a Schulbegleiter's
+ * leaves the item out (`showUnassigned`).
  */
-export function CalendarLegend() {
+export function CalendarLegend({
+  showUnassigned = true,
+}: {
+  showUnassigned?: boolean;
+}) {
   return (
-    <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-foreground">
+    <div className="flex flex-col gap-y-2 text-sm text-foreground">
       {LEGEND_GROUPS.map((g) => (
         <div
           key={g.title}
           className="flex flex-wrap items-center gap-x-4 gap-y-1.5"
         >
           <span className="font-semibold">{g.title}:</span>
-          {g.items.map((i) => (
-            <span
-              key={i.label}
-              data-legend-item=""
-              className="flex items-center gap-1.5 whitespace-nowrap"
-            >
-              {i.swatch ? (
-                <span
-                  aria-hidden
-                  className={cn("size-4 shrink-0 rounded-sm border", i.swatch)}
-                />
-              ) : null}
-              {i.badge ? <Badge kind={i.badge} /> : null}
-              {i.chip ? (
-                <DayChip
-                  kind={i.chip}
-                  title={i.label}
-                  className="w-auto text-xs"
-                />
-              ) : (
-                i.label
-              )}
-            </span>
-          ))}
+          {g.items
+            .filter((i) => showUnassigned || i.badge !== "unassigned")
+            .map((i) => (
+              <span
+                key={i.label}
+                data-legend-item=""
+                className="flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {i.swatch ? (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-4 shrink-0 rounded-sm border",
+                      i.swatch,
+                    )}
+                  />
+                ) : null}
+                {i.badge ? <Badge kind={i.badge} /> : null}
+                {i.chip ? (
+                  <DayChip
+                    kind={i.chip}
+                    title={i.label}
+                    className="w-auto text-xs"
+                  />
+                ) : (
+                  i.label
+                )}
+              </span>
+            ))}
         </div>
       ))}
     </div>

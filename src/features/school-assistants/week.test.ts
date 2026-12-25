@@ -29,7 +29,6 @@ function plannedOn(
     })),
     replaced: false,
     timeUnknown: false,
-    lessons: [],
     regular: [],
     ...overrides,
   };
@@ -273,29 +272,7 @@ describe("buildSchoolAssistantWeek", () => {
     });
   });
 
-  describe("the child's Stundenplan and the weekly Zuweisung", () => {
-    it("draws the child's lessons behind the day, none on its holidays or sick days", () => {
-      const lessons = [
-        { start: "08:00", end: "10:00" },
-        { start: "10:30", end: "13:00" },
-      ];
-      const days = week([
-        child({ days: [plannedOn([["08:00", "10:00"]], { lessons })] }),
-        child({
-          id: "tom",
-          name: "Tom Berg",
-          days: [plannedOn([["08:00", "10:00"]], { lessons })],
-          absenceDates: [MONDAY],
-        }),
-      ]);
-      expect(days[0].lessons.map((l) => [l.childName, l.start, l.end])).toEqual(
-        [
-          ["Lena Fischer", "08:00", "10:00"],
-          ["Lena Fischer", "10:30", "13:00"],
-        ],
-      );
-    });
-
+  describe("the weekly Zuweisung", () => {
     it("shows the weekly time a change for the day took away as a ghost, also with nothing else planned", () => {
       const days = week([
         child({

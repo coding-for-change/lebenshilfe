@@ -435,10 +435,10 @@ describeDb("school assistants: calendar week", () => {
     expect(week.children.flatMap((c) => c.days)).toEqual([]);
   });
 
-  // Decided 2026-12-24: the Schulbegleiter's calendar shows the child's
-  // Stundenplan faint behind, and their weekly Zuweisung where a change for
-  // that day took it away, to add back.
-  it("sends the child's lessons, and the weekly time a change for the day took away, also for a day taken away entirely", async () => {
+  // Decided 2026-12-24: the Schulbegleiter's calendar shows their weekly
+  // Zuweisung where a change for that day took it away, to add back. The
+  // child's lessons are not sent (2026-12-25).
+  it("sends the weekly time a change for the day took away, also for a day taken away entirely", async () => {
     const { profile } = await createSchoolAssistant();
     const lena = await createChild({ firstName: "Lena", lastName: "Fischer" });
     for (const weekday of [0, 1, 3]) {
@@ -469,14 +469,12 @@ describeDb("school assistants: calendar week", () => {
 
     const week = ok(await getSchoolAssistantWeekAction(profile.id, MONDAY));
 
-    const lessons = [{ start: "08:00", end: "12:00" }];
     expect(week.children[0].days).toEqual([
       {
         date: MONDAY,
         planned: [{ start: "08:00", end: "12:00", vertretung: false }],
         replaced: false,
         timeUnknown: false,
-        lessons,
         regular: [],
       },
       {
@@ -484,7 +482,6 @@ describeDb("school assistants: calendar week", () => {
         planned: [{ start: "09:00", end: "10:00", vertretung: false }],
         replaced: false,
         timeUnknown: false,
-        lessons,
         regular: [
           { start: "08:00", end: "09:00" },
           { start: "10:00", end: "12:00" },
@@ -495,7 +492,6 @@ describeDb("school assistants: calendar week", () => {
         planned: [],
         replaced: false,
         timeUnknown: false,
-        lessons,
         regular: [{ start: "08:00", end: "12:00" }],
       },
     ]);
@@ -531,7 +527,6 @@ describeDb("school assistants: calendar week", () => {
         planned: [{ start: "08:00", end: "10:00", vertretung: false }],
         replaced: false,
         timeUnknown: false,
-        lessons: [{ start: "08:00", end: "10:00" }],
         regular: [],
       },
     ]);

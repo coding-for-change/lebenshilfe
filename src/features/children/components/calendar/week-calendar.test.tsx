@@ -1721,7 +1721,8 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       assignments: [
         // Monday, over: recorded 08–09, missing 09–10, nobody after 10:00.
         { ...eins, startTime: "08:00", endTime: "10:00" },
-        // Wednesday sick, Thursday still to come, Friday stood in for.
+        // Wednesday sick (with an entry all the same), Thursday still to
+        // come, Friday stood in for.
         ...[2, 3, 4].map((weekday) => ({
           ...eins,
           id: `assignment-${weekday}`,
@@ -1731,6 +1732,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       workEvents: [
         einsatz("2026-10-19", "08:00", "09:00"),
         einsatz("2026-10-19", "12:00", "13:00"),
+        einsatz("2026-10-21", "08:00", "09:00"),
       ],
       absences: [
         {

@@ -230,6 +230,62 @@ describe("BlockPanel", () => {
     expect(screen.queryByRole("button", { name: /Löschen/ })).toBeNull();
   });
 
+  it("names a Vertretung reported by the substitute, an entry made while sick, and a missing account", () => {
+    const anna = {
+      id: "entry-anna",
+      start: "08:00",
+      end: "12:00",
+      userId: "user-anna",
+      userName: "Anna Schmidt",
+      indirect: false,
+      reported: true,
+      signed: true,
+      note: null,
+    };
+    renderPanel({
+      box: {
+        ...BOX,
+        people: [
+          {
+            ...person(
+              "Daniela Huber",
+              [{ start: "11:00", end: "12:30" }],
+              [{ start: "11:00", end: "12:30" }],
+            ),
+            filledBy: ["Anna Schmidt"],
+            noAccount: true,
+          },
+        ],
+      },
+      context: context({
+        entries: [
+          anna,
+          { ...anna, id: "sick", reported: false, whileSick: true },
+          // Another block's entry is not named here.
+          {
+            ...anna,
+            id: "later",
+            userName: "Ben Krause",
+            start: "13:00",
+            end: "14:00",
+          },
+        ],
+      }),
+    });
+
+    const text = document.body.textContent;
+    expect(text).toContain(
+      "Vertretung selbst gemeldet: Anna Schmidt, 08:00–12:00 Uhr",
+    );
+    expect(text).toContain(
+      "Anna Schmidt ist krank gemeldet, hat aber einen Eintrag 08:00–12:00 Uhr",
+    );
+    expect(text).toContain(
+      "Ohne Eintrag von Daniela Huber (hat noch kein Konto): 11:00–12:30 Uhr – erfasst von Anna Schmidt",
+    );
+    expect(text).not.toContain("Ben Krause");
+  });
+
   it('opens the block\'s times and closes itself on "Stundenplan bearbeiten"', async () => {
     const { user, onEditSchedule, onClose } = renderPanel();
 

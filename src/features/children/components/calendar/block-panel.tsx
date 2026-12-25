@@ -4,11 +4,12 @@ import { useId, useState } from "react";
 import { ChevronDown, Pencil, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { Fill, Span } from "@/lib/calendar-fill";
+import { overlaps, type Fill, type Span } from "@/lib/calendar-fill";
 import {
   Badge,
   Badges,
   EntryList,
+  EntryRemarks,
   FillDeviationLines,
   type BadgeKind,
   type EntryLike,
@@ -161,6 +162,9 @@ export function BlockPanel({
         <PersonMissingLines people={box.people} />
         <UnassignedLine spans={box.unassigned} />
         <SickOpenLine spans={box.sickOpen} />
+        <EntryRemarks
+          entries={context.entries.filter((e) => overlaps(e, box.block))}
+        />
         {otherEntries.length > 0 ? (
           <div className="border-t pt-2">
             <EntryList
@@ -357,7 +361,8 @@ export function PersonMissingLines({ people }: { people: BlockPerson[] }) {
         >
           <Badge kind="minus" />
           <span>
-            Ohne Eintrag von {p.name}:{" "}
+            Ohne Eintrag von {p.name}
+            {p.noAccount ? " (hat noch kein Konto)" : ""}:{" "}
             <span className="tabular-nums">{missingTimes(p.missing)}</span>
             {p.filledBy ? ` – erfasst von ${p.filledBy.join(", ")}` : null}
           </span>

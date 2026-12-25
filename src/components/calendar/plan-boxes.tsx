@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Thermometer,
   TreePalm,
+  TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -154,6 +155,12 @@ export const BADGES = {
     icon: Bed,
     className: "bg-stone-600",
   },
+  /** amber (5.0:1); decided 2026-12-25 */
+  sickEntry: {
+    label: "Eintrag trotz Krankmeldung",
+    icon: TriangleAlert,
+    className: "bg-cal-check",
+  },
 } satisfies Record<string, BadgeLook>;
 
 export type BadgeKind = keyof typeof BADGES;
@@ -216,6 +223,7 @@ const NOTE_TEXT: Record<BadgeKind, string> = {
   ghost: "text-muted-foreground",
   vertretung: "text-cal-standin",
   sbSick: "text-stone-600",
+  sickEntry: "text-cal-check-text",
 };
 
 export type Note = { kind: BadgeKind; text: string };
@@ -405,6 +413,7 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
         swatch: cn("w-3", FILL_CLASSES.entryOnly),
         badge: "plus",
       },
+      { label: "Eintrag trotz Krankmeldung", badge: "sickEntry" },
     ],
   },
   {
@@ -428,13 +437,13 @@ export const LEGEND_GROUPS: { title: string; items: LegendItem[] }[] = [
  * The same legend in both calendars (decided by the developer 2026-12-24:
  * larger, labels in the text colour), each group on its own line. An item
  * never breaks from its mark.
- * Only the child's calendar shows time "ohne Zuweisung": a Schulbegleiter's
- * leaves the item out (`showUnassigned`).
+ * Only the child's calendar shows time "ohne Zuweisung" and marks an entry
+ * recorded while sick: a Schulbegleiter's leaves both out (`childMarks`).
  */
 export function CalendarLegend({
-  showUnassigned = true,
+  childMarks = true,
 }: {
-  showUnassigned?: boolean;
+  childMarks?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-y-2 text-sm text-foreground">
@@ -445,7 +454,11 @@ export function CalendarLegend({
         >
           <span className="font-semibold">{g.title}:</span>
           {g.items
-            .filter((i) => showUnassigned || i.badge !== "unassigned")
+            .filter(
+              (i) =>
+                childMarks ||
+                (i.badge !== "unassigned" && i.badge !== "sickEntry"),
+            )
             .map((i) => (
               <span
                 key={i.label}
@@ -576,7 +589,55 @@ export type EntryLike = Span & {
   note: string | null;
   /** An indirect service (child calendar): labelled, its note is the reason. */
   indirect?: boolean;
+  /** A Vertretung they reported themselves (child calendar). */
+  reported?: boolean;
+  /** Recorded while reported sick (child calendar). */
+  whileSick?: true;
 };
+
+/**
+ * What is special about a time's entries, in words: who reported a
+ * Vertretung themselves, and, to check, who recorded although reported sick
+ * (decided by the developer 2026-12-25).
+ */
+export function EntryRemarks({ entries }: { entries: EntryLike[] }) {
+  return (
+    <>
+      {entries
+        .filter((e) => e.reported)
+        .map((e) => (
+          <div
+            key={`reported:${e.id}`}
+            className="flex items-start gap-1 text-xs font-medium text-cal-standin"
+          >
+            <Badge kind="vertretung" />
+            <span>
+              Vertretung selbst gemeldet: {e.userName},{" "}
+              <span className="tabular-nums">
+                {e.start}–{e.end} Uhr
+              </span>
+            </span>
+          </div>
+        ))}
+      {entries
+        .filter((e) => e.whileSick)
+        .map((e) => (
+          <div
+            key={`sick:${e.id}`}
+            className="flex items-start gap-1 text-xs font-medium text-cal-check-text"
+          >
+            <Badge kind="sickEntry" />
+            <span>
+              {e.userName} ist krank gemeldet, hat aber einen Eintrag{" "}
+              <span className="tabular-nums">
+                {e.start}–{e.end} Uhr
+              </span>
+            </span>
+          </div>
+        ))}
+    </>
+  );
+}
 
 /**
  * Whether the entry carries the Schulbegleiter's signature (decided by the
@@ -798,6 +859,7 @@ export function EntryOnlyBox({
               ? "Indirekte Leistung außerhalb des Stundenplans"
               : "Eintrag ohne Stundenplan (Überstunden, +)"}
           </div>
+          <EntryRemarks entries={entries} />
           <EntryList
             entries={entries}
             onDelete={onDelete}

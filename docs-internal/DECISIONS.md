@@ -572,6 +572,16 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
   - Someone planned whose time is over without an entry of their own, while someone else's entry fills that time (both planned "zusätzlich", or a stand-in nobody entered), is shown like any missing hours (decided by the developer 2026-12-24, option b): the violet "−" on that person's own section, with the tooltip and screen-reader text "kein Eintrag – erfasst von Jonas Vogel", and in the block's panel the violet line "Ohne Eintrag von Lea Hoffmann: 08:00–10:00 Uhr – erfasst von Jonas Vogel". The child's time stays "erfasst" (blue), so billing is unchanged. The red "!" ("Ohne eigenen Eintrag") is gone from the calendar and from the legend; there is no red mark left. No "Als Vertretung eintragen" button: the admin asks the person to record it, or enters them as sick or the Vertretung by hand.
   - The legend is larger (14 px text in the text colour) and shows each item only in the colours the calendar draws it with: Ferien and Kind krank as the day-head chips, erfasst and Minusstunden with the block's frame, Vertretung as the orange edge with its mark. Tests check both directions: the legend draws only the calendar's colours (`plan-boxes.test.tsx`), and the child calendar draws each legend item's mark, chip and fill where it shows that meaning (`week-calendar.test.tsx`).
 
+### The child's calendar says when someone else was there, or a sick person recorded
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** Three hints in the child's calendar; hours and billing stay as they are.
+  - A Vertretung someone reported themselves still counts as cover for its own times, so no hours are missing. The section of the person assigned now says so: "⇆ vertreten von Anna Schmidt", and the block's panel "Vertretung selbst gemeldet: Anna Schmidt, 08:00–13:00 Uhr". Covered for all of their time, the person is struck through as "vertreten". It is information, not a warning: they have nothing to record.
+  - An entry of someone reported sick that day gets an amber triangle, "Eintrag trotz Krankmeldung", on their own section, else on the first one at its time. The panel names it: "Anna Schmidt ist krank gemeldet, hat aber einen Eintrag 08:00–12:00 Uhr". One of the two is wrong, so an admin checks it. The entry counts as recorded all the same.
+  - Someone without an account is named like everyone else when their time is over without an entry, with "(hat noch kein Konto)". Until then they were left out.
+- **Why:** On two days next to each other one named a missing entry and the other said nothing, though in both someone else had recorded the time. A block filled by a reported Vertretung looked as if the person assigned had been there.
+- **Status:** Built in #TBD (calendar feedback).
+
 ### A Schulbegleiter's calendar shows no time "ohne Zuweisung"
 
 - **Date:** 2026-12-25 (decided by the developer)

@@ -46,7 +46,7 @@ import { formLessons, weeklyBlocksOn } from "../../day-lessons";
 import { holidayTitle } from "@/components/calendar/holiday-title";
 import { buildChildDay, type BlockSection } from "../../child-day";
 import { assignmentsOn, weeklyAssignmentsOn } from "../../assignments-on";
-import { pastUntilFor } from "@/lib/calendar-fill";
+import { overlaps, pastUntilFor } from "@/lib/calendar-fill";
 import {
   Badge,
   Badges,
@@ -55,6 +55,7 @@ import {
   FillDeviationLines,
   ENTRY_ONLY_FRAME,
   EntryList,
+  EntryRemarks,
   GHOST_FRAME,
   TINT_HEADER,
 } from "@/components/calendar/plan-boxes";
@@ -607,6 +608,16 @@ export function CalendarMobileView({
                     {box ? <UnassignedLine spans={box.unassigned} /> : null}
                     {box ? <SickOpenLine spans={box.sickOpen} /> : null}
                     {box ? (
+                      <EntryRemarks
+                        entries={childDay.entries.filter((e) =>
+                          overlaps(e, {
+                            start: box.block.startTime,
+                            end: box.block.endTime,
+                          }),
+                        )}
+                      />
+                    ) : null}
+                    {box ? (
                       <EntryList
                         entries={box.entries}
                         onDelete={deleteEntry}
@@ -636,6 +647,7 @@ export function CalendarMobileView({
                     labelled
                   />
                 </div>
+                <EntryRemarks entries={x.entries} />
                 <EntryList
                   entries={x.entries}
                   onDelete={deleteEntry}

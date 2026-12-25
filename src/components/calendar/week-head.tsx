@@ -23,7 +23,7 @@ export function CalendarToolbar({
   onPrev,
   onToday,
   onNext,
-  showUnassigned,
+  childMarks,
   children,
 }: {
   weekStart: Date;
@@ -31,7 +31,7 @@ export function CalendarToolbar({
   onToday: () => void;
   onNext: () => void;
   /** See CalendarLegend. */
-  showUnassigned?: boolean;
+  childMarks?: boolean;
   children: React.ReactNode;
 }) {
   const [legend, setLegend] = useBrowserPref(
@@ -80,7 +80,7 @@ export function CalendarToolbar({
           {children}
         </span>
       </div>
-      {legend ? <CalendarLegend showUnassigned={showUnassigned} /> : null}
+      {legend ? <CalendarLegend childMarks={childMarks} /> : null}
     </>
   );
 }

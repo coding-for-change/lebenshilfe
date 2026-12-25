@@ -130,8 +130,10 @@ function sbNotes(box: SbPlanBox): Note[] {
     plus: `${formatMinutes(minutesOf(box.fills, "entryOnly"))} Überstunden`,
     vertretung: "Vertretung",
     sbSick: "krank",
+    // Only in the child's calendar.
     unassigned: "",
     ghost: "",
+    sickEntry: "",
   };
   return sbBadges(box).map((kind) => ({ kind, text: words[kind] }));
 }
@@ -273,7 +275,7 @@ export function SchoolAssistantCalendar({
         onPrev={() => goToWeek(addDays(weekStart, -7))}
         onToday={() => goToWeek(currentWeekStart())}
         onNext={() => goToWeek(addDays(weekStart, 7))}
-        showUnassigned={false}
+        childMarks={false}
       >
         <Button
           variant="outline"

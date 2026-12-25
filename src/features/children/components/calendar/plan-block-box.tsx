@@ -57,6 +57,7 @@ export function blockBadges(box: Marked): BadgeKind[] {
   if (box.fills.some((f) => f.kind === "entryOnly")) kinds.push("plus");
   if (box.unassigned.length > 0) kinds.push("unassigned");
   if (box.sickOpen.length > 0) kinds.push("sbSick");
+  if (box.sections.some((s) => s.sickEntryOf)) kinds.push("sickEntry");
   return kinds;
 }
 

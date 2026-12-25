@@ -152,6 +152,7 @@ describe("the marks and the legend", () => {
         ENTRY_ONLY_FRAME,
         BADGES.plus.className,
       ],
+      "Eintrag trotz Krankmeldung": [BADGES.sickEntry.className],
       Ferien: [
         DAY_CHIPS.holiday.className,
         TINT_HEADER.holiday,

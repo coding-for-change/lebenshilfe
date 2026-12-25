@@ -135,7 +135,9 @@ const initials = (name: string) =>
  * A section's marks, side by side in its top-right corner (decided by the
  * developer 2026-12-24): Minusstunden where its time is over without an
  * entry (`fills`), or without its person's own entry while someone else's
- * fills it (`unrecorded`), then what kind of time it is.
+ * fills it (`unrecorded`), then what kind of time it is (⇆ also where
+ * someone reported a Vertretung for its person), and an entry recorded at
+ * its time while sick.
  */
 export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
   const kinds: BadgeKind[] = [];
@@ -148,8 +150,9 @@ export function sectionBadges(s: BlockSection, fills: Fill[] = []) {
   if (s.kind === "open") kinds.push("unassigned");
   // Where nobody covers it; behind someone's time only the dashed outline.
   if (s.kind === "open" && s.ghosts.length > 0) kinds.push("ghost");
-  if (s.kind === "substitute") kinds.push("vertretung");
+  if (s.kind === "substitute" || s.standIn) kinds.push("vertretung");
   if (s.kind === "sick" || s.sick) kinds.push("sbSick");
+  if (s.sickEntryOf) kinds.push("sickEntry");
   return kinds;
 }
 
@@ -165,9 +168,12 @@ const gapText = (s: BlockSection) => `ohne Zuweisung, ${s.start}–${s.end}`;
  * own for (part of) the section, while Jonas's entry fills that time.
  */
 export const unrecordedText = (u: Unrecorded) =>
-  u.by.length > 0
-    ? `kein Eintrag – erfasst von ${u.by.join(", ")}`
-    : "kein Eintrag";
+  `kein Eintrag${u.noAccount ? " (noch kein Konto)" : ""}${
+    u.by.length > 0 ? ` – erfasst von ${u.by.join(", ")}` : ""
+  }`;
+
+/** "vertreten von Anna Schmidt": a Vertretung they reported themselves. */
+const standInText = (names: string[]) => `vertreten von ${names.join(", ")}`;
 
 /**
  * What a screen reader and the tooltip say about a section, with the marks
@@ -182,18 +188,24 @@ export function sectionLabel(s: BlockSection, fills: Fill[] = []): string {
   const minus = `${overMissing ? badgeWords(["minus"]) : ""}${
     s.unrecorded ? `, ${unrecordedText(s.unrecorded)}` : ""
   }`;
-  const ghosts = s.ghosts.map((g) => `, ${ghostText(g)}`).join("");
+  const more = [
+    ...(s.standIn ? [`, ${standInText(s.standIn)}`] : []),
+    ...s.ghosts.map((g) => `, ${ghostText(g)}`),
+    ...(s.sickEntryOf
+      ? [`, Eintrag trotz Krankmeldung: ${s.sickEntryOf.join(", ")}`]
+      : []),
+  ].join("");
   switch (s.kind) {
     case "assigned":
-      return `Zuweisung ${s.name} ${time}${minus}${ghosts}`;
+      return `Zuweisung ${s.name} ${time}${minus}${more}`;
     case "sick":
-      return `Schulbegleiter krank: ${s.name} ${time}${ghosts}`;
+      return `Schulbegleiter krank: ${s.name} ${time}${more}`;
     case "substitute":
       return s.sick
-        ? `Vertretung ${s.name} ${time}, krank${minus}${ghosts}`
-        : `Vertretung ${s.name} ${time}${minus}${ghosts}`;
+        ? `Vertretung ${s.name} ${time}, krank${minus}${more}`
+        : `Vertretung ${s.name} ${time}${minus}${more}`;
     case "open":
-      return `${gapText(s)}${ghosts}`;
+      return `${gapText(s)}${more}`;
   }
 }
 
@@ -249,8 +261,13 @@ function sectionNotes(
     plus: "",
     unassigned: "ohne Zuweisung",
     ghost: `sonst ${s.ghosts.map((g) => g.name).join(", ")}`,
-    vertretung: replaced ? `vertritt ${replaced}` : "Vertretung",
-    sbSick: s.kind === "sick" ? "krank, unvertreten" : "krank",
+    vertretung: s.standIn
+      ? standInText(s.standIn)
+      : replaced
+        ? `vertritt ${replaced}`
+        : "Vertretung",
+    sbSick: s.kind === "sick" && !s.standIn ? "krank, unvertreten" : "krank",
+    sickEntry: "Eintrag trotz Krankmeldung",
   };
   return sectionBadges(s, fills).map((kind) => ({ kind, text: words[kind] }));
 }

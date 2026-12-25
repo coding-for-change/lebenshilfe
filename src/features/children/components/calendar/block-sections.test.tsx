@@ -482,6 +482,54 @@ describe("a Zuweisung's section", () => {
     expect(button.querySelectorAll("[data-badge]")).toHaveLength(1);
   });
 
+  it("says who stood in without a plan, who recorded while sick, and who has no account", () => {
+    const show = (over: Partial<BlockSection>) => {
+      const { container, unmount } = render(
+        <BlockSectionButton
+          section={section(over)}
+          boxStart="08:00"
+          boxEnd="12:00"
+          fills={[{ start: "08:00", end: "12:00", kind: "planEntry" }]}
+          context={context()}
+        />,
+      );
+      const seen = {
+        label: screen.getByRole("button").getAttribute("aria-label"),
+        notes: [...container.querySelectorAll("[data-note]")].map(
+          (n) => n.textContent,
+        ),
+      };
+      unmount();
+      return seen;
+    };
+
+    expect(show({ standIn: ["Anna Schmidt"] })).toEqual({
+      label: "Zuweisung Lea Hoffmann 08:00–10:00, vertreten von Anna Schmidt",
+      notes: ["vertreten von Anna Schmidt"],
+    });
+    expect(show({ kind: "sick", standIn: ["Anna Schmidt"] }).notes).toEqual([
+      "vertreten von Anna Schmidt",
+      "krank",
+    ]);
+    expect(show({ sickEntryOf: ["Anna Schmidt"] })).toEqual({
+      label:
+        "Zuweisung Lea Hoffmann 08:00–10:00, Eintrag trotz Krankmeldung: Anna Schmidt",
+      notes: ["Eintrag trotz Krankmeldung"],
+    });
+    expect(
+      show({
+        userId: null,
+        unrecorded: {
+          spans: [{ start: "08:00", end: "10:00" }],
+          by: ["Anna Schmidt"],
+          noAccount: true,
+        },
+      }).label,
+    ).toBe(
+      "Zuweisung Lea Hoffmann 08:00–10:00, kein Eintrag (noch kein Konto) – erfasst von Anna Schmidt",
+    );
+  });
+
   it("draws a sick person's rail grey, and none for a gap nobody recorded", () => {
     const fills: Fill[] = [
       { start: "08:00", end: "12:00", kind: "planUnassigned" },

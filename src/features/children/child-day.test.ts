@@ -425,16 +425,9 @@ describe("buildChildDay", () => {
     ]);
   });
 
-  it("does not warn about someone replaced, sick, or without an account", () => {
+  it("asks nothing of someone replaced or sick", () => {
     const d = day({
       assignments: [
-        {
-          ...anna,
-          id: "a-p",
-          profileId: "p-pending",
-          userId: null,
-          userName: "Neu",
-        },
         {
           ...anna,
           id: "a-s",
@@ -505,6 +498,98 @@ describe("buildChildDay", () => {
     expect(missingOfAnna(false)).toEqual([
       ["Anna", [{ start: "08:00", end: "12:00" }]],
     ]);
+  });
+
+  // Decided 2026-12-25: no hours are missing then, but the block must not look
+  // as if Anna had been there.
+  it("says who stood in by a Vertretung they reported, and that the person was not there", () => {
+    const clara = (startTime: string, endTime: string) =>
+      entry(startTime, endTime, {
+        userId: "u-clara",
+        userName: "Clara",
+        reported: true,
+      });
+
+    const whole = day({ entries: [clara("08:00", "12:00")] }).planBoxes[0];
+    expect(whole.sections[0].standIn).toEqual(["Clara"]);
+    expect(whole.people).toMatchObject([
+      { name: "Anna", out: "vertreten", missing: [] },
+    ]);
+
+    // For a part of the time Anna's own hours are still asked for.
+    const part = day({ entries: [clara("08:00", "10:00")] }).planBoxes[0];
+    expect(part.sections[0].standIn).toEqual(["Clara"]);
+    expect(part.people).toMatchObject([
+      { out: null, missing: [{ start: "10:00", end: "12:00" }] },
+    ]);
+
+    // Anna recorded the time herself: Clara did not stand in for her.
+    const both = day({
+      entries: [clara("08:00", "12:00"), entry("08:00", "12:00")],
+    }).planBoxes[0];
+    expect(both.sections[0].standIn).toBeUndefined();
+    expect(both.people[0].out).toBeNull();
+    // An ordinary entry stands in for nobody.
+    const ordinary = day({
+      entries: [{ ...clara("08:00", "12:00"), reported: false }],
+    }).planBoxes[0];
+    expect(ordinary.sections[0].standIn).toBeUndefined();
+  });
+
+  it("marks an entry of someone reported sick once, on their own section or the first at its time", () => {
+    const sick = { sickUserIds: new Set(["u-anna"]) };
+    const covered = day({
+      ...sick,
+      vertretungen: [
+        { ...benVertretung, startTime: "08:00", endTime: "10:00" },
+        {
+          ...benVertretung,
+          id: "v-dora",
+          substituteProfileId: "p-dora",
+          substituteUserId: "u-dora",
+          substituteUserName: "Dora",
+          startTime: "10:00",
+          endTime: "12:00",
+        },
+      ],
+      entries: [entry("08:00", "11:00")],
+    });
+    expect(
+      covered.planBoxes[0].sections.map((s) => [s.name, s.sickEntryOf]),
+    ).toEqual([
+      ["Ben", ["Anna"]],
+      ["Dora", undefined],
+    ]);
+    expect(covered.entries[0].whileSick).toBe(true);
+
+    const own = day({ ...sick, entries: [entry("08:00", "11:00")] });
+    expect(own.planBoxes[0].sections).toMatchObject([
+      { name: "Anna", kind: "sick", sickEntryOf: ["Anna"] },
+    ]);
+    const well = day({ entries: [entry("08:00", "11:00")] });
+    expect(well.entries[0].whileSick).toBeUndefined();
+    expect(well.planBoxes[0].sections[0].sickEntryOf).toBeUndefined();
+  });
+
+  it("asks for the hours of someone without an account too, and says why they are missing", () => {
+    const [box] = day({
+      assignments: [{ ...anna, userId: null }],
+      entries: [
+        entry("08:00", "10:00", { userId: "u-clara", userName: "Clara" }),
+      ],
+    }).planBoxes;
+    expect(box.people).toMatchObject([
+      {
+        noAccount: true,
+        missing: [{ start: "08:00", end: "12:00" }],
+        filledBy: ["Clara"],
+      },
+    ]);
+    expect(box.sections[0].unrecorded).toEqual({
+      spans: [{ start: "08:00", end: "10:00" }],
+      by: ["Clara"],
+      noAccount: true,
+    });
   });
 
   it("shows recorded time apart from any block as a box of its own", () => {

@@ -310,7 +310,7 @@ export function BlockPeople({ people }: { people: BlockPerson[] }) {
           <span
             className={cn(
               "font-medium",
-              p.vertretung && "text-amber-700 dark:text-amber-300",
+              p.vertretung && "text-cal-standin",
               p.out && "text-muted-foreground line-through",
             )}
           >

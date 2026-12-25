@@ -137,7 +137,7 @@ export function DayHead({
 
 /** The "+" on the phone: at the right of the open day's date. */
 export const ADD_BESIDE_DATE =
-  "absolute top-0 right-0 h-9 w-11 border-solid border-border text-foreground";
+  "absolute top-0 right-0 h-10 w-11 border-solid border-border text-foreground";
 
 /** The "+" of a day head: beside the date, or under it in a narrow day. */
 export const addInCorner = (narrow: boolean) =>

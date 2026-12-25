@@ -29,7 +29,7 @@ export type StripDay = {
 };
 
 /**
- * The phone's week in both admin calendars: a button per day, Mo … So, with
+ * The phone's week in both admin calendars and the Schulbegleiter's day view: a button per day, Mo … So, with
  * one rail under the date that says how the day stands, drawn like the rails
  * of the blocks.
  */
@@ -37,14 +37,17 @@ export function DayStrip({
   days,
   selected,
   today,
-  inert,
+  inert = false,
+  sickLabel = DAY_OFF.sbSick,
   onSelect,
 }: {
   days: StripDay[];
   /** Index of the open day. */
   selected: number;
   today: string;
-  inert: boolean;
+  inert?: boolean;
+  /** What a sick day of the Schulbegleiter is called to themselves. */
+  sickLabel?: string;
   onSelect: (weekday: number) => void;
 }) {
   return (
@@ -54,7 +57,12 @@ export function DayStrip({
     >
       {days.map((day, weekday) => {
         const isSelected = weekday === selected;
-        const off = day.tint ? DAY_OFF[day.tint] : undefined;
+        const off =
+          day.tint === "sbSick"
+            ? sickLabel
+            : day.tint
+              ? DAY_OFF[day.tint]
+              : undefined;
         const words = [off, day.mark ? MARKS[day.mark].label : undefined]
           .filter(Boolean)
           .join(", ");

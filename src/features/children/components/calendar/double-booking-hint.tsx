@@ -7,7 +7,7 @@ export function DoubleBookingHint({ planned }: { planned: PlannedWith[] }) {
   return (
     <div
       role="status"
-      className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200"
+      className="rounded-md border border-cal-check/30 bg-cal-check-soft px-2 py-1 text-xs text-cal-check-text"
     >
       {found.map(({ names, spans }) => (
         <p key={names.join()}>

@@ -448,7 +448,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       "29",
       "30",
       "31",
-      "01",
+      "1",
     ]);
     expect(mobile.getByText("26.10. – 01.11.")).toBeInTheDocument();
     expect(mobileStrip(mobile)).toEqual([
@@ -458,7 +458,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
       "Do29",
       "Fr30",
       "Sa31",
-      "So01",
+      "So1",
     ]);
     // The Einsätze of the shown week are loaded from its Monday.
     await waitFor(() =>
@@ -471,7 +471,7 @@ describeInEachTimeZone("KinderWeekCalendar", () => {
     // The week stays right for the following weeks.
     await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
     expect(desktop.getByText("2.–8. November 2026")).toBeInTheDocument();
-    expect(desktopDayNumbers(desktop)[0]).toBe("02");
+    expect(desktopDayNumbers(desktop)[0]).toBe("2");
 
     await user.click(desktop.getByRole("button", { name: "Heute" }));
     expect(desktop.getByText("19.–25. Oktober 2026")).toBeInTheDocument();
@@ -1505,7 +1505,7 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
       "Zuweisung Testperson Eins 08:00–10:00, Minusstunden, kein Eintrag – erfasst von Testperson Zwei",
     );
     expect(eins.querySelector('[data-note="minus"]')).toHaveTextContent(
-      "−2:00 ohne Eintrag",
+      "−2:00 fehlt",
     );
     expect(
       column

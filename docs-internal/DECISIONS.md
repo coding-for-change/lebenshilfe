@@ -548,6 +548,23 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** The coloured dots were the same on nearly every day and explained nowhere, and one missing entry was marked three times in the same block.
 - **Status:** Built in #TBD (calendar rework).
 
+### The Schulbegleiter's week is one row per day
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** The "Woche" tab shows a row per day instead of seven columns with an hour grid: the children's names and times, a rail on the left as in the admin calendars (filled = recorded, outlined = Stundenplan), the ⇆ mark of a Vertretung, holidays, "Krank" and the day's own hours. A tap opens the day. An entry stands in for the same child's Stundenplan at that time, and for the Vertretung it was recorded for. The day view's week strip is the shared `DayStrip` with the same marks, and the month of the "Lehrer Ansicht" draws its days the same way: a rail for recorded time, icons for Vertretung, sick days and holidays, whose names stand under the month. The month leaves out the Stundenplan, which is loaded only for the weeks around today. The day view's boxes share one card (`DayCard`) with the same rail; a sick child, the own sick day and holidays keep the colour and icon they have in the admin calendars.
+- **Not shown: missing entries.** The app is given a child's whole Stundenplan on a day the Schulbegleiter is assigned, not the times of their Zuweisung. Someone assigned 08:00–10:00 would see 10:00–13:00 marked as missing. Showing it needs their own times from the server first.
+- **Why:** Seven columns on a phone left about 45 px each, so names and times were cut off, and the colours differed from the admin calendars.
+- **Status:** Built in #TBD (calendar rework).
+
+### One look for all calendar screens and the entry form
+
+- **Date:** 2026-12-25 (decided by the developer: checked for inconsistencies)
+- **Decision:**
+  - Amber means only "something to check or to do", in the forms' notices too. What is only information is grey. A chosen kind of entry in "Neuer Eintrag" is black, whichever it is; Vertretung was orange and Krank red, as if something were wrong.
+  - The admin's calendar of a Schulbegleiter shows a block's details first and the form after "Bearbeiten", as the child's calendar does. Its week line names what it counts ("Ohne Eintrag 9:00 h", "Überstunden 1:30 h") instead of "−9:00" and "+1:30".
+  - The notes in a block are short enough for the narrow days beside the details column: "0:45 fehlt", "vertritt Lea H.", "krank, offen". Tooltip, label and details keep the full words.
+- **Status:** Built in #TBD (calendar rework).
+
 ### Adding from "+": choose, then tap
 
 - **Date:** 2026-12-24 (decided by the developer)

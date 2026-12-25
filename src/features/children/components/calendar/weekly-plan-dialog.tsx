@@ -260,7 +260,7 @@ export function WeeklyPlanDialog({
             </p>
           ) : null}
           {replaced.length > 0 ? (
-            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
+            <p className="rounded-md border border-cal-check/30 bg-cal-check-soft px-2 py-1 text-xs text-cal-check-text">
               Ersetzt den bereits geplanten Stundenplan ab{" "}
               {replaced.map((d) => formatDate(parseIsoDate(d))).join(", ")}.
             </p>

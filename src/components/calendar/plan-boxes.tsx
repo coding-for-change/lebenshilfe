@@ -512,7 +512,7 @@ export function FillDeviationLines({ fills }: { fills: Fill[] }) {
   );
 }
 
-/** Totals of a week: "5:00 geplant · 4:00 erfasst · −1:00 · +0:30". */
+/** Totals of a week: "Geplant 5:00 h · Erfasst 4:00 h · Ohne Eintrag 1:00 h". */
 export function TotalsLine({
   planned,
   recorded,
@@ -530,12 +530,12 @@ export function TotalsLine({
       <span>· Erfasst {formatMinutes(recorded)} h</span>
       {minus > 0 ? (
         <span className="font-semibold text-cal-check-text">
-          · −{formatMinutes(minus)}
+          · Ohne Eintrag {formatMinutes(minus)} h
         </span>
       ) : null}
       {over > 0 ? (
         <span className="font-semibold text-cal-check-text">
-          · +{formatMinutes(over)}
+          · Überstunden {formatMinutes(over)} h
         </span>
       ) : null}
     </span>
@@ -650,7 +650,7 @@ export function EntryConfirmation({ signed }: { signed: boolean }) {
       Unterschrieben
     </span>
   ) : (
-    <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+    <span className="inline-flex items-center gap-1 text-cal-check-text">
       <Clock3 className="size-3.5" />
       Unterschrift ausstehend
     </span>
@@ -893,7 +893,7 @@ export function DayNumber({
       )}
       aria-current={today ? "date" : undefined}
     >
-      {isoDate.slice(8, 10)}
+      {Number(isoDate.slice(8, 10))}
     </span>
   );
 }

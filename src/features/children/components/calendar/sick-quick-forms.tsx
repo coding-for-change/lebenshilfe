@@ -207,7 +207,7 @@ export function SbSickForm({
       {warning ? (
         <p
           role="status"
-          className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-950 dark:text-amber-100"
+          className="rounded-md border border-cal-check/30 bg-cal-check-soft px-2 py-1 text-[11px] text-cal-check-text"
         >
           {warning}
         </p>

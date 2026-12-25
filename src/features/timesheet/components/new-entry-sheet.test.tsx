@@ -1646,7 +1646,7 @@ describe("NewEntrySheet: what each kind of entry signs and sends", () => {
     expect(screen.getByLabelText("Notiz (optional)")).toHaveValue("");
     expect(
       screen.getByText("Kind krank melden").parentElement,
-    ).toHaveTextContent("Lina Beispielkind · 2026-12-01");
+    ).toHaveTextContent("Lina Beispielkind · 01.12.2026");
     await user.type(
       screen.getByLabelText("Notiz (optional)"),
       "Eltern haben angerufen",

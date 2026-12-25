@@ -257,16 +257,16 @@ function sectionNotes(
     (v) => v.id === s.vertretungId,
   )?.replacedUserName;
   const words: Record<BadgeKind, string> = {
-    minus: `${formatMinutes(minutesOf(sectionFills(s, fills), "planMissing"))} ohne Eintrag`,
+    minus: `${formatMinutes(minutesOf(sectionFills(s, fills), "planMissing"))} fehlt`,
     plus: "",
     unassigned: "ohne Zuweisung",
-    ghost: `sonst ${s.ghosts.map((g) => g.name).join(", ")}`,
+    ghost: `sonst ${s.ghosts.map((g) => shortName(g.name)).join(", ")}`,
     vertretung: s.standIn
-      ? standInText(s.standIn)
+      ? standInText(s.standIn.map(shortName))
       : replaced
-        ? `vertritt ${replaced}`
+        ? `vertritt ${shortName(replaced)}`
         : "Vertretung",
-    sbSick: s.kind === "sick" && !s.standIn ? "krank, unvertreten" : "krank",
+    sbSick: s.kind === "sick" && !s.standIn ? "krank, offen" : "krank",
     sickEntry: "Eintrag trotz Krankmeldung",
   };
   return sectionBadges(s, fills).map((kind) => ({ kind, text: words[kind] }));

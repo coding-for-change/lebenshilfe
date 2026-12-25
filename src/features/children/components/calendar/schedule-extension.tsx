@@ -191,7 +191,7 @@ export function ScheduleExtensionQuestion({
   const name = useId();
   const { beyond, extended, kept } = extension;
   return (
-    <fieldset className="flex flex-col gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-950 dark:text-amber-100">
+    <fieldset className="flex flex-col gap-1 rounded-md border border-cal-check/30 bg-cal-check-soft px-2 py-1.5 text-xs text-cal-check-text">
       <legend className="sr-only">Stundenplan mit ändern?</legend>
       <p>
         {lessons.length > 0

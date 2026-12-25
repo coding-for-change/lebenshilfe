@@ -508,9 +508,7 @@ export function SchoolAssistantApp({
           </header>
           <div className="mx-auto w-full max-w-2xl px-4 pt-4 pb-28 sm:pb-10">
             <div className="mb-4 sm:hidden">
-              <p className="text-xs uppercase tracking-wider text-muted-foreground">
-                Zeiterfassung
-              </p>
+              <p className="text-xs text-muted-foreground">Zeiterfassung</p>
               <p className="text-lg font-semibold">
                 <span className="bg-gradient-to-r from-amber-500 to-rose-500 bg-clip-text text-transparent">
                   {greeting}

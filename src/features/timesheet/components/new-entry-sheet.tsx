@@ -59,7 +59,7 @@ import {
   quarterHoursOfBlock,
   type QuarterHours,
 } from "../quarter-hour";
-import { cn, formatIsoDateUtc } from "@/lib/utils";
+import { cn, formatDate, formatIsoDateUtc } from "@/lib/utils";
 import { isChildNamed } from "@/lib/child-name";
 import {
   holidayOn,
@@ -1118,7 +1118,7 @@ export function NewEntrySheet({
               {dateHint && (
                 <p
                   id="date-hint"
-                  className="flex items-start gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  className="flex items-start gap-1.5 rounded-lg border border-cal-check/30 bg-cal-check-soft px-3 py-2 text-sm text-cal-check-text"
                 >
                   <TriangleAlert
                     aria-hidden
@@ -1131,7 +1131,7 @@ export function NewEntrySheet({
                 <p
                   id="date-sick"
                   role="status"
-                  className="flex items-start gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  className="flex items-start gap-1.5 rounded-lg border border-cal-check/30 bg-cal-check-soft px-3 py-2 text-sm text-cal-check-text"
                 >
                   <TriangleAlert
                     aria-hidden
@@ -1163,11 +1163,7 @@ export function NewEntrySheet({
                   setSickTarget(null);
                   setSickChildId(null);
                 }}
-                className={cn(
-                  "h-12",
-                  type === EventType.SICK &&
-                    "bg-rose-600 hover:bg-rose-700 text-white",
-                )}
+                className="h-12"
               >
                 <Stethoscope className="size-4" /> Krank
               </Button>
@@ -1185,7 +1181,7 @@ export function NewEntrySheet({
                         className="h-12 justify-start gap-3"
                         onClick={() => setSickTarget("self")}
                       >
-                        <div className="grid place-items-center size-8 rounded-full bg-rose-500/10 text-rose-600">
+                        <div className="grid place-items-center size-8 rounded-full bg-muted text-foreground">
                           <User className="size-4" />
                         </div>
                         <span>Ich (eigene Krankmeldung)</span>
@@ -1201,7 +1197,7 @@ export function NewEntrySheet({
                             setSickChildId(c.id);
                           }}
                         >
-                          <div className="grid place-items-center size-8 rounded-full bg-amber-500/10 text-amber-600">
+                          <div className="grid place-items-center size-8 rounded-full bg-muted text-foreground">
                             <Baby className="size-4" />
                           </div>
                           <span>
@@ -1227,12 +1223,13 @@ export function NewEntrySheet({
                     if (!child) return null;
                     return (
                       <div className="space-y-3">
-                        <div className="rounded-lg border border-amber-200 bg-amber-500/5 px-3 py-2.5">
+                        <div className="rounded-lg border border-border bg-muted/50 px-3 py-2.5">
                           <p className="text-sm font-medium">
                             Kind krank melden
                           </p>
                           <p className="text-sm text-muted-foreground">
-                            {child.firstName} {child.lastName} · {date}
+                            {child.firstName} {child.lastName} ·{" "}
+                            {formatDate(parseIsoDate(date))}
                           </p>
                         </div>
 
@@ -1264,7 +1261,6 @@ export function NewEntrySheet({
                           <Button
                             type="button"
                             disabled={submitting}
-                            className="bg-rose-600 hover:bg-rose-700 text-white"
                             onClick={async () => {
                               setSubmitting(true);
                               try {
@@ -1317,11 +1313,7 @@ export function NewEntrySheet({
                         workVariant === "VERTRETUNG" ? "default" : "outline"
                       }
                       onClick={() => chooseWorkVariant("VERTRETUNG")}
-                      className={cn(
-                        "h-10 text-xs sm:text-sm",
-                        workVariant === "VERTRETUNG" &&
-                          "bg-amber-600 hover:bg-amber-700 text-white",
-                      )}
+                      className="h-10 text-xs sm:text-sm"
                     >
                       <UserPlus className="size-3.5" /> Vertretung
                     </Button>
@@ -1469,7 +1461,7 @@ export function NewEntrySheet({
                 )}
 
                 {workVariant === "OWN" && dateIsWeekend && (
-                  <p className="rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  <p className="rounded-lg border border-cal-check/30 bg-cal-check-soft px-3 py-2 text-xs text-cal-check-text">
                     Diese Tätigkeit ist nur an Werktagen möglich. Für
                     Wochenend-Tätigkeiten bitte &bdquo;Indirekt&ldquo; wählen.
                   </p>
@@ -1491,7 +1483,7 @@ export function NewEntrySheet({
                         type="time"
                         value={startTime}
                         onChange={(e) => setStartTime(e.target.value)}
-                        className="w-full appearance-none bg-transparent text-base font-mono tabular-nums text-foreground outline-none [-webkit-appearance:none]"
+                        className="w-full appearance-none bg-transparent text-base tabular-nums text-foreground outline-none [-webkit-appearance:none]"
                       />
                     </div>
                   </div>
@@ -1516,7 +1508,7 @@ export function NewEntrySheet({
                         type="time"
                         value={endTime}
                         onChange={(e) => setEndTime(e.target.value)}
-                        className="w-full appearance-none bg-transparent text-base font-mono tabular-nums text-foreground outline-none [-webkit-appearance:none]"
+                        className="w-full appearance-none bg-transparent text-base tabular-nums text-foreground outline-none [-webkit-appearance:none]"
                       />
                     </div>
                   </div>
@@ -1577,19 +1569,19 @@ export function NewEntrySheet({
                                 className={cn(
                                   "flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
                                   active
-                                    ? "border-amber-400 bg-amber-400/10 text-foreground"
+                                    ? "border-primary bg-primary/10 text-foreground"
                                     : "border-border bg-muted/40 hover:bg-accent",
                                 )}
                               >
                                 <div className="flex flex-col">
-                                  <span className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                  <span className="text-xs text-muted-foreground">
                                     Vertretung
                                   </span>
                                   <span className="font-medium">
                                     {v.childName}
                                   </span>
                                 </div>
-                                <span className="font-mono tabular-nums text-muted-foreground">
+                                <span className="tabular-nums text-muted-foreground">
                                   {b.startTime}–{b.endTime}
                                 </span>
                               </button>
@@ -1599,7 +1591,7 @@ export function NewEntrySheet({
                       </div>
                     )}
 
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                    <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
                       Meinen Sie ein Kind, das Sie begleiten oder für das eine
                       Vertretung für Sie geplant ist, wird die Vertretung sofort
                       gespeichert. Jeden anderen Namen prüft die Verwaltung und
@@ -1704,7 +1696,7 @@ export function NewEntrySheet({
  */
 function SchoolOffHint({ text }: { text: string }) {
   return (
-    <p className="flex items-start gap-1.5 rounded-lg border border-amber-400/50 bg-amber-50/50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+    <p className="flex items-start gap-1.5 rounded-lg border border-cal-check/30 bg-cal-check-soft px-3 py-2 text-sm text-cal-check-text">
       <TriangleAlert
         aria-hidden
         className="mt-0.5 size-4 shrink-0"

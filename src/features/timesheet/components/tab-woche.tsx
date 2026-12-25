@@ -9,7 +9,7 @@ import {
   MONTHS_SHORT,
   startOfWeekUtc,
 } from "@/lib/dates";
-import { WeekGrid } from "./week-grid";
+import { WeekRows } from "./week-rows";
 import { ChildrenFilter, type ChildOption } from "./children-filter";
 import type { Event } from "@/generated/prisma";
 import type { DatedBlock } from "@/lib/schedule";
@@ -60,7 +60,7 @@ export function TabWoche({
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             KW {isoWeek(anchorDate)} · {isoWeekYear(anchorDate)}
           </p>
           <h1 className="text-xl font-semibold">{rangeLabel}</h1>
@@ -106,23 +106,20 @@ export function TabWoche({
         </Button>
       </div>
 
-      <WeekGrid
+      <WeekRows
         anchorDate={anchorDate}
         today={today}
-        childList={assignedChildren}
         selectedChildIds={selectedChildIds}
-        events={events}
-        schedules={schedules}
-        assignedChildIdsByDate={assignedChildIdsByDate}
+        plan={{
+          assignedChildren,
+          events,
+          schedules,
+          childSchoolHolidays,
+          assignedChildIdsByDate,
+          substituteOn,
+        }}
         onSelectDay={onSelectDay}
-        childSchoolHolidays={childSchoolHolidays}
-        substituteOn={substituteOn}
       />
-
-      <p className="text-xs text-muted-foreground">
-        Helle Blöcke = Stundenplan. Farbige Blöcke = erfasste Arbeitszeiten.
-        Rote Bänder = ganztägige Krankheit. Grüne Tage = Schulferien.
-      </p>
     </div>
   );
 }

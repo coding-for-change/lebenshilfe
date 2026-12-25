@@ -132,8 +132,8 @@ function sbBadges(box: SbPlanBox): BadgeKind[] {
 /** The same marks in words (see Notes): "− 0:45 ohne Eintrag". */
 function sbNotes(box: SbPlanBox): Note[] {
   const words: Record<BadgeKind, string> = {
-    minus: `${formatMinutes(minutesOf(box.fills, "planMissing"))} ohne Eintrag`,
-    plus: `${formatMinutes(minutesOf(box.fills, "entryOnly"))} Überstunden`,
+    minus: `${formatMinutes(minutesOf(box.fills, "planMissing"))} fehlt`,
+    plus: `${formatMinutes(minutesOf(box.fills, "entryOnly"))} Überstd.`,
     vertretung: "Vertretung",
     sbSick: "krank",
     // Only in the child's calendar.
@@ -335,7 +335,7 @@ export function SchoolAssistantCalendar({
 
       <p className="text-xs text-muted-foreground">
         <span className="max-md:hidden">
-          Ein Klick auf einen Block öffnet „Zuweisung bearbeiten“.{" "}
+          Ein Klick auf einen Block öffnet seine Details.{" "}
         </span>
         Stundenplan und Vertretungen ändern Sie im Kalender des jeweiligen
         Kindes.
@@ -477,8 +477,8 @@ function AddAssignment({
 }
 
 /**
- * What a block opens: for a Zuweisung "Zuweisung bearbeiten" right away
- * (`direct`, desktop) or behind a button (phone list); for a Vertretung
+ * What a block opens: first what is there, then "Bearbeiten", as in the
+ * child's calendar (decided by the developer 2026-12-25); for a Vertretung
  * its details (it is changed in the child's calendar). Below, the block's
  * entries with "Löschen" (the admin's soft delete), and the child's
  * calendar.
@@ -487,16 +487,14 @@ function PlanDetails({
   box,
   date,
   planning,
-  direct = false,
   onClose,
 }: {
   box: SbPlanBox;
   date: string;
   planning: Planning;
-  direct?: boolean;
   onClose?: () => void;
 }) {
-  const [editing, setEditing] = useState(direct);
+  const [editing, setEditing] = useState(false);
   const [standIn, setStandIn] = useState(false);
   const { deleteEntry, dialog: entryDialog } = useDeleteEntry(planning.onSaved);
   const entries =
@@ -588,12 +586,12 @@ function PlanDetails({
           isoDate={date}
           editing={{ childId: box.childId, time: box.plan }}
           onSaved={() => {
-            setEditing(direct);
+            setEditing(false);
             onClose?.();
             planning.onSaved();
           }}
           onCancel={() => {
-            setEditing(direct);
+            setEditing(false);
             onClose?.();
           }}
         />
@@ -719,7 +717,6 @@ function SbPlanBlock({
             box={box}
             date={date}
             planning={planning}
-            direct
             onClose={() => setOpen(false)}
           />
         ) : null}

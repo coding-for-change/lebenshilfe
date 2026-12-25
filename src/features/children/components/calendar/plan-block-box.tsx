@@ -349,9 +349,7 @@ function OverPart({
       />
       {minutes >= 25 ? (
         <Notes
-          notes={[
-            { kind: "plus", text: `${formatMinutes(minutes)} Überstunden` },
-          ]}
+          notes={[{ kind: "plus", text: `${formatMinutes(minutes)} Überstd.` }]}
         />
       ) : null}
     </div>

@@ -130,7 +130,7 @@ export function ConfirmChangesDialog({
         <DialogContent showCloseButton={false}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-amber-600" />
+              <AlertTriangle className="size-5 text-cal-check" />
               Änderungen bestätigen
             </DialogTitle>
             <DialogDescription>
@@ -176,7 +176,7 @@ export function ConfirmChangesDialog({
                             </span>
                           )}
                         </span>
-                        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                        <span className="text-xs tabular-nums text-muted-foreground">
                           {ev.startTime}–{ev.endTime}
                         </span>
                       </div>
@@ -191,7 +191,7 @@ export function ConfirmChangesDialog({
                           dur && (
                             <Badge
                               variant="secondary"
-                              className="font-mono"
+                              className="tabular-nums"
                             >
                               {dur}
                             </Badge>

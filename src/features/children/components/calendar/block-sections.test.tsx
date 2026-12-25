@@ -430,7 +430,7 @@ describe("a Zuweisung's section", () => {
       />,
     );
     expect(container.querySelector('[data-note="minus"]')).toHaveTextContent(
-      "−1:30 ohne Eintrag",
+      "−1:30 fehlt",
     );
     expect(container.querySelector("[data-badge]")).toBeNull();
   });
@@ -505,10 +505,10 @@ describe("a Zuweisung's section", () => {
 
     expect(show({ standIn: ["Anna Schmidt"] })).toEqual({
       label: "Zuweisung Lea Hoffmann 08:00–10:00, vertreten von Anna Schmidt",
-      notes: ["vertreten von Anna Schmidt"],
+      notes: ["vertreten von Anna S."],
     });
     expect(show({ kind: "sick", standIn: ["Anna Schmidt"] }).notes).toEqual([
-      "vertreten von Anna Schmidt",
+      "vertreten von Anna S.",
       "krank",
     ]);
     expect(show({ sickEntryOf: ["Anna Schmidt"] })).toEqual({
@@ -722,7 +722,7 @@ describe("a ghost of the weekly Zuweisung", () => {
       ]),
     ).toEqual([
       ["unassigned", "!ohne Zuweisung"],
-      ["ghost", "sonst Lea Hoffmann"],
+      ["ghost", "sonst Lea H."],
     ]);
 
     await user.click(gap);

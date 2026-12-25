@@ -4,7 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { ChevronLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/calendar/plan-boxes";
-import { DAY_LABELS_DE } from "@/components/calendar/week-utils";
+import { DAY_SHORT_DE } from "@/components/calendar/week-utils";
 import { formatMinutes } from "@/lib/calendar-fill";
 import { cn } from "@/lib/utils";
 import type { WeekCheck, WeekCheckPlace, WeekTotals } from "../../week-check";
@@ -228,7 +228,7 @@ export function WeekOverview({
                     <span className="flex flex-wrap gap-1 pt-0.5">
                       {c.places.map((place, i) => {
                         const { weekday, blockId } = place;
-                        const day = `${DAY_LABELS_DE[weekday]} ${Number(weekDates[weekday].slice(8, 10))}.`;
+                        const day = `${DAY_SHORT_DE[weekday]} ${Number(weekDates[weekday].slice(8, 10))}.`;
                         return blockId === null ? (
                           <span
                             key={i}

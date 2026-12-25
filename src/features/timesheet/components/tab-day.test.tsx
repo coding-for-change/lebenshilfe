@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
@@ -1167,6 +1173,21 @@ describe.each(NON_BERLIN_TIME_ZONES)(
     const stundenplan = () =>
       card("Stundenplan der Kinder").querySelectorAll("li");
 
+    it("shows no Stundenplan on the own sick day, as in the week", () => {
+      const plan = {
+        schedules: SCHEDULES,
+        assignedChildIdsByDate: ASSIGNMENTS,
+      };
+      renderDay(plan);
+      expect(stundenplan()).toHaveLength(2);
+      cleanup();
+      renderDay({
+        ...plan,
+        events: [entry("sick", { type: "SICK", times: null, child: null })],
+      });
+      expect(screen.queryByText("Stundenplan der Kinder")).toBeNull();
+    });
+
     it("lists the Monday blocks of the children assigned on Mondays, with the quarter hours once per day", () => {
       renderDay({ schedules: SCHEDULES, assignedChildIdsByDate: ASSIGNMENTS });
 
@@ -1207,8 +1228,8 @@ describe.each(NON_BERLIN_TIME_ZONES)(
         ],
       });
 
-      expect(card("Heute sind Schulferien")).toHaveTextContent(
-        "Heute sind SchulferienLina Beispielkind · Herbstferien · bis 06.11.2026",
+      expect(card("Schulferien")).toHaveTextContent(
+        "SchulferienLina Beispielkind · Herbstferien · bis 06.11.2026",
       );
       const rows = Array.from(stundenplan()).map((li) => li.textContent);
       expect(rows).toEqual(["Tom Testkind09:00–12:00"]);
@@ -1234,9 +1255,7 @@ describe.each(NON_BERLIN_TIME_ZONES)(
         ],
       });
 
-      const holidays = within(card("Heute sind Schulferien")).getAllByRole(
-        "listitem",
-      );
+      const holidays = within(card("Schulferien")).getAllByRole("listitem");
       expect(holidays.map((li) => li.textContent)).toEqual([
         "Lina Beispielkind · Herbstferien · bis 06.11.2026",
         "Tom Testkind · bis 02.11.2026",

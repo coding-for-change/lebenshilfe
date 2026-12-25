@@ -382,7 +382,7 @@ describe("SchoolAssistantCalendar", () => {
     ).toHaveTextContent("Lena Fischer");
     // Over: Monday 0:30, Thursday 1:00. Neither block nor day head says so.
     expect(screen.getByText("Diese Woche:").parentElement).toHaveTextContent(
-      "+1:30",
+      "Überstunden 1:30 h",
     );
     expect(desktop.queryByText(/^[+−]\d/)).not.toBeInTheDocument();
   });
@@ -539,7 +539,9 @@ describe("SchoolAssistantCalendar", () => {
 
     // Geplant 4:00 (Wednesday), Erfasst 1:30 + 4:00, all of Monday "+".
     const totals = screen.getByText("Diese Woche:").parentElement!;
-    expect(totals).toHaveTextContent("Geplant 4:00 h· Erfasst 5:30 h· +1:30");
+    expect(totals).toHaveTextContent(
+      "Geplant 4:00 h· Erfasst 5:30 h· Überstunden 1:30 h",
+    );
     expect(totals).not.toHaveTextContent("−");
 
     const monday = desktop.getByRole("button", {
@@ -602,9 +604,8 @@ describe("SchoolAssistantCalendar", () => {
     );
 
     const dialog = within(await screen.findByRole("dialog"));
-    expect(
-      await dialog.findByText("Zuweisung bearbeiten · Lena Fischer"),
-    ).toBeInTheDocument();
+    // First what is there, then the form (decided 2026-12-25).
+    expect(dialog.queryByText(/^Zuweisung bearbeiten/)).toBeNull();
     // The block's overview on top, as in the child's calendar (decided by
     // the developer 2026-12-24): the child, the plan and what is off.
     expect(dialog.getByText("Geplant:").parentElement).toHaveTextContent(
@@ -618,6 +619,11 @@ describe("SchoolAssistantCalendar", () => {
     expect(
       dialog.getByRole("link", { name: /Kalender des Kindes öffnen/ }),
     ).toHaveAttribute("href", "/admin/children?childId=lena&tab=calendar");
+
+    await user.click(dialog.getByRole("button", { name: "Bearbeiten" }));
+    expect(
+      await dialog.findByText("Zuweisung bearbeiten · Lena Fischer"),
+    ).toBeInTheDocument();
   });
 
   describe("deleting an entry", () => {
@@ -1407,6 +1413,9 @@ describe("SchoolAssistantCalendar", () => {
       const { desktop } = await views(container);
 
       await user.click(desktop.getByText("08:00–12:30"));
+      await user.click(
+        await screen.findByRole("button", { name: "Bearbeiten" }),
+      );
       await screen.findByText("Zuweisung bearbeiten · Lena Fischer");
       await user.click(screen.getByRole("radio", { name: /Ab diesem Datum/ }));
       await user.click(screen.getByRole("button", { name: "Entfernen" }));
@@ -1440,6 +1449,9 @@ describe("SchoolAssistantCalendar", () => {
       const { desktop } = await views(container);
 
       await user.click(desktop.getByText("08:00–12:30"));
+      await user.click(
+        await screen.findByRole("button", { name: "Bearbeiten" }),
+      );
       await screen.findByText("Zuweisung bearbeiten · Lena Fischer");
       expect(screen.getByDisplayValue("08:00")).toBeInTheDocument();
       expect(screen.getByDisplayValue("12:00")).toBeInTheDocument();
@@ -1501,6 +1513,9 @@ describe("SchoolAssistantCalendar", () => {
       const { user, container } = renderCalendar();
       const { desktop } = await views(container);
       await user.click(desktop.getByText("08:00–12:30"));
+      await user.click(
+        await screen.findByRole("button", { name: "Bearbeiten" }),
+      );
       expect(
         await screen.findByText(/wurde inzwischen geändert/),
       ).toBeInTheDocument();

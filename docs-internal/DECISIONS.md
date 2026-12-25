@@ -531,6 +531,16 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Why:** To see a block's details an admin had to hit the thin top edge, and new admins didn't find it; a click elsewhere opened something else, and a click on the top edge could move the block by accident. "10:00–10:59 Uhr" read like a typo for a day still running.
 - **Status:** Built in #TBD (calendar feedback).
 
+### The child's calendar has a details column: the week and what to check
+
+- **Date:** 2026-12-25 (decided by the developer)
+- **Decision:** From a window of 1200 px the child's calendar has a column on the right.
+  - While no block is open it shows "Diese Woche": the hours of the Stundenplan, recorded and "ohne Eintrag", and "Zu prüfen": someone's time without their entry, time without Zuweisung, a sick Schulbegleiter nobody stands in for, and entries made while sick. The same on several days is one line with its days; a click on a day opens its block. Überstunden are not listed: they are recorded, nothing is open.
+  - A click in a block opens the block's panel there instead of on top of the calendar, so the week stays visible; "Diese Woche" or Esc goes back. On a narrower screen the panel still opens at the block, since the days would get too small beside a column; on the phone in its sheet.
+  - Everywhere, a person's card first shows what is there (their entries), then "Bearbeiten" opens the form. "Entfernen", "Vertretung löschen" and "Block an diesem Tag entfernen" are quiet red text, no longer solid red buttons.
+- **Why:** A click opened an edit form that covered the calendar, where an admin mostly wants to look something up; and what needs attention had to be found block by block.
+- **Status:** Built in #TBD (calendar rework). The numbers are the calendar's own display, not the billing's.
+
 ### Adding from "+": choose, then tap
 
 - **Date:** 2026-12-24 (decided by the developer)
@@ -566,6 +576,7 @@ A month is locked once the Schulbegleiter hands it over to the teacher ("an die 
 - **Decision:** Always on, with no setting: blue is the plan (filled: recorded; striped: open; faint with "!": ohne Zuweisung). Überstunden violet with "+", Minusstunden violet hatched with "−". Kind krank pink, Schulbegleiter krank warm grey (stone), Ferien green, Vertretung orange, each with an icon (palm tree, thermometer, bed, swap). Holiday chips read "Ferien" in both calendars, with the holiday's name and end in the tooltip. One legend for both calendars, without "ohne Zuweisung" in the Schulbegleiter's (2026-12-25). Checked: every text and mark meets WCAG AA (4.5:1; the lowest, "−" on the violet stripes, 4.7:1); the Minusstunden stripes and the sick frame were raised to 3:1 against the grid. Under simulated deuteranopia and protanopia (Machado 2009) violet stays clearly apart from pink and from stone; pink and stone come close under deuteranopia (CIEDE2000 about 7), so the two sick days are told apart by their icon and their words, never by colour alone.
 - **Why:** Red meant three things (a sick child, a sick Schulbegleiter, a deviation), and colour alone fails colour-blind admins.
 - **Status:** Built in #TBD (calendar feedback). A "colour-blind mode" setting was not needed: the marks are always there.
+- **Update 2026-12-25 (decided by the developer): quieter colours.** They replace the colours named in the older calendar entries: slate is the plan (instead of blue), amber is anything to check (Minusstunden, Überstunden, ohne Zuweisung; instead of violet and blue), sky is a Vertretung (instead of orange). Pink, stone and green stay. The colour sits in a rail on the left of each section, filled (recorded), outlined (planned) or hatched (missing), and the marks stand in words where there is room; the legend opens from a button.
 - **Update 2026-12-24 (decided by the developer):**
   - Every mark is a solid circle with a white glyph, the same size (16 px) in the blocks and in the legend, so it stands out on stripes: "−"/"+" violet-600, "!" (ohne Zuweisung) and ↺ (normalerweise eingeteilt) sky-700, ⇆ orange-700, the bed stone-600. White on them: 5.9, 5.9, 5.2 and 7.6:1.
   - One mark per meaning: where the violet "−" or "+" already shows, the red "!" is gone, and gaps carry no red "!". Red stays free for something truly urgent.

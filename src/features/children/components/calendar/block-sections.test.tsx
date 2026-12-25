@@ -228,7 +228,7 @@ describe("a section's label", () => {
 });
 
 describe("a Zuweisung's section", () => {
-  it("opens Zuweisung bearbeiten with the person's entries of the day", async () => {
+  it("shows the person's entries of the day, and Zuweisung bearbeiten on “Bearbeiten”", async () => {
     const other: EntryView = {
       ...ENTRY,
       id: "entry-2",
@@ -247,7 +247,7 @@ describe("a Zuweisung's section", () => {
     );
 
     const panel = await screen.findByRole("dialog");
-    expect(panel).toHaveTextContent("Zuweisung bearbeiten · Lea Hoffmann");
+    expect(panel).not.toHaveTextContent("Zuweisung bearbeiten");
     expect(panel).toHaveTextContent("Einträge an diesem Tag");
     expect(
       within(panel).getByRole("button", {
@@ -255,6 +255,8 @@ describe("a Zuweisung's section", () => {
       }),
     ).toBeInTheDocument();
     expect(panel).not.toHaveTextContent("Jonas Vogel");
+    await user.click(within(panel).getByRole("button", { name: "Bearbeiten" }));
+    expect(panel).toHaveTextContent("Zuweisung bearbeiten · Lea Hoffmann");
   });
 
   it("deletes an entry after asking in the app's own dialog, with the admin's soft delete", async () => {
@@ -289,7 +291,7 @@ describe("a Zuweisung's section", () => {
     expect(toast.success).toHaveBeenCalledWith("Eintrag gelöscht.");
   });
 
-  it("deletes nothing when the admin says no, and keeps the form open", async () => {
+  it("deletes nothing when the admin says no, and keeps the details open", async () => {
     const { user, ctx } = renderButton(section({}));
 
     await user.click(
@@ -315,9 +317,7 @@ describe("a Zuweisung's section", () => {
         screen.queryByRole("dialog", { name: /löschen\?$/ }),
       ).not.toBeInTheDocument(),
     );
-    expect(
-      screen.getByText("Zuweisung bearbeiten · Lea Hoffmann"),
-    ).toBeVisible();
+    expect(screen.getByText("Einträge an diesem Tag")).toBeVisible();
     expect(actions.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
     expect(ctx.onChanged).not.toHaveBeenCalled();
   });
@@ -616,9 +616,11 @@ describe("a Vertretung's section", () => {
       }),
     );
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "Vertretung bearbeiten",
-    );
+    const panel = await screen.findByRole("dialog");
+    expect(panel).toHaveTextContent("Vertritt Lea Hoffmann");
+    expect(panel).toHaveTextContent("Kein Eintrag an diesem Tag.");
+    await user.click(within(panel).getByRole("button", { name: "Bearbeiten" }));
+    expect(panel).toHaveTextContent("Vertretung bearbeiten");
   });
 
   it("asks “Wer springt ein?” and names whom it replaces in one line (decided 2026-12-24)", async () => {
@@ -640,6 +642,7 @@ describe("a Vertretung's section", () => {
       }),
     );
     const panel = within(await screen.findByRole("dialog"));
+    await user.click(panel.getByRole("button", { name: "Bearbeiten" }));
     expect(panel.getByText("Wer fällt aus?")).toBeInTheDocument();
     expect(
       panel.getByText("Lea Hoffmann (krank)").parentElement,
@@ -670,6 +673,8 @@ describe("a Vertretung's section", () => {
       }),
     );
     const panel = within(await screen.findByRole("dialog"));
+    expect(panel.getByText("Einträge an diesem Tag")).toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Bearbeiten" }));
     expect(
       panel.getByRole("button", { name: "Vertretung löschen" }),
     ).toBeInTheDocument();
@@ -963,8 +968,8 @@ describe("on the phone", () => {
     expect(row).toHaveTextContent("08:00–10:00");
     await user.click(row);
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "Zuweisung bearbeiten · Lea Hoffmann",
-    );
+    const panel = await screen.findByRole("dialog");
+    await user.click(within(panel).getByRole("button", { name: "Bearbeiten" }));
+    expect(panel).toHaveTextContent("Zuweisung bearbeiten · Lea Hoffmann");
   });
 });

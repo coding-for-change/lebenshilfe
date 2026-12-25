@@ -49,6 +49,7 @@ test("a Zuweisung longer than the Stundenplan changes the Stundenplan too, after
   await openCalendar(page, seeded, 1);
 
   await mondaySection(page).click();
+  await page.getByRole("button", { name: "Bearbeiten", exact: true }).click();
   const form = page.getByRole("dialog").filter({
     hasText: `Zuweisung bearbeiten · ${SCHULBEGLEITER.name}`,
   });
@@ -85,7 +86,7 @@ test("a Zuweisung longer than the Stundenplan changes the Stundenplan too, after
   ).toEqual({ blocks: [{ startTime: "08:00", endTime: "13:30" }] });
 });
 
-test("an entry of the day is deleted from Zuweisung bearbeiten, as in the Historie", async ({
+test("an entry of the day is deleted from the calendar's details, as in the Historie", async ({
   page,
   seeded,
 }) => {
@@ -93,11 +94,12 @@ test("an entry of the day is deleted from Zuweisung bearbeiten, as in the Histor
   await openCalendar(page, seeded, -1);
 
   await mondaySection(page).click();
-  const form = page.getByRole("dialog").filter({
-    hasText: `Zuweisung bearbeiten · ${SCHULBEGLEITER.name}`,
+  // Beside the week, on a wide screen.
+  const details = page.getByRole("complementary", {
+    name: "Details zum Kalender",
   });
-  await expect(form).toContainText("Einträge an diesem Tag");
-  await form
+  await expect(details).toContainText("Einträge an diesem Tag");
+  await details
     .getByRole("button", {
       name: `Eintrag ${SCHOOL_DAY.startTime}–${SCHOOL_DAY.endTime} von ${SCHULBEGLEITER.name} löschen`,
     })

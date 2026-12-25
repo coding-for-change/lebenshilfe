@@ -1070,6 +1070,7 @@ describe("a saved Vertretung's form", () => {
       }),
     );
     const panel = within(await screen.findByRole("dialog"));
+    await user.click(panel.getByRole("button", { name: "Bearbeiten" }));
     expect(panel.getByText("Wer springt ein?")).toBeInTheDocument();
     expect(panel.queryByRole("radio")).toBeNull();
   });

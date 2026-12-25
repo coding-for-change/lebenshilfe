@@ -200,7 +200,11 @@ describe("BlockPanel", () => {
     const jonas = card(/^Jonas Vogel · 10:00–12:30/);
     expect(lea).toHaveAttribute("aria-expanded", "false");
     expect(jonas).toHaveAttribute("aria-expanded", "true");
-    // Jonas's card: his Zuweisung, ready to change.
+    // Jonas's card: what is there; his Zuweisung opens with "Bearbeiten"
+    // (decided by the developer 2026-12-25).
+    expect(screen.queryByLabelText("Von")).toBeNull();
+    expect(screen.getByText("Kein Eintrag an diesem Tag.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Bearbeiten" }));
     expect(screen.getByLabelText("Von")).toHaveValue("10:00");
     // His card carries his marks.
     expect(jonas.querySelector('[data-badge="minus"]')).not.toBeNull();
@@ -209,8 +213,13 @@ describe("BlockPanel", () => {
     await user.click(lea);
     expect(lea).toHaveAttribute("aria-expanded", "true");
     expect(jonas).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByLabelText("Von")).toHaveValue("08:00");
     // Lea's card lists her entries, with "Löschen".
+    expect(screen.getByText("Einträge an diesem Tag")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Bearbeiten" }));
+    expect(screen.getByLabelText("Von")).toHaveValue("08:00");
+    // Back to what is there, without saving.
+    await user.click(screen.getByRole("button", { name: "Zurück" }));
+    expect(screen.queryByLabelText("Von")).toBeNull();
     expect(screen.getByText("Einträge an diesem Tag")).toBeInTheDocument();
   });
 

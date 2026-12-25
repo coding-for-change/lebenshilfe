@@ -141,7 +141,7 @@ export function PlacingAnnouncer() {
  * dialog already closing (Radix keeps it, data-state="closed", while it
  * fades out), such as the "+" menu right after "Weiter".
  */
-function dialogOnTop(banner: HTMLElement | null): boolean {
+export function dialogOnTop(banner: HTMLElement | null): boolean {
   return [
     ...document.querySelectorAll(
       ":is([role=dialog], [role=alertdialog]):not([data-state=closed])",

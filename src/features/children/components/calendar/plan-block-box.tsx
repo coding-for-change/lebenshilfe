@@ -102,6 +102,8 @@ export function PlanBlockBox({
   onMove,
   onEditSchedule,
   onDelete,
+  onOpenPanel,
+  selected = false,
 }: {
   ev: PositionedEvent;
   /** Box range (may include joined Überstunden). */
@@ -130,6 +132,14 @@ export function PlanBlockBox({
   /** The block's times in a form ("Stundenplan bearbeiten"). */
   onEditSchedule: () => void;
   onDelete: () => void;
+  /**
+   * The panel opens in the details column (DetailsColumn) instead of at the
+   * block, with the card to open first. While placing, the card still opens
+   * at the section tapped.
+   */
+  onOpenPanel?: (focus: string | null) => void;
+  /** Its panel is open in the details column. */
+  selected?: boolean;
 }) {
   // The panel, with the card opened first (see cardKey); while placing, the
   // section tapped.
@@ -162,8 +172,13 @@ export function PlanBlockBox({
   );
 
   function openPanel(section: BlockSection | null) {
+    const focus = section ? cardKey(section) : null;
+    if (onOpenPanel && !placingHere) {
+      onOpenPanel(focus);
+      return;
+    }
     setPanel({
-      focus: section ? cardKey(section) : null,
+      focus,
       section: placingHere ? section : null,
     });
   }
@@ -190,7 +205,7 @@ export function PlanBlockBox({
           data-plan-block=""
           className={cn(
             "group/block absolute z-10 rounded bg-background",
-            dragOffset !== null && "ring-2 ring-primary",
+            (dragOffset !== null || selected) && "ring-2 ring-primary",
           )}
           style={slotStyle(ev, range, dragOffset)}
           onPointerDown={(e) => e.stopPropagation()}

@@ -633,8 +633,9 @@ export function AssignmentEditor({
         {editing ? (
           <Button
             type="button"
-            variant="destructive"
+            variant="ghost"
             size="sm"
+            className="text-destructive hover:text-destructive"
             onClick={() => save(kept, "Zuweisung entfernt.")}
             disabled={busy}
           >

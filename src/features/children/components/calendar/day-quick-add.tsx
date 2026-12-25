@@ -814,8 +814,9 @@ export function VertretungForm({
       <div className="flex justify-between gap-2 pt-1">
         <Button
           type="button"
-          variant="destructive"
+          variant="ghost"
           size="sm"
+          className="text-destructive hover:text-destructive"
           onClick={handleDelete}
           disabled={busy}
         >

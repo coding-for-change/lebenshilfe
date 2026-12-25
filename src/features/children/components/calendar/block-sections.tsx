@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Undo2, UserCheck } from "lucide-react";
+import { ChevronLeft, Pencil, Plus, Undo2, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -587,6 +587,9 @@ export function SectionPanel({
   );
   const entriesOf = (userId: string | null) =>
     userId === null ? [] : context.entries.filter((e) => e.userId === userId);
+  // First what is there, then "Bearbeiten" (decided by the developer
+  // 2026-12-25).
+  const [editing, setEditing] = useState(false);
   const [standIn, setStandIn] = useState(false);
   const [restoring, setRestoring] = useState<GhostPart | null>(null);
   const [creating, setCreating] = useState(false);
@@ -656,24 +659,43 @@ export function SectionPanel({
       (v) => v.id === section.vertretungId,
     );
     if (!vertretung) return <Gone />;
+    if (!editing) {
+      return (
+        <div className="flex flex-col gap-2">
+          {entryDialog}
+          <p className="text-xs">
+            Vertritt{" "}
+            <span className="font-medium">{vertretung.replacedUserName}</span>
+          </p>
+          <PersonEntries
+            entries={entriesOf(section.userId)}
+            onDelete={deleteEntry}
+          />
+          <EditButton onClick={() => setEditing(true)} />
+        </div>
+      );
+    }
     return (
-      <VertretungForm
-        childId={context.childId}
-        vertretung={vertretung}
-        replaced={peopleOf(context).find(
-          (p) => p.profileId === vertretung.replacedProfileId,
-        )}
-        // A Vertretung with nothing to cover has no section (coverDay gives
-        // it no time); it is a chip in the day head.
-        empty={false}
-        schoolAssistantOptions={context.schoolAssistantOptions}
-        entries={entriesOf(section.userId)}
-        onDone={done}
-        onChanged={context.onChanged}
-      />
+      <div className="flex flex-col gap-2">
+        <BackButton onClick={() => setEditing(false)} />
+        <VertretungForm
+          childId={context.childId}
+          vertretung={vertretung}
+          replaced={peopleOf(context).find(
+            (p) => p.profileId === vertretung.replacedProfileId,
+          )}
+          // A Vertretung with nothing to cover has no section (coverDay gives
+          // it no time); it is a chip in the day head.
+          empty={false}
+          schoolAssistantOptions={context.schoolAssistantOptions}
+          entries={entriesOf(section.userId)}
+          onDone={done}
+          onChanged={context.onChanged}
+        />
+      </div>
     );
   }
-  const form = (editing?: SerializedAssignment, initial?: Span) => (
+  const form = (existing?: SerializedAssignment, initial?: Span) => (
     <AssignmentForm
       childId={context.childId}
       childName={context.childName}
@@ -682,7 +704,7 @@ export function SectionPanel({
       dayAssignments={context.assignments}
       weeklyAssignments={context.weeklyAssignments}
       schoolAssistantOptions={context.schoolAssistantOptions}
-      editing={editing}
+      editing={existing}
       initial={initial}
       onSaved={done}
       onCancel={onDone}
@@ -721,6 +743,14 @@ export function SectionPanel({
   );
   if (!assignment) return <Gone />;
   const entries = entriesOf(section.userId);
+  if (editing) {
+    return (
+      <div className="flex flex-col gap-2">
+        <BackButton onClick={() => setEditing(false)} />
+        {form(assignment)}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-2">
       {entryDialog}
@@ -730,32 +760,85 @@ export function SectionPanel({
           {section.end} Uhr.
         </p>
       ) : null}
-      {/* Straight from the person's time (decided 2026-12-24): only "Wer
-          springt ein?" is left to ask. */}
-      <Button
-        type="button"
-        size="sm"
-        variant={section.kind === "sick" ? "default" : "outline"}
-        className="self-start"
-        onClick={() => setStandIn(true)}
-      >
-        <UserCheck />
-        Vertretung eintragen
-      </Button>
+      <PersonEntries
+        entries={entries}
+        onDelete={deleteEntry}
+      />
+      <div className="flex flex-wrap gap-2">
+        {/* Straight from the person's time (decided 2026-12-24): only "Wer
+            springt ein?" is left to ask. */}
+        <Button
+          type="button"
+          size="sm"
+          variant={section.kind === "sick" ? "default" : "outline"}
+          onClick={() => setStandIn(true)}
+        >
+          <UserCheck />
+          Vertretung eintragen
+        </Button>
+        <EditButton onClick={() => setEditing(true)} />
+      </div>
       {ghostButtons}
-      {form(assignment)}
-      {entries.length > 0 ? (
-        <div className="border-t pt-2">
-          <div className="mb-1 text-xs text-muted-foreground">
-            Einträge an diesem Tag
-          </div>
-          <EntryList
-            entries={entries}
-            onDelete={deleteEntry}
-          />
-        </div>
-      ) : null}
     </div>
+  );
+}
+
+/** The person's entries for the child that day, each with "Löschen". */
+function PersonEntries({
+  entries,
+  onDelete,
+}: {
+  entries: EntryView[];
+  onDelete: Parameters<typeof EntryList>[0]["onDelete"];
+}) {
+  if (entries.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Kein Eintrag an diesem Tag.
+      </p>
+    );
+  }
+  return (
+    <div>
+      <div className="mb-1 text-xs text-muted-foreground">
+        Einträge an diesem Tag
+      </div>
+      <EntryList
+        entries={entries}
+        onDelete={onDelete}
+      />
+    </div>
+  );
+}
+
+function EditButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="self-start"
+      onClick={onClick}
+    >
+      <Pencil />
+      Bearbeiten
+    </Button>
+  );
+}
+
+/** From the form back to what is there, without saving. */
+function BackButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="-ml-2 self-start text-muted-foreground"
+      onClick={onClick}
+    >
+      <ChevronLeft />
+      Zurück
+    </Button>
   );
 }
 

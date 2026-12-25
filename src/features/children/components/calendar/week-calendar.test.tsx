@@ -1879,7 +1879,106 @@ describeInEachTimeZone("KinderWeekCalendar, what a block shows", () => {
     expect(
       again.getByRole("button", { name: /^Testperson Eins · 08:00–10:00/ }),
     ).toHaveAttribute("aria-expanded", "true");
+    await user.click(again.getByRole("button", { name: "Bearbeiten" }));
     expect(again.getByLabelText("Von")).toHaveValue("08:00");
+  });
+
+  // On a wide screen the details stand beside the week (decided by the
+  // developer 2026-12-25), so it stays visible.
+  describe("with the details column", () => {
+    const details = () =>
+      within(
+        screen.getByRole("complementary", { name: "Details zum Kalender" }),
+      );
+    beforeEach(() => {
+      const original = window.matchMedia;
+      vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+        query === "(min-width: 1200px)"
+          ? ({
+              matches: true,
+              media: query,
+              addEventListener: () => {},
+              removeEventListener: () => {},
+            } as unknown as MediaQueryList)
+          : original.call(window, query),
+      );
+    });
+    afterEach(() => {
+      vi.mocked(window.matchMedia).mockRestore();
+    });
+
+    it("shows the week's hours and what to check, and opens the block of a day", async () => {
+      const { user } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+
+      expect(
+        await details().findByText(
+          "Kein Eintrag: 08:00–10:00 Uhr – erfasst von Testperson Zwei",
+        ),
+      ).toBeInTheDocument();
+      const value = (label: string) =>
+        details().getByText(label).nextElementSibling?.textContent;
+      expect(value("Stundenplan")).toBe("8:00");
+      expect(value("Erfasst")).toBe("2:00");
+      // Testperson Zwei recorded one of the two hours.
+      expect(value("Ohne Eintrag")).toBe("1:00");
+
+      await user.click(
+        details().getByRole("button", {
+          name: "Testperson Eins, Montag, 19.10.: Block öffnen",
+        }),
+      );
+      expect(
+        details().getByRole("heading", { name: "Montag, 19.10." }),
+      ).toHaveFocus();
+      expect(
+        details().getByRole("button", {
+          name: /^Testperson Eins · 08:00–10:00/,
+        }),
+      ).toHaveAttribute("aria-expanded", "true");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("opens the clicked block there, and Esc goes back to the week and the block", async () => {
+      const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+      const gap = await within(desktopColumn(desktop, 0)).findByRole("button", {
+        name: "ohne Zuweisung, 10:00–12:00",
+      });
+
+      await user.click(gap);
+      expect(
+        details().getByRole("button", { name: /^Ohne Zuweisung · 10:00/ }),
+      ).toHaveAttribute("aria-expanded", "true");
+      expect(frameOf(gap)).toHaveClass("ring-primary");
+
+      await user.keyboard("{Escape}");
+      expect(
+        details().getByRole("heading", { name: "Diese Woche" }),
+      ).toBeInTheDocument();
+      expect(gap).toHaveFocus();
+      expect(frameOf(gap)).not.toHaveClass("ring-primary");
+    });
+
+    it("goes back to the week once the block is removed, and with another week", async () => {
+      const { user, desktop } = renderCalendar(WEEK_OF_19_OCT, MONDAY_BLOCK);
+      const open = async () =>
+        user.click(
+          await within(desktopColumn(desktop, 0)).findByRole("button", {
+            name: "ohne Zuweisung, 10:00–12:00",
+          }),
+        );
+      await open();
+      await user.click(details().getByRole("button", { name: REMOVE_BLOCK }));
+      expect(actions.setDayScheduleAction).toHaveBeenCalled();
+      expect(
+        details().getByRole("heading", { name: "Diese Woche" }),
+      ).toBeInTheDocument();
+
+      await open();
+      await user.click(desktop.getByRole("button", { name: "Nächste Woche" }));
+      expect(
+        details().getByRole("heading", { name: "Diese Woche" }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("moves a block from the keyboard: Enter on its handle opens its times", async () => {

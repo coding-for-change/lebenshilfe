@@ -213,9 +213,9 @@ export function BlockPanel({
           </div>
         ) : null}
         <Button
-          variant="destructive"
+          variant="ghost"
           size="sm"
-          className="justify-start"
+          className="justify-start text-destructive hover:text-destructive"
           onClick={(e) => {
             e.preventDefault();
             onClose();

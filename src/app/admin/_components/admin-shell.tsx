@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { NavUser } from "@/components/nav-user";
+import { useConfig } from "@/features/settings";
 
 type AdminShellProps = {
   currentUser: { id: string; name: string; email: string };
@@ -79,6 +80,7 @@ function NavLink({
 export function AdminShell({ currentUser, children }: AdminShellProps) {
   const pathname = usePathname();
   const breadcrumb = deriveBreadcrumb(pathname);
+  const config = useConfig();
 
   return (
     <>
@@ -161,7 +163,7 @@ export function AdminShell({ currentUser, children }: AdminShellProps) {
                       tooltip="Support"
                     >
                       <a
-                        href="mailto:support@lebenshilfe-muenchen.de"
+                        href={`mailto:${config["support.email"]}`}
                         className="text-muted-foreground"
                       >
                         <LifeBuoy />
@@ -175,7 +177,7 @@ export function AdminShell({ currentUser, children }: AdminShellProps) {
                       tooltip="Feedback"
                     >
                       <a
-                        href="mailto:feedback@lebenshilfe-muenchen.de"
+                        href={`mailto:${config["feedback.email"] ?? config["support.email"]}`}
                         className="text-muted-foreground"
                       >
                         <Send />

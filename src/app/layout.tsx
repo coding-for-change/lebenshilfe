@@ -7,7 +7,8 @@ import { DeploymentUpdateNotice } from "@/components/deployment-update-notice";
 import { getSession } from "@/lib/auth-guards";
 import { ConsentFacade } from "@/features/consent/facade";
 import { setMapsConsentAction } from "@/features/consent/actions";
-import { setting } from "@/lib/settings";
+import { ConfigProvider } from "@/features/settings";
+import { setting, publicSettings } from "@/lib/settings";
 
 // The nonce-based CSP (src/proxy.ts) needs per-request rendering so Next can
 // stamp the request's nonce onto its scripts; opt every route out of static
@@ -65,20 +66,25 @@ export default async function RootLayout({
       className={`${inter.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col font-sans">
-        {/* Keeps content fresh on resume/poll — critical for the standalone
+        {/* Hands the public instance settings to every client component below
+        (read with useConfig()). Outermost, so all providers and pages can use
+        them; values come from the in-memory store loaded at server start. */}
+        <ConfigProvider settings={publicSettings()}>
+          {/* Keeps content fresh on resume/poll — critical for the standalone
             iOS home-screen app, which has no reload UI and freezes on
             background. */}
-        <AutoRefresh />
-        {/* Prompts a reload when a Server Action fails because the tab was
+          <AutoRefresh />
+          {/* Prompts a reload when a Server Action fails because the tab was
             built by a previous deployment (stale action IDs). */}
-        <DeploymentUpdateNotice />
-        <MapsConsentProvider
-          initialConsent={initialConsent}
-          authenticated={!!session}
-          onSetConsent={setMapsConsentAction}
-        >
-          {children}
-        </MapsConsentProvider>
+          <DeploymentUpdateNotice />
+          <MapsConsentProvider
+            initialConsent={initialConsent}
+            authenticated={!!session}
+            onSetConsent={setMapsConsentAction}
+          >
+            {children}
+          </MapsConsentProvider>
+        </ConfigProvider>
       </body>
     </html>
   );

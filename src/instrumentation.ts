@@ -11,14 +11,22 @@ import { logger } from "@/lib/logger";
  *
  * Not in development, where the terminal keeps the full error for debugging
  * (seed data only), and not on the edge runtime.
+ *
+ * On every Node.js server, in development too, it then loads the instance
+ * settings from the Setting table into memory (SettingsFacade.load(), read
+ * with setting() from src/lib/settings.ts). A missing required setting or an
+ * invalid value throws here with the key in the message, and the server does
+ * not start. Settings changed in the table take effect only after a restart.
  */
-export function register() {
-  if (
-    process.env.NEXT_RUNTIME === "nodejs" &&
-    process.env.NODE_ENV === "production"
-  ) {
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+
+  if (process.env.NODE_ENV === "production") {
     guardConsole(console);
   }
+
+  const { SettingsFacade } = await import("@/features/settings/facade");
+  await SettingsFacade.load();
 }
 
 export async function onRequestError(

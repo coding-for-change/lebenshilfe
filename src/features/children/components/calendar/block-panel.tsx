@@ -25,10 +25,11 @@ import { useDeleteEntry } from "./use-delete-entry";
 
 // One panel per Stundenplan block (decided by the developer 2026-12-24):
 // wherever the block is clicked, the same panel opens. On top the block's
-// overview – the Stundenplan, who is there when, what is off, "Stundenplan
-// bearbeiten" and "Block an diesem Tag entfernen" – and below one card per
-// person, with "Zuweisung bearbeiten", their entries and "Löschen". Where
-// the click was only decides which card is open; the others are collapsed.
+// overview – the Stundenplan, who is there when, what is off –, below one card
+// per person, with "Zuweisung bearbeiten", their entries and "Löschen", and at
+// the bottom what changes the block itself: "Stundenplan bearbeiten" and
+// "Block an diesem Tag entfernen" (2026-12-26). Where the click was only
+// decides which card is open; the others are collapsed.
 
 /** The card a section belongs to: one per person, one per gap. */
 export function cardKey(s: BlockSection): string {
@@ -173,6 +174,57 @@ export function BlockPanel({
             />
           </div>
         ) : null}
+      </div>
+      {cards.length > 0 ? (
+        <ul className="flex flex-col gap-1.5 border-t pt-2">
+          {cards.map((card) => {
+            const expanded = open === card.key;
+            const bodyId = `${ids}-${card.key}`;
+            return (
+              <li
+                key={card.key}
+                className="rounded-md border"
+              >
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  aria-controls={bodyId}
+                  className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs font-medium hover:bg-muted/60"
+                  onClick={() => setOpen(expanded ? null : card.key)}
+                >
+                  <span className="min-w-0 flex-1 break-words">
+                    {`${card.title} · ${card.sections.map((s) => `${s.start}–${s.end}`).join(", ")}`}
+                  </span>
+                  <Badges kinds={card.badges} />
+                  <ChevronDown
+                    aria-hidden
+                    className={cn(
+                      "size-4 shrink-0 transition-transform",
+                      expanded && "rotate-180",
+                    )}
+                  />
+                </button>
+                {expanded ? (
+                  <div
+                    id={bodyId}
+                    className="flex flex-col gap-3 border-t p-2"
+                  >
+                    {card.sections.map((s) => (
+                      <SectionPanel
+                        key={s.key}
+                        section={s}
+                        context={context}
+                        onDone={onClose}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      <div className="flex flex-col gap-2 border-t pt-2">
         {onEditSchedule ? (
           <Button
             variant="outline"
@@ -226,55 +278,6 @@ export function BlockPanel({
           Block an diesem Tag entfernen
         </Button>
       </div>
-      {cards.length > 0 ? (
-        <ul className="flex flex-col gap-1.5 border-t pt-2">
-          {cards.map((card) => {
-            const expanded = open === card.key;
-            const bodyId = `${ids}-${card.key}`;
-            return (
-              <li
-                key={card.key}
-                className="rounded-md border"
-              >
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  aria-controls={bodyId}
-                  className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-xs font-medium hover:bg-muted/60"
-                  onClick={() => setOpen(expanded ? null : card.key)}
-                >
-                  <span className="min-w-0 flex-1 break-words">
-                    {`${card.title} · ${card.sections.map((s) => `${s.start}–${s.end}`).join(", ")}`}
-                  </span>
-                  <Badges kinds={card.badges} />
-                  <ChevronDown
-                    aria-hidden
-                    className={cn(
-                      "size-4 shrink-0 transition-transform",
-                      expanded && "rotate-180",
-                    )}
-                  />
-                </button>
-                {expanded ? (
-                  <div
-                    id={bodyId}
-                    className="flex flex-col gap-3 border-t p-2"
-                  >
-                    {card.sections.map((s) => (
-                      <SectionPanel
-                        key={s.key}
-                        section={s}
-                        context={context}
-                        onDone={onClose}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
     </div>
   );
 }

@@ -7,8 +7,8 @@ import type { SerializedAssignment } from "../../serialize";
 
 // One panel per Stundenplan block (decided by the developer 2026-12-24):
 // wherever the block is clicked, the same panel opens. On top the block's
-// overview with "Stundenplan bearbeiten" and "Block an diesem Tag
-// entfernen"; below one card per person. The section clicked only decides
+// overview, below one card per person, at the bottom "Stundenplan bearbeiten"
+// and "Block an diesem Tag entfernen". The section clicked only decides
 // which card is open; the others are collapsed. Missing entries are violet
 // with the "−", like the calendar, and a span that runs until now says
 // "(bis jetzt)".
@@ -198,6 +198,13 @@ describe("BlockPanel", () => {
 
     const lea = card(/^Lea Hoffmann · 08:00–10:00/);
     const jonas = card(/^Jonas Vogel · 10:00–12:30/);
+    // What changes the block itself comes last.
+    expect(
+      screen
+        .getAllByRole("button")
+        .slice(-2)
+        .map((b) => b.textContent),
+    ).toEqual(["Stundenplan bearbeiten", "Block an diesem Tag entfernen"]);
     expect(lea).toHaveAttribute("aria-expanded", "false");
     expect(jonas).toHaveAttribute("aria-expanded", "true");
     // Jonas's card: what is there; his Zuweisung opens with "Bearbeiten"

@@ -49,8 +49,10 @@ export function DetailsColumn({
   return (
     <aside
       aria-label="Details zum Kalender"
-      // Beside a long week it stays in view and scrolls by itself.
-      className="sticky top-0 max-h-[calc(100dvh-10rem)] w-80 shrink-0 self-start overflow-y-auto rounded-md border bg-card p-3"
+      // Beside a long week it stays in view, below the toolbar, and scrolls
+      // by itself. Its height leaves room for the tip below the week, which
+      // would else push its top under the toolbar.
+      className="sticky top-[var(--calendar-toolbar,0px)] max-h-[calc(100dvh-14.5rem-var(--calendar-toolbar,0px))] w-80 shrink-0 self-start overflow-y-auto rounded-md border bg-card p-3"
     >
       {open ? (
         <OpenBlock

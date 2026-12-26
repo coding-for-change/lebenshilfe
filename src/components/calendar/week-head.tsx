@@ -14,9 +14,26 @@ const parseOpen = (stored: unknown) =>
   typeof stored === "boolean" ? stored : null;
 
 /**
+ * Tells what sticks below the toolbar how high it is (`--calendar-toolbar` on
+ * the calendar): it grows with the legend and when its buttons wrap.
+ */
+function shareHeight(toolbar: HTMLDivElement) {
+  const observer = new ResizeObserver(() =>
+    toolbar.parentElement?.style.setProperty(
+      "--calendar-toolbar",
+      `${toolbar.offsetHeight}px`,
+    ),
+  );
+  observer.observe(toolbar);
+  return () => observer.disconnect();
+}
+
+/**
  * The week's arrows and title on the left, "Legende" and the calendar's own
  * button (`children`) on the right. The legend is closed until asked for,
- * and this browser remembers it for the signed-in user.
+ * and this browser remembers it for the signed-in user. On a wide screen all
+ * of it stays in view while the week scrolls (decided by the developer
+ * 2026-12-26); on a phone it would take too much of the screen.
  */
 export function CalendarToolbar({
   weekStart,
@@ -40,7 +57,12 @@ export function CalendarToolbar({
     parseOpen,
   );
   return (
-    <>
+    <div
+      ref={shareHeight}
+      data-calendar-toolbar=""
+      // Above the blocks; the padding keeps them from showing right below it.
+      className="flex flex-col gap-3 bg-background md:sticky md:top-0 md:z-40 md:-mb-3 md:pb-3"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
@@ -81,7 +103,7 @@ export function CalendarToolbar({
         </span>
       </div>
       {legend ? <CalendarLegend childMarks={childMarks} /> : null}
-    </>
+    </div>
   );
 }
 

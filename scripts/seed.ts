@@ -2,6 +2,8 @@ import { auth } from "../src/lib/auth";
 import { INVITE_TOKEN_HEADER } from "../src/lib/invite-token";
 import { prisma } from "../src/lib/prisma";
 import { EventType, Role, SchulbegleiterStatus } from "../src/generated/prisma";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 type SeedUser = {
   email: string;
@@ -363,6 +365,44 @@ async function wipeSeedData() {
   });
   await prisma.invitation.deleteMany({ where: { email: { in: seedEmails } } });
   await prisma.user.deleteMany({ where: { email: { in: seedEmails } } });
+}
+
+/**
+ * Fills the Setting table with the values from a JSON file in scripts/.
+ *
+ * The file is chosen with SETTINGS_FILE (default: seed-test.json), so the same
+ * seed can load test values or the values of a real instance. The JSON is
+ * parsed into an object and every entry is written as one row via Prisma.
+ * Existing rows are deleted first. Values are stored as text; they are
+ * validated and converted when the app loads them (src/lib/settings.ts).
+ */
+async function seedSettings() {
+  console.log("Seeding settings…");
+
+  const fileName = process.env.SETTINGS_FILE ?? "seed-test.json";
+  const filePath = path.join(__dirname, fileName);
+
+  let text: string;
+  try {
+    text = readFileSync(filePath, "utf-8");
+  } catch {
+    throw new Error(`Einstellungsdatei nicht gefunden: ${filePath}`);
+  }
+
+  const data = JSON.parse(text);
+
+  await prisma.setting.deleteMany();
+
+  for (const [key, value] of Object.entries(data)) {
+    await prisma.setting.create({
+      data: {
+        key,
+        value: String(value),
+      },
+    });
+  }
+
+  console.log(`  → ${Object.keys(data).length} settings from ${fileName}`);
 }
 
 async function seedPendingInvitation() {
@@ -1011,6 +1051,7 @@ async function seedWorkshopsAndAttendances() {
 
 async function main() {
   await wipeSeedData();
+  await seedSettings();
 
   console.log("Creating users via Better Auth…");
   for (const u of USERS) {

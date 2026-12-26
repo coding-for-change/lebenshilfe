@@ -7,6 +7,7 @@ import { DeploymentUpdateNotice } from "@/components/deployment-update-notice";
 import { getSession } from "@/lib/auth-guards";
 import { ConsentFacade } from "@/features/consent/facade";
 import { setMapsConsentAction } from "@/features/consent/actions";
+import { setting } from "@/lib/settings";
 
 // The nonce-based CSP (src/proxy.ts) needs per-request rendering so Next can
 // stamp the request's nonce onto its scripts; opt every route out of static
@@ -18,19 +19,23 @@ const inter = Inter({
   subsets: ["latin"],
 });
 
-export const metadata: Metadata = {
-  title: "Lebenshilfe München",
-  description: "Lebenshilfe München Portal",
-  applicationName: "Lebenshilfe München",
-  // Makes the site launch full-screen (no Safari chrome) when added to the iOS
-  // home screen, and sets the label shown under the icon. The home-screen icon
-  // itself is supplied by src/app/apple-icon.png (apple-touch-icon).
-  appleWebApp: {
-    capable: true,
-    title: "Lebenshilfe",
-    statusBarStyle: "default",
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const name = setting("branding.name");
+
+  return {
+    title: name,
+    description: setting("branding.beschreibung") ?? `${name} Portal`,
+    applicationName: name,
+    appleWebApp: {
+      title: setting("branding.kurzname"),
+      // Makes the site launch full-screen (no Safari chrome) when added to the iOS
+      // home screen, and sets the label shown under the icon. The home-screen icon
+      // itself is supplied by src/app/apple-icon.png (apple-touch-icon).
+      capable: true,
+      statusBarStyle: "default",
+    },
+  };
+}
 
 export const viewport: Viewport = {
   width: "device-width",

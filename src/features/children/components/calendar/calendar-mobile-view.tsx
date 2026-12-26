@@ -8,7 +8,6 @@ import {
   CalendarCog,
   ChevronLeft,
   ChevronRight,
-  Pencil,
   Plus,
   Undo2,
 } from "lucide-react";
@@ -271,6 +270,12 @@ export function CalendarMobileView({
     placing,
     onChanged,
   };
+  // Nothing is planned on sick days or in the holidays, and the day's
+  // Stundenplan can't be changed: it is shown, with nothing to tap.
+  const dayOff =
+    childDay.tint === "sick" || childDay.tint === "holiday"
+      ? childDay.tint
+      : null;
   // While placing, only the day's sections (and chips) can be tapped.
   const still = placing !== undefined;
   const { deleteEntry, dialog: entryDialog } = useDeleteEntry(onChanged);
@@ -367,14 +372,9 @@ export function CalendarMobileView({
       </div>
 
       {/* Why nothing is planned, tinted like the desktop column. */}
-      {childDay.tint === "sick" || childDay.tint === "holiday" ? (
-        <p
-          className={cn(
-            "rounded-lg px-3 py-2 text-sm",
-            TINT_HEADER[childDay.tint],
-          )}
-        >
-          {childDay.tint === "sick"
+      {dayOff ? (
+        <p className={cn("rounded-lg px-3 py-2 text-sm", TINT_HEADER[dayOff])}>
+          {dayOff === "sick"
             ? "Kind krank – kein Einsatz geplant, Stundenplan nicht änderbar."
             : `${dayHolidayEntry?.name ?? "Ferien"} – kein Einsatz geplant, Stundenplan nicht änderbar.`}
         </p>
@@ -387,11 +387,7 @@ export function CalendarMobileView({
           <Button
             size="sm"
             variant="outline"
-            // Nothing is planned on sick days or in the holidays (see the
-            // note above), so the hidden Stundenplan can't be changed.
-            disabled={
-              still || childDay.tint === "sick" || childDay.tint === "holiday"
-            }
+            disabled={still || dayOff !== null}
             onClick={() => setScheduleSheet({ mode: "create" })}
           >
             <Plus /> Block
@@ -444,7 +440,7 @@ export function CalendarMobileView({
               </li>
             ))}
           </ul>
-        ) : dayPlan.source === "day" ? (
+        ) : dayPlan.source === "day" && !dayOff ? (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-cal-plan/30 bg-cal-plan-soft px-2 py-1 text-xs text-cal-plan">
             <span>Nur für diesen Tag geändert.</span>
             <button
@@ -474,31 +470,31 @@ export function CalendarMobileView({
                   )}
                 >
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <button
-                      type="button"
-                      disabled={still}
-                      aria-label={`Stundenplan ${s.startTime}–${s.endTime}${box ? blockMarkWords(box) : ""}`}
-                      onClick={() =>
-                        box
-                          ? setBlockSheet({
-                              blockId: s.id,
-                              focus: null,
-                              section: null,
-                            })
-                          : setScheduleSheet({ mode: "edit", schedule: s })
-                      }
-                      className="flex items-center justify-between gap-2 text-left active:brightness-95"
-                    >
-                      {/* What is off stands once, below (its label says it). */}
+                    {box ? (
+                      <button
+                        type="button"
+                        disabled={still}
+                        aria-label={`Stundenplan ${s.startTime}–${s.endTime}${blockMarkWords(box)}`}
+                        onClick={() =>
+                          setBlockSheet({
+                            blockId: s.id,
+                            focus: null,
+                            section: null,
+                          })
+                        }
+                        className="flex items-center justify-between gap-2 text-left active:brightness-95"
+                      >
+                        {/* What is off stands once, below (its label says it). */}
+                        <span className="font-medium tabular-nums">
+                          {s.startTime}–{s.endTime}
+                        </span>
+                        <ChevronRight className="size-4 text-muted-foreground" />
+                      </button>
+                    ) : (
                       <span className="font-medium tabular-nums">
                         {s.startTime}–{s.endTime}
                       </span>
-                      {box ? (
-                        <ChevronRight className="size-4 text-muted-foreground" />
-                      ) : (
-                        <Pencil className="size-4 text-muted-foreground" />
-                      )}
-                    </button>
+                    )}
                     {!box ? (
                       <span className="text-xs">Kein Einsatz geplant</span>
                     ) : (

@@ -2522,29 +2522,65 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     });
   });
 
-  it("plans nothing on a day the child is sick, and offers no new block", async () => {
-    const { user, mobile } = renderCalendar(WEEK_OF_19_OCT, {
-      schedules: [schedule(0, "08:00", "12:00")],
-      assignments: [MONDAY_ZUWEISUNG],
-      absences: [
-        {
-          id: "absence-1",
-          version: "2026-10-01T08:00:00.000Z",
-          date: "2026-10-19",
-          note: null,
-        },
-      ],
-    });
-    await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+  // The day says its Stundenplan can't be changed: so nothing there offers to.
+  it.each<[string, string, NonNullable<Parameters<typeof renderCalendar>[1]>]>([
+    [
+      "the child is sick",
+      "Kind krank – kein Einsatz geplant, Stundenplan nicht änderbar.",
+      {
+        absences: [
+          {
+            id: "absence-1",
+            version: "2026-10-01T08:00:00.000Z",
+            date: "2026-10-19",
+            note: null,
+          },
+        ],
+      },
+    ],
+    [
+      "of the holidays",
+      "Herbstferien – kein Einsatz geplant, Stundenplan nicht änderbar.",
+      {
+        holidays: [
+          {
+            id: "holiday-1",
+            name: "Herbstferien",
+            startDate: "2026-10-19",
+            endDate: "2026-10-19",
+          },
+        ],
+      },
+    ],
+  ])(
+    "shows the Stundenplan on a day %s, and offers no change to it",
+    async (_day, reason, dayOff) => {
+      const { user, mobile } = renderCalendar(WEEK_OF_19_OCT, {
+        schedules: [schedule(0, "08:00", "12:00")],
+        // Changed for that day: without the day off it could be reset.
+        scheduleDays: [
+          {
+            date: "2026-10-19",
+            blocks: [{ id: "day-1", startTime: "08:00", endTime: "13:00" }],
+          },
+        ],
+        assignments: [MONDAY_ZUWEISUNG],
+        ...dayOff,
+      });
+      await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
 
-    expect(
-      mobile.getByText(
-        "Kind krank – kein Einsatz geplant, Stundenplan nicht änderbar.",
-      ),
-    ).toBeVisible();
-    expect(mobile.getByText("Kein Einsatz geplant")).toBeVisible();
-    expect(mobile.getByRole("button", { name: "Block" })).toBeDisabled();
-  });
+      expect(mobile.getByText(reason)).toBeVisible();
+      expect(mobile.getByText("08:00–13:00")).toBeVisible();
+      expect(mobile.getByText("Kein Einsatz geplant")).toBeVisible();
+      expect(mobile.getByRole("button", { name: "Block" })).toBeDisabled();
+      expect(mobile.queryByRole("button", { name: /^Stundenplan/ })).toBeNull();
+      expect(
+        mobile.queryByRole("button", {
+          name: "Wieder den Wochenstundenplan verwenden",
+        }),
+      ).toBeNull();
+    },
+  );
 
   it.each([
     ["in a block", /^Mo\d/, "2026-10-19", "08:00", "12:00"],

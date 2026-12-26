@@ -29,6 +29,7 @@ import type {
   SerializedVertretung,
   SerializedWorkEvent,
 } from "../../serialize";
+import type { PlanChangeUnconfirmed } from "../../emptied-vertretungen";
 import { HOUR_HEIGHT } from "@/components/calendar/week-utils";
 import { BrowserPrefsProvider } from "@/lib/browser-prefs";
 import { describeInEachTimeZone } from "../../../../../tests/time-zone";
@@ -102,12 +103,19 @@ const actions = vi.hoisted(() => ({
     vi.fn<() => Promise<ActionResult<string[]>>>(),
   setDayScheduleAction: vi.fn<(input: DayScheduleInput) => Promise<Ok>>(),
   resetDayScheduleAction:
-    vi.fn<(childId: string, date: string) => Promise<Ok>>(),
+    vi.fn<
+      (
+        childId: string,
+        date: string,
+        confirmed?: true,
+      ) => Promise<ActionResult<{ success: true } | PlanChangeUnconfirmed>>
+    >(),
   saveWeeklyPlanAction: vi.fn<() => Promise<Ok>>(),
   listPlanVersionsFromAction: vi.fn<() => Promise<ActionResult<string[]>>>(),
   listBusyTimesAction: vi.fn(),
   listSickSchoolAssistantsAction: vi.fn(),
   createSickDayAsAdminAction: vi.fn(),
+  deleteWorkEventAsAdminAction: vi.fn<(id: string) => Promise<Ok>>(),
   listSickDaysForSchoolAssistantAction: vi.fn(),
 }));
 vi.mock("../../actions", () => actions);
@@ -2372,6 +2380,203 @@ describeInEachTimeZone("KinderWeekCalendar, editing in the mobile view", () => {
     expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(2);
     expect(onChanged).not.toHaveBeenCalled();
   });
+
+  it("removes a block for that day from its panel, and says when the server refuses", async () => {
+    const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00")],
+    });
+    const removeBlock = async () => {
+      await user.click(
+        mobile.getByRole("button", { name: /^Stundenplan 08:00–12:00/ }),
+      );
+      const sheet = await screen.findByRole("dialog", {
+        name: "Stundenplan 08:00–12:00",
+      });
+      await user.click(
+        within(sheet).getByRole("button", {
+          name: "Block an diesem Tag entfernen",
+        }),
+      );
+    };
+    await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+
+    actions.setDayScheduleAction.mockResolvedValueOnce({
+      ok: false,
+      error: "Kind nicht gefunden.",
+    });
+    await removeBlock();
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Kind nicht gefunden."),
+    );
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    if (screen.queryByRole("dialog")) await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await removeBlock();
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(actions.setDayScheduleAction).toHaveBeenCalledTimes(2);
+    expect(actions.setDayScheduleAction).toHaveBeenLastCalledWith(
+      mondaySaved(),
+    );
+    expect(toast.success).toHaveBeenCalledWith(
+      "Block für diesen Tag entfernt.",
+    );
+  });
+
+  describe("on a day changed for itself", () => {
+    // Longer than the weekly block, so no ghost: the note offers the reset.
+    const CHANGED_MONDAY = {
+      schedules: [schedule(0, "08:00", "12:00")],
+      scheduleDays: [
+        {
+          date: "2026-10-19",
+          blocks: [{ id: "day-1", startTime: "08:00", endTime: "13:00" }],
+        },
+      ],
+    };
+    const RESET = "Wieder den Wochenstundenplan verwenden";
+
+    it("goes back to the weekly Stundenplan, and says when the server refuses", async () => {
+      const { user, mobile, onChanged } = renderCalendar(
+        WEEK_OF_19_OCT,
+        CHANGED_MONDAY,
+      );
+      await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+      expect(mobile.getByText("Nur für diesen Tag geändert.")).toBeVisible();
+
+      actions.resetDayScheduleAction.mockResolvedValueOnce({
+        ok: false,
+        error: "Kind nicht gefunden.",
+      });
+      await user.click(mobile.getByRole("button", { name: RESET }));
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith("Kind nicht gefunden."),
+      );
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+
+      await user.click(mobile.getByRole("button", { name: RESET }));
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(actions.resetDayScheduleAction).toHaveBeenLastCalledWith(
+        CHILD_ID,
+        "2026-10-19",
+        undefined,
+      );
+      expect(toast.success).toHaveBeenCalledWith(
+        "Wochenstundenplan gilt wieder.",
+      );
+    });
+
+    it("asks before a reset that leaves a Vertretung nothing to cover, and saves only on yes", async () => {
+      const { user, mobile, onChanged } = renderCalendar(
+        WEEK_OF_19_OCT,
+        CHANGED_MONDAY,
+      );
+      actions.resetDayScheduleAction.mockImplementation(
+        async (_childId, _date, confirmed) =>
+          confirmed
+            ? ok
+            : {
+                ok: true,
+                data: {
+                  success: false,
+                  emptied: [
+                    {
+                      date: "2026-10-19",
+                      replacedName: "Testperson Eins",
+                      substituteName: "Testperson Zwei",
+                    },
+                  ],
+                },
+              },
+      );
+      await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+
+      await user.click(mobile.getByRole("button", { name: RESET }));
+      let question = within(
+        await screen.findByRole("dialog", { name: "Trotzdem speichern?" }),
+      );
+      expect(
+        question.getByText(/19\.10\.2026: Testperson Zwei für Testperson Eins/),
+      ).toBeVisible();
+      await user.click(question.getByRole("button", { name: "Abbrechen" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(actions.resetDayScheduleAction).toHaveBeenCalledTimes(1);
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+
+      await user.click(mobile.getByRole("button", { name: RESET }));
+      question = within(
+        await screen.findByRole("dialog", { name: "Trotzdem speichern?" }),
+      );
+      await user.click(
+        question.getByRole("button", { name: "Trotzdem speichern" }),
+      );
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(actions.resetDayScheduleAction).toHaveBeenLastCalledWith(
+        CHILD_ID,
+        "2026-10-19",
+        true,
+      );
+    });
+  });
+
+  it("plans nothing on a day the child is sick, and offers no new block", async () => {
+    const { user, mobile } = renderCalendar(WEEK_OF_19_OCT, {
+      schedules: [schedule(0, "08:00", "12:00")],
+      assignments: [MONDAY_ZUWEISUNG],
+      absences: [
+        {
+          id: "absence-1",
+          version: "2026-10-01T08:00:00.000Z",
+          date: "2026-10-19",
+          note: null,
+        },
+      ],
+    });
+    await user.click(mobile.getByRole("button", { name: /^Mo\d/ }));
+
+    expect(
+      mobile.getByText(
+        "Kind krank – kein Einsatz geplant, Stundenplan nicht änderbar.",
+      ),
+    ).toBeVisible();
+    expect(mobile.getByText("Kein Einsatz geplant")).toBeVisible();
+    expect(mobile.getByRole("button", { name: "Block" })).toBeDisabled();
+  });
+
+  it.each([
+    ["in a block", /^Mo\d/, "2026-10-19", "08:00", "12:00"],
+    ["outside the Stundenplan", /^Di\d/, "2026-10-20", "13:00", "14:00"],
+  ])(
+    "deletes an entry %s from the day's list, after a question",
+    async (_where, day, date, start, end) => {
+      const { user, mobile, onChanged } = renderCalendar(WEEK_OF_19_OCT, {
+        schedules: [schedule(0, "08:00", "12:00")],
+        workEvents: [einsatz(date, start, end)],
+      });
+      await user.click(mobile.getByRole("button", { name: day }));
+      const remove = await mobile.findByRole("button", {
+        name: `Eintrag ${start}–${end} von Testperson Eins löschen`,
+      });
+
+      await user.click(remove);
+      let question = within(await screen.findByRole("dialog"));
+      await user.click(question.getByRole("button", { name: "Abbrechen" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(actions.deleteWorkEventAsAdminAction).not.toHaveBeenCalled();
+
+      await user.click(remove);
+      question = within(await screen.findByRole("dialog"));
+      await user.click(question.getByRole("button", { name: "Löschen" }));
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      expect(actions.deleteWorkEventAsAdminAction).toHaveBeenCalledTimes(1);
+      expect(actions.deleteWorkEventAsAdminAction).toHaveBeenCalledWith(
+        `einsatz-${date}-${start}`,
+      );
+    },
+  );
 
   it("adds a Zuweisung by touch on the picked date only", async () => {
     // A Zuweisung needs a Stundenplan (decided by the developer 2026-12-24).

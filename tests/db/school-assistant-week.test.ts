@@ -355,6 +355,68 @@ describeDb("school assistants: calendar week", () => {
     ]);
   });
 
+  // Time someone else reported a Vertretung for is not missing from the
+  // planned person; their own report is one of their entries instead.
+  it("sends with each child when others reported a Vertretung for it, never the Schulbegleiter's own", async () => {
+    const f = await weekFixture();
+    const report = async (
+      userId: string,
+      child: { id: string; firstName: string; lastName: string },
+      date: string,
+      startTime: string,
+      endTime: string,
+      deleted = false,
+    ) => {
+      const request = await prisma.pendingVertretungRequest.create({
+        data: {
+          substituteUserId: userId,
+          childNameText: `${child.firstName} ${child.lastName}`,
+          date: new Date(`${date}T00:00:00.000Z`),
+          startTime,
+          endTime,
+          signatureKey: "signatures/events/test/report.png",
+          status: "RESOLVED",
+          resolvedChildId: child.id,
+        },
+      });
+      return createEntry({
+        userId,
+        childId: child.id,
+        date,
+        startTime,
+        endTime,
+        requestId: request.id,
+        deleted,
+      });
+    };
+    const colleague = f.colleague.user.id;
+    await report(colleague, f.lena, MONDAY, "08:00", "09:30");
+    await report(colleague, f.tom, "2026-11-18", "10:00", "11:00");
+    const own = await report(f.sb.user.id, f.tom, MONDAY, "14:00", "15:00");
+    // Deleted, or in the next week: not sent.
+    await report(colleague, f.lena, MONDAY, "10:00", "11:00", true);
+    await report(colleague, f.lena, "2026-11-23", "08:00", "09:00");
+    actAs(admin);
+
+    const week = ok(
+      await getSchoolAssistantWeekAction(f.sb.profile.id, MONDAY),
+    );
+
+    const reported = Object.fromEntries(
+      week.children.map((c) => [c.name, c.reported]),
+    );
+    // Only the time: nothing says who reported it.
+    expect(reported).toEqual({
+      "Lena Fischer": [{ date: MONDAY, startTime: "08:00", endTime: "09:30" }],
+      "Tom Berg": [
+        { date: "2026-11-18", startTime: "10:00", endTime: "11:00" },
+      ],
+    });
+    expect(week.entries.map((e) => e.id).sort()).toEqual(
+      [f.work.id, own.id].sort(),
+    );
+  });
+
   it("plans someone who covers two people of a child at the same time once", async () => {
     const { profile } = await createSchoolAssistant();
     const child = await createChild();

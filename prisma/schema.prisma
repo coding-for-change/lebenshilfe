@@ -587,3 +587,12 @@ model RateLimit {
 
   @@map("rate_limit")
 }
+
+/// Instance-specific settings such as branding, contact addresses, map and
+/// privacy notice. One row per key.
+model Setting {
+  key       String   @id
+  /// Always stored as text; converted to its real type by the key's schema.
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+}

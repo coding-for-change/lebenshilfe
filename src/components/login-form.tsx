@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useConfig } from "@/features/settings";
 
 export function LoginForm({
   className,
@@ -24,6 +25,7 @@ export function LoginForm({
   ...props
 }: React.ComponentProps<"div"> & { initialError?: string; notice?: string }) {
   const router = useRouter();
+  const config = useConfig();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
@@ -89,7 +91,7 @@ export function LoginForm({
                 <Input
                   id="email"
                   type="email"
-                  placeholder="name@lebenshilfe.de"
+                  placeholder={config["formular.platzhalter.email"]}
                   required
                   autoComplete="email"
                   value={email}
@@ -138,7 +140,7 @@ export function LoginForm({
         </CardContent>
       </Card>
       <p className="px-6 text-center text-xs text-white">
-        Zugang nur für eingeladene Mitglieder der Lebenshilfe München.
+        Zugang nur für eingeladene Mitglieder der {config["branding.name"]}.
       </p>
     </div>
   );

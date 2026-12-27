@@ -23,6 +23,7 @@ import { createSchoolAction } from "../actions";
 import { CreateSchoolSchema } from "../schemas";
 import { SchoolAutocomplete, type SchoolValue } from "./school-autocomplete";
 import { SchoolPreview } from "./school-preview";
+import { useConfig } from "@/features/settings";
 
 type Props = {
   open: boolean;
@@ -45,6 +46,7 @@ export function SchoolCreateDialog({
   onCreated,
   initialName,
 }: Props) {
+  const config = useConfig();
   const [school, setSchool] = useState<SchoolValue>(EMPTY);
   const [name, setName] = useState(initialName ?? "");
   const [error, setError] = useState<string | undefined>();
@@ -132,7 +134,7 @@ export function SchoolCreateDialog({
               id="school-create-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="z.B. Europaschule München"
+              placeholder={config["formular.beispiel.schule"]}
               aria-invalid={!!error}
             />
             <FieldError>{error}</FieldError>

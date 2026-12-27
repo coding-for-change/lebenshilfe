@@ -4,6 +4,7 @@ import Image from "next/image";
 import { ownTwoFactorSetup } from "@/lib/two-factor-setup";
 import { TwoFactorSetup } from "./two-factor-setup";
 import { TwoFactorSetupIncomplete } from "./two-factor-setup-incomplete";
+import { setting } from "@/lib/settings";
 
 // The backup codes are read for each request and never cached.
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ export default async function TwoFactorSetupPage() {
         <div className="flex justify-center">
           <Image
             src="/lebenshilfe-muenchen-logo_2026.svg"
-            alt="Lebenshilfe München"
+            alt={setting("branding.name")}
             width={220}
             height={64}
             priority

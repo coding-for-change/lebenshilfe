@@ -20,6 +20,7 @@ import { createSchoolAction } from "../actions";
 import { CreateSchoolSchema, SCHOOL_STEP_LABELS } from "../schemas";
 import { SchoolAutocomplete, type SchoolValue } from "./school-autocomplete";
 import { SchoolPreview } from "./school-preview";
+import { useConfig } from "@/features/settings";
 
 type FormState = {
   school: SchoolValue;
@@ -194,6 +195,7 @@ function StammdatenStep({
   holidayPlanOptions: HolidayPlanOption[];
   onHolidayPlanCreated: (created: HolidayPlanOption) => void;
 }) {
+  const config = useConfig();
   return (
     <div className="flex flex-col gap-5">
       <Field>
@@ -231,7 +233,7 @@ function StammdatenStep({
           id="school-name"
           value={form.name}
           onChange={(e) => update({ name: e.target.value })}
-          placeholder="z.B. Europaschule München"
+          placeholder={config["formular.beispiel.schule"]}
           aria-invalid={!!nameError}
         />
         <FieldError>{nameError}</FieldError>

@@ -50,6 +50,7 @@ import { useBerlinToday } from "@/hooks/use-berlin-today";
 import type { ChildOption } from "./children-filter";
 import type { ChildAbsence, Event, Schedule } from "@/generated/prisma";
 import type { AssignmentsByWeekday } from "../weekday";
+import { useConfig } from "@/features/settings";
 
 type EventWithChild = Event & {
   child: { firstName: string; lastName: string } | null;
@@ -196,6 +197,7 @@ export function SchoolAssistantApp({
   // time) UTC still has yesterday. It moves on to the new day on a page that
   // stays open overnight (see useBerlinToday).
   const todayIso = useBerlinToday(serverToday);
+  const config = useConfig();
   const today = useMemo(() => parseIsoDate(todayIso), [todayIso]);
   const [activeTab, setActiveTab] = useState<Exclude<TabId, "mehr">>("tag");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -352,7 +354,7 @@ export function SchoolAssistantApp({
             <div className="flex items-center justify-center px-2 py-3 group-data-[collapsible=icon]:p-0">
               <Image
                 src="/lebenshilfe-muenchen-logo_2026.svg"
-                alt="Lebenshilfe München"
+                alt={config["branding.name"]}
                 width={160}
                 height={160}
                 priority
@@ -405,7 +407,7 @@ export function SchoolAssistantApp({
                       tooltip="Support"
                     >
                       <a
-                        href="mailto:support@lebenshilfe-muenchen.de"
+                        href={`mailto:${config["support.email"]}`}
                         className="text-muted-foreground"
                       >
                         <LifeBuoy />
@@ -419,7 +421,7 @@ export function SchoolAssistantApp({
                       tooltip="Feedback"
                     >
                       <a
-                        href="mailto:feedback@lebenshilfe-muenchen.de"
+                        href={`mailto:${config["feedback.email"] ?? config["support.email"]}`}
                         className="text-muted-foreground"
                       >
                         <Send />

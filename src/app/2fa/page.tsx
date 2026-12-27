@@ -3,6 +3,7 @@ import Image from "next/image";
 
 import { getSession, hasPendingTwoFactor } from "@/lib/auth-guards";
 import { TwoFactorVerify } from "./two-factor-verify";
+import { setting } from "@/lib/settings";
 
 export default async function TwoFactorVerifyPage() {
   // A full session means 2FA is already satisfied (or wasn't required) — nothing
@@ -34,7 +35,7 @@ export default async function TwoFactorVerifyPage() {
         <div className="flex justify-center">
           <Image
             src="/lebenshilfe-muenchen-logo_2026.svg"
-            alt="Lebenshilfe München"
+            alt={setting("branding.name")}
             width={220}
             height={64}
             priority

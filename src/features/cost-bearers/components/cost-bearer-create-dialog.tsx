@@ -22,6 +22,7 @@ import {
 import { createCostBearerAction } from "../actions";
 import { CostBearerSchema } from "../schemas";
 import { AddressAutocomplete } from "@/components/address-autocomplete";
+import { useConfig } from "@/features/settings";
 
 type Props = {
   open: boolean;
@@ -36,6 +37,7 @@ export function CostBearerCreateDialog({
   onCreated,
   initialName,
 }: Props) {
+  const config = useConfig();
   const [name, setName] = useState(initialName ?? "");
   const [email, setEmail] = useState("");
   const [address, setAddress] = useState("");
@@ -107,7 +109,7 @@ export function CostBearerCreateDialog({
               id="kt-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="z.B. Bezirk Oberbayern"
+              placeholder={config["formular.beispiel.kostentraeger"]}
               aria-invalid={!!errors.name}
             />
             <FieldError>{errors.name}</FieldError>

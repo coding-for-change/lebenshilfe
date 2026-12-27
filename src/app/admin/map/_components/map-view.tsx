@@ -9,9 +9,8 @@ import type { MapPayload, MapSchool } from "../types";
 import { MapMarkers } from "./map-markers";
 import { MapSearchOverlay } from "./map-search-overlay";
 import { MapDateOverlay } from "./map-date-overlay";
+import { useConfig } from "@/features/settings";
 
-const MUNICH_CENTER = { lat: 48.1351, lng: 11.582 } as const;
-const FALLBACK_ZOOM = 11;
 const SINGLE_SCHOOL_ZOOM = 14;
 const SEARCH_ZOOM = 15;
 
@@ -21,10 +20,17 @@ const SEARCH_ZOOM = 15;
 // fallback that enables advanced markers without custom styling.
 const MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID || "DEMO_MAP_ID";
 
-function fitToSchools(map: google.maps.Map, schools: MapSchool[]): void {
+/** Where the map starts, and goes without schools (instance settings). */
+type MapFallback = { lat: number; lng: number; zoom: number };
+
+function fitToSchools(
+  map: google.maps.Map,
+  schools: MapSchool[],
+  fallback: MapFallback,
+): void {
   if (schools.length === 0) {
-    map.setCenter(MUNICH_CENTER);
-    map.setZoom(FALLBACK_ZOOM);
+    map.setCenter({ lat: fallback.lat, lng: fallback.lng });
+    map.setZoom(fallback.zoom);
     return;
   }
   if (schools.length === 1) {
@@ -46,6 +52,12 @@ export function MapView({
   initialDate: string;
 }) {
   const router = useRouter();
+  const config = useConfig();
+  // Numbers, not an object, in the effects' dependencies: a refresh hands over
+  // a new settings object with the same values, which must not rebuild the map.
+  const fallbackLat = config["karte.mittelpunkt.breite"];
+  const fallbackLng = config["karte.mittelpunkt.laenge"];
+  const fallbackZoom = config["karte.zoom.standard"];
   const containerRef = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<google.maps.Map | null>(null);
   const [data, setData] = useState<MapPayload>(initialData);
@@ -60,8 +72,8 @@ export function MapView({
       .then(() => {
         if (cancelled || !containerRef.current) return;
         const created = new google.maps.Map(containerRef.current, {
-          center: MUNICH_CENTER,
-          zoom: FALLBACK_ZOOM,
+          center: { lat: fallbackLat, lng: fallbackLng },
+          zoom: fallbackZoom,
           mapId: MAP_ID,
           streetViewControl: false,
           mapTypeControl: false,
@@ -76,13 +88,17 @@ export function MapView({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [fallbackLat, fallbackLng, fallbackZoom]);
 
   useEffect(() => {
     if (!map || initialFitRef.current) return;
-    fitToSchools(map, data.schools);
+    fitToSchools(map, data.schools, {
+      lat: fallbackLat,
+      lng: fallbackLng,
+      zoom: fallbackZoom,
+    });
     initialFitRef.current = true;
-  }, [map, data.schools]);
+  }, [map, data.schools, fallbackLat, fallbackLng, fallbackZoom]);
 
   function handleDateChange(next: string) {
     if (!next || next === date) return;

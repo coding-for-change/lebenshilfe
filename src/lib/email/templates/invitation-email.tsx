@@ -12,6 +12,7 @@ import {
   emailMeta,
   emailParagraph,
 } from "@/lib/email/components/typography";
+import { setting } from "@/lib/settings";
 
 type Props = {
   inviteUrl: string;
@@ -44,15 +45,16 @@ const ROLE_COPY: Record<Role, { invitedAs: string; youWill: string }> = {
 export function InvitationEmail({ inviteUrl, role, replacesEarlier }: Props) {
   const copy = ROLE_COPY[role];
   const needsTwoFactor = role !== Role.SCHOOL_ASSISTANT;
+  const name = setting("branding.name");
 
   return (
-    <BrandLayout preview="Willkommen bei der Lebenshilfe München – richten Sie Ihr Profil ein">
-      <Heading style={emailHeading}>
-        Willkommen bei der Lebenshilfe München
-      </Heading>
+    <BrandLayout
+      preview={`Willkommen bei der ${name} – richten Sie Ihr Profil ein`}
+    >
+      <Heading style={emailHeading}>Willkommen bei der {name}</Heading>
       <Text style={emailParagraph}>
-        Sie wurden {copy.invitedAs} eingeladen, dem Portal der Lebenshilfe
-        München beizutreten. {copy.youWill}
+        Sie wurden {copy.invitedAs} eingeladen, dem Portal der {name}{" "}
+        beizutreten. {copy.youWill}
       </Text>
       <Text style={emailParagraph}>
         Klicken Sie auf den folgenden Button, um Ihr Profil einzurichten und Ihr
@@ -70,7 +72,7 @@ export function InvitationEmail({ inviteUrl, role, replacesEarlier }: Props) {
         <BrandButton href={inviteUrl}>Profil einrichten</BrandButton>
       </Section>
       {replacesEarlier && (
-        <Text style={emailCallout}>
+        <Text style={emailCallout()}>
           Diese Einladung ersetzt frühere Einladungen – ältere Links
           funktionieren nicht mehr.
         </Text>
@@ -79,7 +81,7 @@ export function InvitationEmail({ inviteUrl, role, replacesEarlier }: Props) {
         Falls der Button nicht funktioniert, kopieren Sie den folgenden Link in
         Ihren Browser:
       </Text>
-      <Text style={emailLink}>{inviteUrl}</Text>
+      <Text style={emailLink()}>{inviteUrl}</Text>
       <Text style={emailMeta}>
         Die Einladung ist 7 Tage gültig. Wenn Sie diese E-Mail unerwartet
         erhalten haben, können Sie sie ignorieren.

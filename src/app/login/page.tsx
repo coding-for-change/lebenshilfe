@@ -2,6 +2,7 @@ import Image from "next/image";
 
 import { LoginForm } from "@/components/login-form";
 import { loginNoticeText } from "@/lib/login-notices";
+import { setting } from "@/lib/settings";
 
 type Props = {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -29,7 +30,7 @@ export default async function LoginPage({ searchParams }: Props) {
         <div className="flex justify-center">
           <Image
             src="/lebenshilfe-muenchen-logo_2026.svg"
-            alt="Lebenshilfe München"
+            alt={setting("branding.name")}
             width={220}
             height={64}
             priority

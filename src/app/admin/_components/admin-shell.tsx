@@ -112,7 +112,7 @@ export function AdminShell({ currentUser, children }: AdminShellProps) {
               >
                 <Image
                   src="/lebenshilfe-muenchen-logo_2026.svg"
-                  alt="Lebenshilfe München"
+                  alt={config["branding.name"]}
                   width={160}
                   height={160}
                   priority

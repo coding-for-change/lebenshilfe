@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { CSSProperties } from "react";
+import { setting } from "@/lib/settings";
 
 export const emailHeading: CSSProperties = {
   fontSize: "26px",
@@ -29,18 +30,24 @@ export const emailMeta: CSSProperties = {
   margin: "16px 0 4px",
 };
 
-export const emailLink: CSSProperties = {
-  fontSize: "13px",
-  lineHeight: "20px",
-  color: "#0069B4",
-  wordBreak: "break-all",
-  margin: "0 0 16px",
-};
+// emailLink() and emailCallout() are functions, not constants: their colours
+// are instance settings, read when the mail is rendered.
+export function emailLink(): CSSProperties {
+  return {
+    fontSize: "13px",
+    lineHeight: "20px",
+    color: setting("branding.farbe.primaer"),
+    wordBreak: "break-all",
+    margin: "0 0 16px",
+  };
+}
 
-export const emailCallout: CSSProperties = {
-  fontSize: "13px",
-  lineHeight: "20px",
-  color: "#E8540F",
-  margin: "16px 0 4px",
-  fontWeight: 500,
-};
+export function emailCallout(): CSSProperties {
+  return {
+    fontSize: "13px",
+    lineHeight: "20px",
+    color: setting("branding.farbe.akzent"),
+    margin: "16px 0 4px",
+    fontWeight: 500,
+  };
+}

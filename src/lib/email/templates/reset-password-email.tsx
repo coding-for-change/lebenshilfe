@@ -11,17 +11,21 @@ import {
   emailMeta,
   emailParagraph,
 } from "@/lib/email/components/typography";
+import { setting } from "@/lib/settings";
 
 type Props = {
   resetUrl: string;
 };
 
 export function ResetPasswordEmail({ resetUrl }: Props) {
+  const name = setting("branding.name");
   return (
-    <BrandLayout preview="Setzen Sie Ihr Passwort für das Portal der Lebenshilfe München zurück">
+    <BrandLayout
+      preview={`Setzen Sie Ihr Passwort für das Portal der ${name} zurück`}
+    >
       <Heading style={emailHeading}>Passwort zurücksetzen</Heading>
       <Text style={emailParagraph}>
-        Sie haben angefragt, Ihr Passwort für das Portal der Lebenshilfe München
+        Sie haben angefragt, Ihr Passwort für das Portal der {name}{" "}
         zurückzusetzen. Klicken Sie auf den folgenden Button, um ein neues
         Passwort festzulegen.
       </Text>
@@ -32,8 +36,8 @@ export function ResetPasswordEmail({ resetUrl }: Props) {
         Falls der Button nicht funktioniert, kopieren Sie den folgenden Link in
         Ihren Browser:
       </Text>
-      <Text style={emailLink}>{resetUrl}</Text>
-      <Text style={emailCallout}>
+      <Text style={emailLink()}>{resetUrl}</Text>
+      <Text style={emailCallout()}>
         Aus Sicherheitsgründen ist dieser Link nur 1 Stunde gültig.
       </Text>
       <Text style={emailMeta}>

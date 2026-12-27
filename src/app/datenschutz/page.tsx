@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
 import { MapsConsentControl } from "./maps-consent-control";
+import { setting } from "@/lib/settings";
 
-export const metadata: Metadata = {
-  title: "Datenschutzerklärung – Lebenshilfe München",
-};
+export function generateMetadata(): Metadata {
+  return { title: `Datenschutzerklärung – ${setting("branding.name")}` };
+}
 
 // Public privacy notice (Art. 13 DSGVO). DRAFT — placeholders in [eckigen
 // Klammern] must be completed by the DPO before production use. Route is
 // intentionally unauthenticated so it is reachable before/at data collection.
 export default function DatenschutzPage() {
+  const contactEmail = setting("datenschutz.kontakt.email");
+  const phone = setting("datenschutz.kontakt.telefon");
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-10">
       <div className="mb-6 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
@@ -26,11 +29,13 @@ export default function DatenschutzPage() {
         <section>
           <h2>1. Verantwortliche</h2>
           <p>
-            <strong>Lebenshilfe München e.V.</strong>, [Anschrift]
+            <strong>{setting("branding.vereinsname")}</strong>,{" "}
+            {setting("datenschutz.verantwortlicher.anschrift")}
             <br />
-            Vertreten durch: [vertretungsberechtigte Person(en)]
+            Vertreten durch: {setting("datenschutz.vertretung")}
             <br />
-            E-Mail: [Kontakt-E-Mail] · Telefon: [Telefon]
+            E-Mail: {contactEmail}
+            {phone && <> · Telefon: {phone}</>}
             <br />
             Die technische Entwicklung und der Betrieb erfolgen durch die{" "}
             <strong>Coding for Change e.V.</strong> als Auftragsverarbeiter
@@ -40,7 +45,7 @@ export default function DatenschutzPage() {
 
         <section>
           <h2>2. Datenschutzbeauftragte(r)</h2>
-          <p>[Name/Funktion, Anschrift, E-Mail]</p>
+          <p>{setting("datenschutz.dsb")}</p>
         </section>
 
         <section>
@@ -78,10 +83,11 @@ export default function DatenschutzPage() {
           <h2>5. Empfänger und Auftragsverarbeiter</h2>
           <p>
             Coding for Change e.V. (Entwicklung/Betrieb) und Hetzner
-            (Hosting/Objektspeicher, Deutschland/EU) als Auftragsverarbeiter;
-            [E-Mail-Dienstleister] für Einladungen/Passwort-E-Mails; Google
-            (Google Maps, siehe Ziffer 6–7). Kostenträger und Schulen erhalten
-            Einsatznachweise im erforderlichen Umfang.
+            (Hosting/Objektspeicher, Deutschland/EU) als Auftragsverarbeiter;{" "}
+            {setting("datenschutz.maildienstleister")} für
+            Einladungen/Passwort-E-Mails; Google (Google Maps, siehe Ziffer
+            6–7). Kostenträger und Schulen erhalten Einsatznachweise im
+            erforderlichen Umfang.
           </p>
         </section>
 
@@ -145,12 +151,10 @@ export default function DatenschutzPage() {
             Sie haben das Recht auf Auskunft (Art. 15), Berichtigung (Art. 16),
             Löschung (Art. 17), Einschränkung (Art. 18), Datenübertragbarkeit
             (Art. 20) und Widerspruch (Art. 21) sowie das Recht, erteilte
-            Einwilligungen zu widerrufen (Art. 7 Abs. 3). Zur Ausübung:
-            [Kontaktweg]. Beschwerderecht bei der Aufsichtsbehörde:{" "}
-            <strong>
-              Bayerisches Landesamt für Datenschutzaufsicht (BayLDA), Ansbach
-            </strong>
-            .
+            Einwilligungen zu widerrufen (Art. 7 Abs. 3). Zur Ausübung:{" "}
+            {setting("datenschutz.kontaktweg") ?? contactEmail}. Beschwerderecht
+            bei der Aufsichtsbehörde:{" "}
+            <strong>{setting("datenschutz.aufsichtsbehoerde")}</strong>.
           </p>
         </section>
 
@@ -166,11 +170,14 @@ export default function DatenschutzPage() {
           <h2>12. Hinweis zu Kinderdaten</h2>
           <p>
             Die Plattform verarbeitet Daten von Minderjährigen besonders
-            schützenswert. Anfragen von Sorgeberechtigten: [Kontakt].
+            schützenswert. Anfragen von Sorgeberechtigten:{" "}
+            {setting("datenschutz.kontaktSorgeberechtigte") ?? contactEmail}.
           </p>
         </section>
 
-        <p className="pt-4 text-xs text-muted-foreground">Stand: [Datum].</p>
+        <p className="pt-4 text-xs text-muted-foreground">
+          Stand: {setting("datenschutz.stand")}.
+        </p>
       </div>
     </main>
   );

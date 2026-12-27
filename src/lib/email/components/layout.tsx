@@ -13,6 +13,7 @@ import {
   Text,
 } from "@react-email/components";
 import type { ReactNode } from "react";
+import { setting } from "@/lib/settings";
 
 const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 const logoUrl =
@@ -52,7 +53,7 @@ export function BrandLayout({ preview, children }: Props) {
           <Section style={header}>
             <Img
               src={logoUrl}
-              alt="Lebenshilfe München"
+              alt={setting("branding.name")}
               width="200"
               style={logo}
             />
@@ -61,7 +62,7 @@ export function BrandLayout({ preview, children }: Props) {
           <Section style={content}>{children}</Section>
           <Hr style={divider} />
           <Section style={footer}>
-            <Text style={footerBrand}>Lebenshilfe München e.V.</Text>
+            <Text style={footerBrand()}>{setting("branding.vereinsname")}</Text>
             <Text style={footerSmall}>
               Diese E-Mail wurde automatisch versendet. Bei Fragen wenden Sie
               sich bitte an Ihre Ansprechperson.
@@ -114,13 +115,17 @@ const footer = {
   padding: "24px 40px 32px",
 };
 
-const footerBrand = {
-  fontSize: "13px",
-  color: "#0069B4",
-  margin: 0,
-  fontWeight: 600,
-  letterSpacing: "-0.005em",
-};
+// A function, not a constant: the colour is an instance setting, read when
+// the mail is rendered.
+function footerBrand() {
+  return {
+    fontSize: "13px",
+    color: setting("branding.farbe.primaer"),
+    margin: 0,
+    fontWeight: 600,
+    letterSpacing: "-0.005em",
+  };
+}
 
 const footerSmall = {
   fontSize: "12px",

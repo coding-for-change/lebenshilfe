@@ -6,6 +6,7 @@ import { getOnboardingStateUseCase } from "@/use-cases/get-onboarding-state";
 import { OnboardForm } from "@/features/invitations/components/onboard-form";
 import { InvalidInvitationCard } from "@/features/invitations/components/invalid-invitation-card";
 import { LOGIN_NOTICE } from "@/lib/login-notices";
+import { setting } from "@/lib/settings";
 
 export default async function OnboardPage({
   searchParams,
@@ -44,7 +45,7 @@ export default async function OnboardPage({
         <div className="flex justify-center">
           <Image
             src="/lebenshilfe-muenchen-logo_2026.svg"
-            alt="Lebenshilfe München"
+            alt={setting("branding.name")}
             width={220}
             height={64}
             priority

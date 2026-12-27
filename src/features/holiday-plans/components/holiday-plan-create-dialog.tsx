@@ -28,6 +28,7 @@ import {
   HolidayRangePicker,
   type HolidayRangeValue,
 } from "./holiday-range-picker";
+import { useConfig } from "@/features/settings";
 
 type DraftEntry = {
   name: string | null;
@@ -48,6 +49,7 @@ export function HolidayPlanCreateDialog({
   onCreated,
   initialName,
 }: Props) {
+  const config = useConfig();
   const [name, setName] = useState(initialName ?? "");
   const [entries, setEntries] = useState<DraftEntry[]>([]);
   const [range, setRange] = useState<HolidayRangeValue>({
@@ -134,7 +136,7 @@ export function HolidayPlanCreateDialog({
               id="plan-create-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="z.B. Bayern Standard 2026/27"
+              placeholder={config["formular.beispiel.ferienplan"]}
               aria-invalid={!!error}
             />
             <FieldError>{error}</FieldError>

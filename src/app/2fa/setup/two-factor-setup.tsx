@@ -22,6 +22,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useConfig } from "@/features/settings";
 
 type Step = "password" | "verify" | "backup";
 
@@ -35,6 +36,7 @@ type Props = {
 };
 
 export function TwoFactorSetup({ backupCodes: savedCodes }: Props) {
+  const config = useConfig();
   const [step, setStep] = useState<Step>("password");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -115,7 +117,7 @@ export function TwoFactorSetup({ backupCodes: savedCodes }: Props) {
   function downloadCodes() {
     const payload = JSON.stringify(
       {
-        service: "Lebenshilfe München",
+        service: config["branding.name"],
         type: "2fa-backup-codes",
         codes: backupCodes,
       },
@@ -127,7 +129,7 @@ export function TwoFactorSetup({ backupCodes: savedCodes }: Props) {
     );
     const a = document.createElement("a");
     a.href = url;
-    a.download = "lebenshilfe-wiederherstellungscodes.json";
+    a.download = `${config["branding.dateikennung"]}-wiederherstellungscodes.json`;
     a.click();
     URL.revokeObjectURL(url);
   }

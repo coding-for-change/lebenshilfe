@@ -15,8 +15,10 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { requestPasswordReset } from "@/lib/auth-client";
+import { useConfig } from "@/features/settings";
 
 export default function ForgotPasswordPage() {
+  const config = useConfig();
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "loading" | "sent">("idle");
 
@@ -48,7 +50,7 @@ export default function ForgotPasswordPage() {
         <div className="flex justify-center">
           <Image
             src="/lebenshilfe-muenchen-logo_2026.svg"
-            alt="Lebenshilfe München"
+            alt={config["branding.name"]}
             width={220}
             height={64}
             priority
@@ -87,7 +89,7 @@ export default function ForgotPasswordPage() {
                     <Input
                       id="email"
                       type="email"
-                      placeholder="name@lebenshilfe.de"
+                      placeholder={config["formular.platzhalter.email"]}
                       required
                       autoComplete="email"
                       value={email}

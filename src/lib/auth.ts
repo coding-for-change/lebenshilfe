@@ -13,6 +13,7 @@ import { haveIBeenPwned, twoFactor } from "better-auth/plugins";
 import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import type { BetterAuthOptions } from "better-auth";
 import { INVITE_TOKEN_HEADER } from "./invite-token";
+import { setting } from "./settings";
 import { SHORT_TEXT_MAX_LENGTH, tooLong } from "./text-limits";
 import {
   auditLogPlugin,
@@ -80,7 +81,7 @@ function sendResetPasswordMail(to: string, resetUrl: string) {
     );
     await sendMail({
       to,
-      subject: "Passwort zurücksetzen – Lebenshilfe München",
+      subject: `Passwort zurücksetzen – ${setting("branding.name")}`,
       html,
       text,
     });

@@ -1,6 +1,7 @@
 import {
   Baby,
   BookOpen,
+  FlaskConical,
   Home,
   MapPinned,
   Palmtree,
@@ -79,6 +80,13 @@ export const NAV_ITEMS: readonly NavItem[] = [
     label: "Karte",
     description: "Einsätze eines Tages auf der Karte anzeigen.",
     icon: MapPinned,
+  },
+  {
+    href: "/admin/beispiel",
+    label: "beispiel",
+    icon: FlaskConical,
+    description: "Beispielseite hinter einem Feature-Flag.",
+    flag: "feature.beispiel",
   },
 ];
 

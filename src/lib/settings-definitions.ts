@@ -147,6 +147,12 @@ export const settingDefinitions = {
    * A disabled feature must be hidden in the menu AND unreachable:
    * its pages and server actions check the flag too, not only the menu.
    */
+  "feature.beispiel": {
+    schema: z.stringbool(),
+    required: false,
+    default: false,
+    public: true,
+  },
 
   // Map
   "karte.mittelpunkt.breite": {

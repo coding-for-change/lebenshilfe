@@ -18,6 +18,7 @@
   "datenschutz.verantwortlicher.anschrift": "TEST-Anschrift, Teststraße 1, 00000 Teststadt",
   "datenschutz.vertretung": "TEST-Vertretung-XYZ",
   "einladung.gueltigkeitTage": 3,
+  "feature.beispiel": true,
   "feedback.email": "test-feedback@example.org",
   "formular.beispiel.ferienplan": "TEST-Beispiel-Ferienplan",
   "formular.beispiel.kostentraeger": "TEST-Beispiel-Kostenträger",

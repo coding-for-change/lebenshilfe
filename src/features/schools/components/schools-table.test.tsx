@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
+import { renderWithConfig } from "../../../../tests/config";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SerializedSchool } from "../serialize";
@@ -72,7 +73,7 @@ const DEICH = school("school-deich", "Schule am Deich", {
 const BERG = school("school-berg", "Schule am Berg", null);
 
 function showSchools() {
-  render(
+  renderWithConfig(
     <SchoolsTable
       schools={[DEICH, BERG]}
       holidayPlans={[{ ...NORD_PLAN, holidays: [...NORD_PLAN.holidays] }]}

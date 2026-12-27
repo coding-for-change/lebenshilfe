@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import { renderWithConfig } from "../../../../tests/config";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/lib/action-result";
@@ -133,7 +134,7 @@ function renderPoolsPage({
 }: { open?: SerializedPool; data?: SerializedPool[] } = {}) {
   searchParams.current = new URLSearchParams(open ? { pool: open.id } : {});
   const user = userEvent.setup();
-  const view = render(
+  const view = renderWithConfig(
     <PoolsTable
       data={data}
       schoolOptions={[PARK, SEE]}

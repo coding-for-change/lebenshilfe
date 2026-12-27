@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
+import { renderWithConfig } from "../../../../tests/config";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +12,7 @@ import { HolidayPlanCreateDialog } from "./holiday-plan-create-dialog";
 
 function renderDialog() {
   const user = userEvent.setup();
-  render(
+  renderWithConfig(
     <HolidayPlanCreateDialog
       open
       onOpenChange={() => {}}

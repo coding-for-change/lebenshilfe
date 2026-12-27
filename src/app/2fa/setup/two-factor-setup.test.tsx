@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
+import { renderWithConfig } from "../../../../tests/config";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
@@ -31,7 +32,7 @@ async function toVerifyStep() {
       backupCodes: ["code-1", "code-2"],
     },
   });
-  render(<TwoFactorSetup />);
+  renderWithConfig(<TwoFactorSetup />);
   fireEvent.change(screen.getByLabelText("Passwort"), {
     target: { value: "geheim" },
   });
@@ -46,7 +47,7 @@ describe("TwoFactorSetup", () => {
   });
 
   it("asks for the password in the Sie form", () => {
-    render(<TwoFactorSetup />);
+    renderWithConfig(<TwoFactorSetup />);
 
     expect(
       screen.getByText(
@@ -56,7 +57,7 @@ describe("TwoFactorSetup", () => {
   });
 
   it("offers a Passwort vergessen link on the password step, and only there", async () => {
-    render(<TwoFactorSetup />);
+    renderWithConfig(<TwoFactorSetup />);
 
     expect(
       screen.getByRole("link", { name: "Passwort vergessen?" }),

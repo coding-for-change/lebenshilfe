@@ -31,6 +31,13 @@ function printed(spy: { mock: { calls: unknown[][] } }): string {
   return spy.mock.calls.map((args) => format(...args)).join("\n");
 }
 
+// register() also loads the instance settings from the database; these tests
+// have none, and loading is checked in "the settings at start" below.
+const loadSettings = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/features/settings/facade", () => ({
+  SettingsFacade: { load: loadSettings },
+}));
+
 type Method = "error" | "warn" | "log" | "info" | "debug";
 const METHODS: Method[] = ["error", "warn", "log", "info", "debug"];
 
@@ -124,5 +131,38 @@ describe("the console on the production server", () => {
     await startServer();
     console.error(" ⨯", refusal());
     expect(spies.error.mock.calls[1][1]).toBeInstanceOf(Error);
+  });
+});
+
+describe("the settings at start", () => {
+  afterEach(() => {
+    loadSettings.mockClear();
+    vi.unstubAllEnvs();
+  });
+
+  async function register() {
+    const { register } = await import("@/instrumentation");
+    await register();
+  }
+
+  it("loads them on every Node.js server, in development too", async () => {
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    vi.stubEnv("NODE_ENV", "development");
+    await register();
+    expect(loadSettings).toHaveBeenCalledOnce();
+  });
+
+  it("does not load them on the edge runtime", async () => {
+    vi.stubEnv("NEXT_RUNTIME", "edge");
+    await register();
+    expect(loadSettings).not.toHaveBeenCalled();
+  });
+
+  it("lets a failed load stop the start", async () => {
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    loadSettings.mockRejectedValueOnce(
+      new Error("Pflichteinstellung fehlt: branding.name"),
+    );
+    await expect(register()).rejects.toThrow("branding.name");
   });
 });

@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import { loadTestSettings } from "./settings";
 import { testDatabaseUrl, workerDatabaseUrl } from "./test-database";
 
 // Runs before every test file (both projects in vitest.config.mts).
@@ -28,6 +29,10 @@ process.env.BETTER_AUTH_SECRET ??= "test-secret-test-secret-test-secret-0123";
 process.env.BETTER_AUTH_URL ??= "http://localhost:3000";
 process.env.LOG_PRETTY = "false";
 process.env.NEXT_PUBLIC_LOG_LEVEL ??= "silent";
+
+// The instance settings, as the server loads them at start
+// (src/instrumentation.ts): the made-up values of scripts/seed-test.json.
+loadTestSettings();
 
 // Next.js request APIs are not available outside a request.
 vi.mock("next/cache", () => ({

@@ -19,6 +19,13 @@ const IDS_WRITTEN_BY_BETTER_AUTH = [
   "Verification",
 ];
 
+/**
+ * Tables whose id is a natural key that the app chooses, like the ids of
+ * Better Auth: a Setting row is identified by its key ("branding.name"),
+ * defined in src/lib/settings-definitions.ts.
+ */
+const NATURAL_KEYS = ["Setting"];
+
 type IdField = { model: string; type: string; attributes: string };
 
 /** The `@id` field of every model in a Prisma schema. */
@@ -55,7 +62,9 @@ describe("the ids of new records", () => {
 
   it("default to uuid() in every table whose ids the app leaves to Prisma", () => {
     const prismaIds = ids.filter(
-      (f) => !IDS_WRITTEN_BY_BETTER_AUTH.includes(f.model),
+      (f) =>
+        !IDS_WRITTEN_BY_BETTER_AUTH.includes(f.model) &&
+        !NATURAL_KEYS.includes(f.model),
     );
 
     expect(prismaIds.length).toBeGreaterThan(0);

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { renderWithConfig } from "../../../../tests/config";
 import { APIError } from "better-auth/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@/lib/logger";
@@ -92,7 +93,7 @@ async function toBackupCodes() {
   });
   verifyTotp.mockResolvedValue({ error: null });
   const { page } = await serverPage();
-  const view = render(page!);
+  const view = renderWithConfig(page!);
   fireEvent.change(screen.getByLabelText("Passwort"), {
     target: { value: "geheim" },
   });
@@ -123,7 +124,7 @@ afterEach(() => {
 describe("the 2FA setup page", () => {
   it("asks for the password of an account without 2FA, and reads no codes", async () => {
     const { page, redirectTo } = await serverPage();
-    render(page!);
+    renderWithConfig(page!);
 
     expect(redirectTo).toBeUndefined();
     expect(screen.getByLabelText("Passwort")).toBeInTheDocument();
@@ -132,7 +133,7 @@ describe("the 2FA setup page", () => {
 
   it("shows the codes of a set-up not confirmed yet, read for the signed-in account", async () => {
     const { page, redirectTo } = await serverPage(SET_UP_UNCONFIRMED);
-    render(page!);
+    renderWithConfig(page!);
 
     expect(redirectTo).toBeUndefined();
     expect(viewBackupCodes).toHaveBeenCalledWith({
@@ -142,12 +143,12 @@ describe("the 2FA setup page", () => {
   });
 
   it("shows the same codes again on every load until they are confirmed", async () => {
-    render((await serverPage(SET_UP_UNCONFIRMED)).page!);
+    renderWithConfig((await serverPage(SET_UP_UNCONFIRMED)).page!);
     expectTheCodes();
 
     // A reload: a new page, without what the last one held.
     document.body.innerHTML = "";
-    render((await serverPage(SET_UP_UNCONFIRMED)).page!);
+    renderWithConfig((await serverPage(SET_UP_UNCONFIRMED)).page!);
 
     expectTheCodes();
   });
@@ -165,7 +166,7 @@ describe("the 2FA setup page", () => {
 
   it("confirms the saved codes on the server with Fertig", async () => {
     confirmCodes.mockResolvedValue({ ok: true, data: undefined });
-    render((await serverPage(SET_UP_UNCONFIRMED)).page!);
+    renderWithConfig((await serverPage(SET_UP_UNCONFIRMED)).page!);
 
     fireEvent.click(screen.getByRole("checkbox", { name: SAVED }));
     fireEvent.click(screen.getByRole("button", { name: "Fertig" }));
@@ -181,7 +182,7 @@ describe("the 2FA setup page", () => {
       error:
         "Die Zwei-Faktor-Authentifizierung ist für Ihr Konto noch nicht eingerichtet.",
     });
-    render((await serverPage(SET_UP_UNCONFIRMED)).page!);
+    renderWithConfig((await serverPage(SET_UP_UNCONFIRMED)).page!);
 
     fireEvent.click(screen.getByRole("checkbox", { name: SAVED }));
     fireEvent.click(screen.getByRole("button", { name: "Fertig" }));
@@ -223,7 +224,7 @@ describe("the 2FA setup page", () => {
         const logged = vi.spyOn(logger, "error");
 
         const { page, redirectTo } = await serverPage(SET_UP_UNCONFIRMED);
-        render(page!);
+        renderWithConfig(page!);
 
         expect(redirectTo).toBeUndefined();
         expect(screen.getByText(INCOMPLETE("einen Admin"))).toBeInTheDocument();
@@ -250,7 +251,7 @@ describe("the 2FA setup page", () => {
         ...SET_UP_UNCONFIRMED,
         role: "OWNER",
       });
-      render(page!);
+      renderWithConfig(page!);
 
       expect(
         screen.getByText(INCOMPLETE("einen anderen Hauptadmin")),

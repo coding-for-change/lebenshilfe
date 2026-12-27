@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { renderWithConfig } from "../../tests/config";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
@@ -12,7 +13,7 @@ import { LoginForm } from "./login-form";
 
 describe("LoginForm", () => {
   it("asks to sign in in the Sie form", () => {
-    render(<LoginForm />);
+    renderWithConfig(<LoginForm />);
 
     expect(
       screen.getByText(

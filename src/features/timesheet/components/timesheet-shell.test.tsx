@@ -1,4 +1,5 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
+import { renderWithConfig } from "../../../../tests/config";
 import userEvent from "@testing-library/user-event";
 import {
   afterAll,
@@ -134,7 +135,7 @@ function app(
 function renderAt(now: string, childAbsences: ChildAbsenceItem[] = []) {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
   const user = userEvent.setup();
-  const { rerender } = render(app(now, childAbsences));
+  const { rerender } = renderWithConfig(app(now, childAbsences));
   // AutoRefresh's router.refresh() at a later time: the server renders the
   // page again, and the client keeps its state.
   const refreshAt = (later: string, laterAbsences = childAbsences) => {
@@ -326,7 +327,9 @@ describe("SchoolAssistantApp with a device clock behind the server's date", () =
       now: new Date(DEVICE_SUNDAY_235930_BERLIN),
     });
     const user = userEvent.setup();
-    render(app(DEVICE_SUNDAY_235930_BERLIN, childAbsences, SERVER_MONDAY));
+    renderWithConfig(
+      app(DEVICE_SUNDAY_235930_BERLIN, childAbsences, SERVER_MONDAY),
+    );
     return user;
   }
 
@@ -530,7 +533,7 @@ function renderApp(
     | "pendingIndirectRequests"
   >,
 ) {
-  render(
+  renderWithConfig(
     <SchoolAssistantApp
       today={todayIsoBerlin()}
       loadedFrom={loadedFromFor(todayIsoBerlin())}
@@ -860,7 +863,7 @@ describe("SchoolAssistantApp: rejecting an admin's correction", () => {
         data: undefined,
       });
       const [year, month] = today().split("-").map(Number);
-      render(
+      renderWithConfig(
         <SchoolAssistantApp
           today={today()}
           loadedFrom={loadedFromFor(today())}

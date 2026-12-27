@@ -4,6 +4,8 @@ import { prisma } from "../src/lib/prisma";
 import { EventType, Role, SchulbegleiterStatus } from "../src/generated/prisma";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { settingDefinitions } from "@/lib/settings-definitions";
+import { applySettings } from "@/lib/settings";
 
 type SeedUser = {
   email: string;
@@ -371,10 +373,11 @@ async function wipeSeedData() {
  * Fills the Setting table with the values from a JSON file in scripts/.
  *
  * The file is chosen with SETTINGS_FILE (default: seed-test.json), so the same
- * seed can load test values or the values of a real instance. The JSON is
- * parsed into an object and every entry is written as one row via Prisma.
- * Existing rows are deleted first. Values are stored as text; they are
- * validated and converted when the app loads them (src/lib/settings.ts).
+ * seed can load test values or the values of a real instance. Before anything
+ * is written, every key must exist in settingDefinitions and every value must
+ * pass its schema (the same check the app runs at start). Only then are the
+ * existing rows deleted and the new ones written, so a broken file leaves the
+ * table unchanged.
  */
 async function seedSettings() {
   console.log("Seeding settings…");
@@ -391,18 +394,27 @@ async function seedSettings() {
 
   const data = JSON.parse(text);
 
-  await prisma.setting.deleteMany();
-
-  for (const [key, value] of Object.entries(data)) {
-    await prisma.setting.create({
-      data: {
-        key,
-        value: String(value),
-      },
-    });
+  const unknown = Object.keys(data).filter(
+    (key) => !Object.hasOwn(settingDefinitions, key),
+  );
+  if (unknown.length > 0) {
+    throw new Error(
+      `Unbekannte Schlüssel in ${fileName}: ${unknown.join(", ")}`,
+    );
   }
 
-  console.log(`  → ${Object.keys(data).length} settings from ${fileName}`);
+  const rows = Object.entries(data).map(([key, value]) => ({
+    key,
+    value: String(value),
+  }));
+  applySettings(rows);
+
+  await prisma.setting.deleteMany();
+  for (const row of rows) {
+    await prisma.setting.create({ data: row });
+  }
+
+  console.log(`  → ${rows.length} settings from ${fileName}`);
 }
 
 async function seedPendingInvitation() {

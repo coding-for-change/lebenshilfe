@@ -9,6 +9,7 @@ import {
   ADMIN_NAV_ITEMS,
   ALL_NAV_ITEMS,
   isNavActive,
+  visibleNavItems,
 } from "./nav-items";
 import { AdminBottomTabBar } from "./admin-bottom-tab-bar";
 import { ChevronRight, LifeBuoy, Send } from "lucide-react";
@@ -33,6 +34,7 @@ import {
 import { Toaster } from "@/components/ui/sonner";
 import { NavUser } from "@/components/nav-user";
 import { useConfig } from "@/features/settings";
+import type { FeatureFlagKey } from "@/lib/settings-definitions";
 
 type AdminShellProps = {
   currentUser: { id: string; name: string; email: string };
@@ -81,6 +83,9 @@ export function AdminShell({ currentUser, children }: AdminShellProps) {
   const pathname = usePathname();
   const breadcrumb = deriveBreadcrumb(pathname);
   const config = useConfig();
+  const isEnabled = (flag: FeatureFlagKey) => config[flag];
+  const navItems = visibleNavItems(NAV_ITEMS, isEnabled);
+  const adminNavItems = visibleNavItems(ADMIN_NAV_ITEMS, isEnabled);
 
   return (
     <>
@@ -126,7 +131,7 @@ export function AdminShell({ currentUser, children }: AdminShellProps) {
               <SidebarGroupLabel>Verwaltung</SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {NAV_ITEMS.map((item) => (
+                  {navItems.map((item) => (
                     <NavLink
                       key={item.href}
                       href={item.href}
@@ -142,7 +147,7 @@ export function AdminShell({ currentUser, children }: AdminShellProps) {
               <SidebarGroupLabel>Admin</SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {ADMIN_NAV_ITEMS.map((item) => (
+                  {adminNavItems.map((item) => (
                     <NavLink
                       key={item.href}
                       href={item.href}

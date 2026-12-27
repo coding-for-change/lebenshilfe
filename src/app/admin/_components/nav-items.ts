@@ -12,6 +12,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import type { FeatureFlagKey } from "@/lib/settings-definitions";
+
 export type NavItem = {
   href: string;
   label: string;
@@ -19,6 +21,7 @@ export type NavItem = {
   shortLabel?: string;
   description: string;
   icon: LucideIcon;
+  flag?: FeatureFlagKey;
 };
 
 export const NAV_ITEMS: readonly NavItem[] = [
@@ -103,4 +106,13 @@ export function isNavActive(pathname: string, href: string): boolean {
   return href === "/admin"
     ? pathname === "/admin"
     : pathname === href || pathname.startsWith(`${href}/`);
+}
+
+export function visibleNavItems(
+  items: readonly NavItem[],
+  isEnabled: (flag: FeatureFlagKey) => boolean,
+): NavItem[] {
+  return items.filter(
+    (item) => item.flag === undefined || isEnabled(item.flag),
+  );
 }

@@ -139,6 +139,15 @@ export const settingDefinitions = {
     public: true,
   },
 
+  /**
+   * Feature flags are settings like any other:
+   * - key "feature.<name>", schema z.stringbool(), required: false
+   * - default chosen so that existing instances keep their behaviour
+   * - public: true only if a client component needs it (e.g. the menu)
+   * A disabled feature must be hidden in the menu AND unreachable:
+   * its pages and server actions check the flag too, not only the menu.
+   */
+
   // Map
   "karte.mittelpunkt.breite": {
     schema: z.coerce
@@ -286,3 +295,13 @@ export type PublicSettingKey = {
 export type PublicSettings = {
   [K in PublicSettingKey]: SettingValue<K>;
 };
+
+/**
+ * The keys of all feature flags: public settings whose key starts with "feature.".
+ *
+ * Used wherever something depends on a flag (e.g. NavItem.flag), so that only real
+ * flags are accepted and a typo or a non-flag key like "branding.name" is a type error.
+ * New flags are included automatically once they are defined as public settings
+ * under "feature.*"; with no flag defined, this type is never.
+ */
+export type FeatureFlagKey = Extract<PublicSettingKey, `feature.${string}`>;

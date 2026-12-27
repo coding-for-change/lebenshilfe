@@ -2,13 +2,16 @@ import { requireAdmin } from "@/lib/auth-guards";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
-import { ALL_NAV_ITEMS } from "./_components/nav-items";
+import { setting } from "@/lib/settings";
+
+import { ALL_NAV_ITEMS, visibleNavItems } from "./_components/nav-items";
 
 export default async function AdminDashboard() {
   // Every admin page checks access itself. The admin layout's check is not
   // enough: on client navigation Next.js renders only the segments below the
   // shared layout, so a request can reach this page without the layout running.
   await requireAdmin();
+  const items = visibleNavItems(ALL_NAV_ITEMS, (flag) => setting(flag));
 
   return (
     <div className="space-y-6">
@@ -22,7 +25,7 @@ export default async function AdminDashboard() {
       </div>
 
       <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3">
-        {ALL_NAV_ITEMS.map((item) => {
+        {items.map((item) => {
           const Icon = item.icon;
           return (
             <li key={item.href}>

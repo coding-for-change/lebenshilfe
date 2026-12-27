@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ALL_NAV_ITEMS, isNavActive } from "./nav-items";
+import { ALL_NAV_ITEMS, isNavActive, visibleNavItems } from "./nav-items";
+import { useConfig } from "@/features/settings";
 import { cn } from "@/lib/utils";
 
 /**
@@ -13,6 +14,8 @@ import { cn } from "@/lib/utils";
  */
 export function AdminBottomTabBar() {
   const pathname = usePathname();
+  const config = useConfig();
+  const items = visibleNavItems(ALL_NAV_ITEMS, (flag) => config[flag]);
 
   return (
     <nav
@@ -21,7 +24,7 @@ export function AdminBottomTabBar() {
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
       <ul className="grid grid-cols-5">
-        {ALL_NAV_ITEMS.map(({ href, label, shortLabel, icon: Icon }) => {
+        {items.map(({ href, label, shortLabel, icon: Icon }) => {
           const active = isNavActive(pathname, href);
           return (
             <li key={href}>

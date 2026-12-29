@@ -31,11 +31,15 @@ function printed(spy: { mock: { calls: unknown[][] } }): string {
   return spy.mock.calls.map((args) => format(...args)).join("\n");
 }
 
-// register() also loads the instance settings from the database; these tests
-// have none, and loading is checked in "the settings at start" below.
-const loadSettings = vi.hoisted(() => vi.fn(async () => undefined));
+// register() also loads the instance settings from the database and starts
+// polling the settings source; these tests have neither, and both are checked
+// in "the settings at start" below.
+const { loadSettings, startPolling } = vi.hoisted(() => ({
+  loadSettings: vi.fn(async () => undefined),
+  startPolling: vi.fn(),
+}));
 vi.mock("@/features/settings/facade", () => ({
-  SettingsFacade: { load: loadSettings },
+  SettingsFacade: { load: loadSettings, startPolling },
 }));
 
 type Method = "error" | "warn" | "log" | "info" | "debug";
@@ -137,6 +141,7 @@ describe("the console on the production server", () => {
 describe("the settings at start", () => {
   afterEach(() => {
     loadSettings.mockClear();
+    startPolling.mockClear();
     vi.unstubAllEnvs();
   });
 
@@ -152,17 +157,28 @@ describe("the settings at start", () => {
     expect(loadSettings).toHaveBeenCalledOnce();
   });
 
+  it("starts polling the settings source after loading them", async () => {
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    await register();
+    expect(startPolling).toHaveBeenCalledOnce();
+    expect(loadSettings.mock.invocationCallOrder[0]).toBeLessThan(
+      startPolling.mock.invocationCallOrder[0],
+    );
+  });
+
   it("does not load them on the edge runtime", async () => {
     vi.stubEnv("NEXT_RUNTIME", "edge");
     await register();
     expect(loadSettings).not.toHaveBeenCalled();
+    expect(startPolling).not.toHaveBeenCalled();
   });
 
-  it("lets a failed load stop the start", async () => {
+  it("lets a failed load stop the start, without polling", async () => {
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
     loadSettings.mockRejectedValueOnce(
       new Error("Pflichteinstellung fehlt: branding.name"),
     );
     await expect(register()).rejects.toThrow("branding.name");
+    expect(startPolling).not.toHaveBeenCalled();
   });
 });

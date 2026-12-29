@@ -16,7 +16,13 @@ import { logger } from "@/lib/logger";
  * settings from the Setting table into memory (SettingsFacade.load(), read
  * with setting() from src/lib/settings.ts). A missing required setting or an
  * invalid value throws here with the key in the message, and the server does
- * not start. Settings changed in the table take effect only after a restart.
+ * not start.
+ *
+ * Then it starts polling the settings source (SettingsFacade.startPolling()),
+ * if SETTINGS_SOURCE_URL, INSTANCE_ID and SETTINGS_SOURCE_KEY are set: the
+ * settings are fetched right away and every minute, written to the Setting
+ * table and made active without a restart. Without these variables, settings
+ * changed in the table take effect only after a restart.
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -24,9 +30,9 @@ export async function register() {
   if (process.env.NODE_ENV === "production") {
     guardConsole(console);
   }
-
   const { SettingsFacade } = await import("@/features/settings/facade");
   await SettingsFacade.load();
+  SettingsFacade.startPolling();
 }
 
 export async function onRequestError(

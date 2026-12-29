@@ -8,3 +8,14 @@ export function listSettings() {
     orderBy: { key: "asc" },
   });
 }
+
+/**
+ * Replaces the whole Setting table with the given rows, in one transaction: either all
+ * old rows are gone and all new ones are written, or nothing changes.
+ */
+export async function replaceSettings(rows: { key: string; value: string }[]) {
+  await prisma.$transaction(async (tx) => {
+    await tx.setting.deleteMany();
+    await tx.setting.createMany({ data: rows });
+  });
+}

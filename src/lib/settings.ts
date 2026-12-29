@@ -27,7 +27,9 @@ const globalForSettings = globalThis as unknown as {
  * The new values are collected first and replace the store in one step, so
  * a failed load keeps the previous values.
  */
-export function applySettings(rows: { key: string; value: string }[]) {
+export function parseSettings(
+  rows: { key: string; value: string }[],
+): Map<string, unknown> {
   const map = new Map<string, string>(rows.map((r) => [r.key, r.value]));
   const next = new Map<string, unknown>();
 
@@ -52,8 +54,15 @@ export function applySettings(rows: { key: string; value: string }[]) {
       next.set(key, result.data);
     }
   }
+  return next;
+}
 
-  globalForSettings.settingsStore = next;
+export function applySettings(rows: { key: string; value: string }[]) {
+  replaceSettingsStore(parseSettings(rows));
+}
+
+export function replaceSettingsStore(map: Map<string, unknown>) {
+  globalForSettings.settingsStore = map;
 }
 
 /** Returns the value of one setting. Throws if the settings were not loaded yet. */

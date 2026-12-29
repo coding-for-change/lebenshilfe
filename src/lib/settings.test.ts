@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { applySettings, publicSettings, setting } from "./settings";
+import {
+  applySettings,
+  publicSettings,
+  setting,
+  parseSettings,
+  replaceSettingsStore,
+} from "./settings";
 import { loadTestSettings, TEST_SETTING_ROWS } from "../../tests/settings";
 
 /** The test settings with one value replaced. */
@@ -64,6 +70,56 @@ describe("applySettings", () => {
     const rows = [...TEST_SETTING_ROWS, { key: "gibt.es.nicht", value: "x" }];
 
     expect(() => applySettings(rows)).not.toThrow();
+  });
+});
+
+describe("parseSettings", () => {
+  it("returns the converted values", () => {
+    const parsed = parseSettings(withValue("karte.zoom.standard", "12"));
+
+    expect(parsed.get("karte.zoom.standard")).toBe(12);
+  });
+
+  it("uses the default when an optional value is missing", () => {
+    const parsed = parseSettings(without("branding.dateikennung"));
+
+    expect(parsed.get("branding.dateikennung")).toBe("lebenshilfe");
+  });
+
+  it("does not change the active settings", () => {
+    applySettings(withValue("branding.name", "Lebenshilfe Vorher"));
+
+    parseSettings(withValue("branding.name", "Lebenshilfe Nachher"));
+
+    expect(setting("branding.name")).toBe("Lebenshilfe Vorher");
+  });
+
+  it("throws an error when a required value is missing", () => {
+    expect(() => parseSettings(without("branding.vereinsname"))).toThrow(
+      "Pflichteinstellung fehlt: branding.vereinsname",
+    );
+  });
+
+  it("throws an error when a value does not pass its schema", () => {
+    expect(() =>
+      parseSettings(withValue("support.email", "keine-mail")),
+    ).toThrow("Ungültiger Wert für support.email");
+  });
+
+  it("leaves out keys that are not defined", () => {
+    const rows = [...TEST_SETTING_ROWS, { key: "gibt.es.nicht", value: "x" }];
+
+    expect(parseSettings(rows).has("gibt.es.nicht")).toBe(false);
+  });
+});
+
+describe("replaceSettingsStore", () => {
+  it("makes already parsed settings active", () => {
+    const parsed = parseSettings(withValue("branding.name", "Lebenshilfe Neu"));
+
+    replaceSettingsStore(parsed);
+
+    expect(setting("branding.name")).toBe("Lebenshilfe Neu");
   });
 });
 

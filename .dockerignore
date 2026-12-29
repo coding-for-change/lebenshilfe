@@ -14,3 +14,8 @@ e2e
 playwright.config.ts
 playwright-report
 test-results
+
+# Development-only stand-in for the settings source (scripts/settings-source-stub.mjs):
+# never part of the app image.
+scripts/settings-source-stub.mjs
+scripts/settings-source-stub/

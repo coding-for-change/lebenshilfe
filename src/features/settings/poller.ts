@@ -1,10 +1,16 @@
 import "server-only";
 import { logger } from "@/lib/logger";
+import { SafeMessageError } from "@/lib/safe-errors";
 import { parseSettings, replaceSettingsStore } from "@/lib/settings";
 import type { SettingsSourceConfig } from "@/lib/settings-source";
+
 /**
  * Fetches the settings once from the settings source, checks them, writes them to the
  * database and then makes them active. Any error is logged and the current settings stay.
+ *
+ * Its own errors are SafeMessageErrors with fixed texts, so the log line says why a poll
+ * failed (the server logger withholds every other error's message). No text names a key
+ * or a value; an unexpected status goes into the error's statusCode.
  */
 export async function pollSettings(
   config: SettingsSourceConfig,
@@ -16,23 +22,27 @@ export async function pollSettings(
       {
         headers: { Authorization: `Bearer ${config.key}` },
         signal: AbortSignal.timeout(10_000),
+        // A redirect is refused, never followed with the key in its header.
+        redirect: "error",
       },
     );
 
     if (res.status === 401) {
-      throw new Error(
-        "Settings source rejected the key: it is wrong, belongs to another instance, " +
-          "or the instance does not exist",
+      throw new SafeMessageError(
+        "Settings source rejected the key: it is wrong, belongs to another instance, or the instance does not exist",
       );
     } else if (res.status === 500) {
-      throw new Error("Settings source had an internal error");
+      throw new SafeMessageError("Settings source had an internal error");
     } else if (res.status === 404) {
-      throw new Error(
+      throw new SafeMessageError(
         "Settings source does not know this path; check SETTINGS_SOURCE_URL",
       );
     } else if (!res.ok) {
-      throw new Error(
-        `Settings source answered with unexpected status ${res.status}`,
+      throw Object.assign(
+        new SafeMessageError(
+          "Settings source answered with an unexpected status",
+        ),
+        { statusCode: res.status },
       );
     }
 
@@ -40,21 +50,31 @@ export async function pollSettings(
     try {
       data = await res.json();
     } catch {
-      throw new Error("Settings source did not answer with JSON");
+      throw new SafeMessageError("Settings source did not answer with JSON");
     }
     if (typeof data !== "object" || data === null || Array.isArray(data)) {
-      throw new Error("Settings source did not answer with an object");
+      throw new SafeMessageError(
+        "Settings source did not answer with an object",
+      );
     }
 
     const rows = Object.entries(data).map(([key, value]) => {
       const type = typeof value;
       if (type !== "string" && type !== "number" && type !== "boolean") {
-        throw new Error(`Settings source sent a ${type} for ${key}`);
+        throw new SafeMessageError(
+          "Settings source sent a value that is not text, a number or true/false",
+        );
       }
       return { key, value: String(value) };
     });
 
-    const map = parseSettings(rows);
+    let map: Map<string, unknown>;
+    try {
+      map = parseSettings(rows);
+    } catch {
+      // Its message quotes the raw value: never logged.
+      throw new SafeMessageError("Settings from the source failed validation");
+    }
     await save(rows);
     replaceSettingsStore(map);
   } catch (error) {

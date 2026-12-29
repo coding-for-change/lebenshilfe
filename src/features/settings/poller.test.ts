@@ -1,5 +1,6 @@
 import { format } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SafeMessageError, serializeError } from "@/lib/safe-errors";
 import { setting } from "@/lib/settings";
 import type { SettingsSourceConfig } from "@/lib/settings-source";
 import { loadTestSettings, TEST_SETTING_ROWS } from "../../../tests/settings";
@@ -90,6 +91,7 @@ describe("pollSettings", () => {
     expect(url).toBe("http://settings.example.test/instances/example/settings");
     expect(init?.headers).toEqual({ Authorization: `Bearer ${KEY}` });
     expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(init?.redirect).toBe("error");
 
     expect(save).toHaveBeenCalledOnce();
     expect(save.mock.calls[0][0]).toContainEqual({
@@ -117,16 +119,23 @@ describe("pollSettings", () => {
   });
 
   describe("keeps the current settings and logs why", () => {
-    const cases: {
+    const REJECTED_KEY =
+      "Settings source rejected the key: it is wrong, belongs to another instance, or the instance does not exist";
+    const NOT_AN_OBJECT = "Settings source did not answer with an object";
+    const WRONG_TYPE =
+      "Settings source sent a value that is not text, a number or true/false";
+    const FAILED_VALIDATION = "Settings from the source failed validation";
+    const UNEXPECTED_STATUS =
+      "Settings source answered with an unexpected status";
+
+    // The poller's own errors: fixed texts, written to the log.
+    const fixedCases: {
       name: string;
       arrange: () => void;
-      reason: string | RegExp;
+      reason: string;
+      statusCode?: number;
     }[] = [
-      {
-        name: "401",
-        arrange: () => answer("", 401),
-        reason: "Settings source rejected the key",
-      },
+      { name: "401", arrange: () => answer("", 401), reason: REJECTED_KEY },
       {
         name: "500",
         arrange: () => answer("", 500),
@@ -135,40 +144,20 @@ describe("pollSettings", () => {
       {
         name: "404",
         arrange: () => answer("", 404),
-        reason: "Settings source does not know this path",
+        reason:
+          "Settings source does not know this path; check SETTINGS_SOURCE_URL",
       },
       {
         name: "another status (503)",
         arrange: () => answer("", 503),
-        reason: "unexpected status 503",
+        reason: UNEXPECTED_STATUS,
+        statusCode: 503,
       },
       {
         name: "a redirect status (302)",
         arrange: () => answer("", 302),
-        reason: "unexpected status 302",
-      },
-      {
-        name: "a timeout",
-        arrange: () =>
-          fetchMock.mockRejectedValue(
-            new DOMException(
-              "The operation was aborted due to timeout",
-              "TimeoutError",
-            ),
-          ),
-        reason: "aborted due to timeout",
-      },
-      {
-        name: "a network error",
-        arrange: () =>
-          fetchMock.mockRejectedValue(
-            new TypeError("fetch failed", {
-              cause: Object.assign(new Error("connect ECONNREFUSED"), {
-                code: "ECONNREFUSED",
-              }),
-            }),
-          ),
-        reason: "fetch failed",
+        reason: UNEXPECTED_STATUS,
+        statusCode: 302,
       },
       {
         name: "no JSON",
@@ -178,12 +167,12 @@ describe("pollSettings", () => {
       {
         name: "an array",
         arrange: () => answer(JSON.stringify([sourceValues()])),
-        reason: "Settings source did not answer with an object",
+        reason: NOT_AN_OBJECT,
       },
       {
         name: "null",
         arrange: () => answer("null"),
-        reason: "Settings source did not answer with an object",
+        reason: NOT_AN_OBJECT,
       },
       {
         name: "a value of the wrong type (an object)",
@@ -191,13 +180,13 @@ describe("pollSettings", () => {
           answer(
             JSON.stringify(sourceValues({ "branding.name": { de: NEW_NAME } })),
           ),
-        reason: "Settings source sent a object for branding.name",
+        reason: WRONG_TYPE,
       },
       {
         name: "a value of the wrong type (null)",
         arrange: () =>
           answer(JSON.stringify(sourceValues({ "branding.name": null }))),
-        reason: "Settings source sent a object for branding.name",
+        reason: WRONG_TYPE,
       },
       {
         name: "a value its schema refuses",
@@ -210,23 +199,95 @@ describe("pollSettings", () => {
               }),
             ),
           ),
-        reason: "Ungültiger Wert für support.email",
+        reason: FAILED_VALIDATION,
       },
       {
         name: "a required value missing",
         arrange: () => answer(JSON.stringify({ "branding.name": NEW_NAME })),
-        reason: "Pflichteinstellung fehlt",
+        reason: FAILED_VALIDATION,
       },
     ];
 
-    it.each(cases)("on $name", async ({ arrange, reason }) => {
-      arrange();
+    it.each(fixedCases)(
+      "on $name, with a fixed text",
+      async ({ arrange, reason, statusCode }) => {
+        arrange();
+
+        await pollSettings(CONFIG, save);
+
+        expect(save).not.toHaveBeenCalled();
+        expect(setting("branding.name")).toBe(OLD_NAME);
+        const error = loggedError();
+        expect(error).toBeInstanceOf(SafeMessageError);
+        expect(error.message).toBe(reason);
+        expect((error as { statusCode?: number }).statusCode).toBe(statusCode);
+      },
+    );
+
+    it("names neither the key nor the value of a refused setting", async () => {
+      answer(JSON.stringify(sourceValues({ "support.email": "keine-mail" })));
+
+      await pollSettings(CONFIG, save);
+
+      const error = loggedError();
+      const text = `${error.message}\n${JSON.stringify(serializeError(error))}`;
+      expect(text).toContain(FAILED_VALIDATION);
+      expect(text).not.toContain("support.email");
+      expect(text).not.toContain("keine-mail");
+    });
+
+    it("puts the text of a 401 into the log line, as the server logger writes it", async () => {
+      answer("", 401);
+
+      await pollSettings(CONFIG, save);
+
+      // serializeError is what the server logger writes for `err`
+      // (src/lib/logger.ts): a SafeMessageError's text, no other message.
+      expect(serializeError(loggedError())).toMatchObject({
+        type: "Error",
+        message: REJECTED_KEY,
+      });
+      expect(serializeError(new Error(REJECTED_KEY))).not.toHaveProperty(
+        "message",
+      );
+    });
+
+    it("puts the status of an unexpected answer into the log line", async () => {
+      answer("", 503);
+
+      await pollSettings(CONFIG, save);
+
+      expect(serializeError(loggedError())).toMatchObject({
+        message: UNEXPECTED_STATUS,
+        statusCode: 503,
+      });
+    });
+
+    // Errors that are not the poller's own stay as they are.
+    it.each([
+      {
+        name: "a timeout",
+        error: new DOMException(
+          "The operation was aborted due to timeout",
+          "TimeoutError",
+        ),
+      },
+      {
+        name: "a network error",
+        error: new TypeError("fetch failed", {
+          cause: Object.assign(new Error("connect ECONNREFUSED"), {
+            code: "ECONNREFUSED",
+          }),
+        }),
+      },
+    ])("on $name, with the error itself", async ({ error }) => {
+      fetchMock.mockRejectedValue(error);
 
       await pollSettings(CONFIG, save);
 
       expect(save).not.toHaveBeenCalled();
       expect(setting("branding.name")).toBe(OLD_NAME);
-      expect(loggedError().message).toMatch(reason);
+      expect(loggedError()).toBe(error);
     });
 
     it("when writing to the database fails", async () => {
@@ -237,7 +298,9 @@ describe("pollSettings", () => {
 
       expect(save).toHaveBeenCalledOnce();
       expect(setting("branding.name")).toBe(OLD_NAME);
-      expect(loggedError().message).toBe("database unreachable");
+      const error = loggedError();
+      expect(error.message).toBe("database unreachable");
+      expect(error).not.toBeInstanceOf(SafeMessageError);
     });
   });
 });

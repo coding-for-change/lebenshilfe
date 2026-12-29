@@ -197,6 +197,12 @@ export const appEnv: Record<E2eAppEnvName, string> = {
   NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: "",
   NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID: "",
 
+  // No settings source: the settings poller is off, the run uses the settings
+  // seeded into the database.
+  SETTINGS_SOURCE_URL: "",
+  INSTANCE_ID: "",
+  SETTINGS_SOURCE_KEY: "",
+
   LOG_PRETTY: "false",
   NEXT_PUBLIC_LOG_LEVEL: "warn",
   NEXT_TELEMETRY_DISABLED: "1",

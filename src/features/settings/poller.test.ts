@@ -322,26 +322,26 @@ describe("startSettingsPoller", () => {
     delete flag.settingsPollerStarted;
   });
 
-  it("polls right away, then again after a minute", async () => {
+  it("polls first after a minute, then every minute", async () => {
     startSettingsPoller(CONFIG, save);
     await vi.advanceTimersByTimeAsync(0);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(59_999);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("keeps polling after a failed poll", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
 
     startSettingsPoller(CONFIG, save);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(warn).toHaveBeenCalledOnce();
 
     await vi.advanceTimersByTimeAsync(60_000);
@@ -352,7 +352,7 @@ describe("startSettingsPoller", () => {
   it("starts no second poller when called again", async () => {
     startSettingsPoller(CONFIG, save);
     startSettingsPoller(CONFIG, save);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(60_000);

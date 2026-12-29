@@ -12,17 +12,18 @@ import { logger } from "@/lib/logger";
  * Not in development, where the terminal keeps the full error for debugging
  * (seed data only), and not on the edge runtime.
  *
- * On every Node.js server, in development too, it then loads the instance
- * settings from the Setting table into memory (SettingsFacade.load(), read
- * with setting() from src/lib/settings.ts). A missing required setting or an
- * invalid value throws here with the key in the message, and the server does
- * not start.
- *
- * Then it starts polling the settings source (SettingsFacade.startPolling()),
- * if SETTINGS_SOURCE_URL, INSTANCE_ID and SETTINGS_SOURCE_KEY are set: the
- * settings are fetched right away and every minute, written to the Setting
- * table and made active without a restart. Without these variables, settings
- * changed in the table take effect only after a restart.
+ * On every Node.js server, in development too, it then starts the instance
+ * settings (SettingsFacade.start(), read with setting() from
+ * src/lib/settings.ts):
+ * - If SETTINGS_SOURCE_URL, INSTANCE_ID and SETTINGS_SOURCE_KEY are set, it
+ *   first fetches the settings from the settings source and writes them to
+ *   the Setting table. If the source can't be reached, the start goes on with
+ *   the table as it is.
+ * - It then loads the settings from the Setting table into memory.
+ * - With the settings source set, it then fetches them again every minute,
+ *   writes them to the table and makes them active without a restart.
+ *   Without these variables, settings changed in the table take effect only
+ *   after a restart.
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
@@ -31,8 +32,7 @@ export async function register() {
     guardConsole(console);
   }
   const { SettingsFacade } = await import("@/features/settings/facade");
-  await SettingsFacade.load();
-  SettingsFacade.startPolling();
+  await SettingsFacade.start();
 }
 
 export async function onRequestError(

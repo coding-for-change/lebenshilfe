@@ -31,15 +31,13 @@ function printed(spy: { mock: { calls: unknown[][] } }): string {
   return spy.mock.calls.map((args) => format(...args)).join("\n");
 }
 
-// register() also loads the instance settings from the database and starts
-// polling the settings source; these tests have neither, and both are checked
-// in "the settings at start" below.
-const { loadSettings, startPolling } = vi.hoisted(() => ({
-  loadSettings: vi.fn(async () => undefined),
-  startPolling: vi.fn(),
-}));
+// register() also starts the instance settings (fetching them from the
+// settings source, loading them from the database and starting the poller);
+// these tests have none of that, and the call is checked in "the settings at
+// start" below.
+const startSettings = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@/features/settings/facade", () => ({
-  SettingsFacade: { load: loadSettings, startPolling },
+  SettingsFacade: { start: startSettings },
 }));
 
 type Method = "error" | "warn" | "log" | "info" | "debug";
@@ -140,8 +138,7 @@ describe("the console on the production server", () => {
 
 describe("the settings at start", () => {
   afterEach(() => {
-    loadSettings.mockClear();
-    startPolling.mockClear();
+    startSettings.mockClear();
     vi.unstubAllEnvs();
   });
 
@@ -150,35 +147,24 @@ describe("the settings at start", () => {
     await register();
   }
 
-  it("loads them on every Node.js server, in development too", async () => {
+  it("starts them on every Node.js server, in development too", async () => {
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
     vi.stubEnv("NODE_ENV", "development");
     await register();
-    expect(loadSettings).toHaveBeenCalledOnce();
+    expect(startSettings).toHaveBeenCalledOnce();
   });
 
-  it("starts polling the settings source after loading them", async () => {
-    vi.stubEnv("NEXT_RUNTIME", "nodejs");
-    await register();
-    expect(startPolling).toHaveBeenCalledOnce();
-    expect(loadSettings.mock.invocationCallOrder[0]).toBeLessThan(
-      startPolling.mock.invocationCallOrder[0],
-    );
-  });
-
-  it("does not load them on the edge runtime", async () => {
+  it("does not start them on the edge runtime", async () => {
     vi.stubEnv("NEXT_RUNTIME", "edge");
     await register();
-    expect(loadSettings).not.toHaveBeenCalled();
-    expect(startPolling).not.toHaveBeenCalled();
+    expect(startSettings).not.toHaveBeenCalled();
   });
 
-  it("lets a failed load stop the start, without polling", async () => {
+  it("lets a failed start stop the server's start", async () => {
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
-    loadSettings.mockRejectedValueOnce(
+    startSettings.mockRejectedValueOnce(
       new Error("Pflichteinstellung fehlt: branding.name"),
     );
     await expect(register()).rejects.toThrow("branding.name");
-    expect(startPolling).not.toHaveBeenCalled();
   });
 });

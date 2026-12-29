@@ -86,8 +86,9 @@ export async function pollSettings(
 }
 
 /**
- * Starts polling once per server process: right away, then every minute.
- * The next poll is planned only after the previous one has finished, so two polls never overlap.
+ * Starts polling once per server process: the first poll a minute from now, then every
+ * minute. The next poll is planned only after the previous one has finished, so two
+ * polls never overlap.
  */
 export function startSettingsPoller(
   config: SettingsSourceConfig,
@@ -106,5 +107,5 @@ export function startSettingsPoller(
     await pollSettings(config, save);
     setTimeout(tick, 60_000).unref();
   };
-  void tick();
+  setTimeout(tick, 60_000).unref();
 }

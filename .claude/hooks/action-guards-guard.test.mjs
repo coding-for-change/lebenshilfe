@@ -830,6 +830,19 @@ describe("Bash", () => {
       ],
       ["echo 'unterminated"],
       [""],
+      // The false alarms of 2026-12-22.
+      ["git apply --check x.diff && cat scripts/action-guards.json"],
+      ["grep -E '[y-g]' scripts/action-guards.json"],
+      [
+        'node -e \'for (const f of ["scripts/action-guards.json", "x-a"]) console.log(f)\'',
+      ],
+      [
+        'docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7 .github/workflows/ci.yml',
+      ],
+      [
+        "docker container run --rm --mount=type=bind,source=.,target=/r,ro img x AGENTS.md",
+      ],
+      ["docker run --rm -v/x:/y:z,ro img x AGENTS.md"],
     ])("lets %j through", (command) => {
       expectAllowed(bash(command));
     });
@@ -1001,6 +1014,30 @@ describe("Bash", () => {
         "action-guards.json",
       ],
       ["touch AGENTS.md", "AGENTS.md"],
+      // git apply that applies, and containers that may write.
+      [
+        "git apply --stat --apply x.diff && cat scripts/action-guards.json",
+        "git apply",
+      ],
+      [
+        'docker run --rm -v "$PWD:/repo" img x scripts/action-guards.json',
+        "scripts/action-guards.json",
+      ],
+      [
+        'docker run --rm -v "$PWD:/r:ro" -v "$PWD/o:/o" img x AGENTS.md',
+        "AGENTS.md",
+      ],
+      ["docker run --rm --volumes-from c img x AGENTS.md", "AGENTS.md"],
+      ["docker run --rm --cidfile AGENTS.md img", "AGENTS.md"],
+      ['docker run --rm -itv "$PWD:/r" img x AGENTS.md', "AGENTS.md"],
+      [
+        'docker run --rm -v "$PWD:/r:ro" -v /var/run/docker.sock:/var/run/docker.sock:ro img x AGENTS.md',
+        "AGENTS.md",
+      ],
+      [
+        "docker cp c:/x scripts/action-guards.json",
+        "scripts/action-guards.json",
+      ],
     ])("asks before %j", (command, target) => {
       expectAsked(
         bash(command),
@@ -1206,6 +1243,19 @@ describe("isGuarded", () => {
     expect(isGuarded("**/action-guards.json")).toBe(true);
     expect(isGuarded("/x/**/src/*.ts")).toBe(false);
     expect(isGuarded("scri?ts/action-guards.json")).toBe(true);
+  });
+
+  // A bracket no RegExp can hold used to throw, and the guard then asked
+  // about any line that named a guarded file (2026-12-22).
+  it("reads a bracket no RegExp can hold as text", () => {
+    expect(isGuarded("[y-g]")).toBe(false);
+    expect(isGuarded("scripts/[y-g]ction-guards.json")).toBe(false);
+    expect(
+      isGuarded(
+        'for (const f of [".github/workflows/ci.yml", "scripts/check-quality-gates.mjs"]) x',
+      ),
+    ).toBe(false);
+    expect(isGuarded("scripts/[a-b]ction-guards.json")).toBe(true);
   });
 });
 

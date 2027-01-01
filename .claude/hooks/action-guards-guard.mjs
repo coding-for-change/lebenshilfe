@@ -524,15 +524,12 @@ function globSource(glob) {
     } else if (char === "?") {
       source += "[^/]";
     } else if (char === "[") {
-      const end = glob.indexOf("]", i + 2);
-      if (end === -1) {
+      const set = bracketSet(glob, i);
+      if (set === null) {
         source += "\\[";
       } else {
-        source += `[${glob
-          .slice(i + 1, end)
-          .replace(/^!/, "^")
-          .replace(/\\/g, "\\\\")}]`;
-        i = end;
+        source += set.source;
+        i = set.end;
       }
     } else if (char === "{") {
       const end = glob.indexOf("}", i);
@@ -551,6 +548,27 @@ function globSource(glob) {
     }
   }
   return source;
+}
+
+/**
+ * The glob's bracket expression that starts at `start` as { source, end },
+ * or null: none, or one no RegExp can hold ([z-a]), which the shell matches
+ * no file with either. As the dependency guard's bracketSet(): this guard
+ * needs it also when that guard cannot be loaded.
+ */
+function bracketSet(glob, start) {
+  const end = glob.indexOf("]", start + 2);
+  if (end === -1) return null;
+  const source = `[${glob
+    .slice(start + 1, end)
+    .replace(/^!/, "^")
+    .replace(/\\/g, "\\\\")}]`;
+  try {
+    new RegExp(source);
+  } catch {
+    return null;
+  }
+  return { source, end };
 }
 
 /**
@@ -872,6 +890,40 @@ function scriptReadsOnly(script, base, read, cwd, line) {
 }
 
 /**
+ * Whether `docker run` (or `docker container run`) mounts every folder of
+ * the host read-only: each -v or --volume with ro among its options
+ * (src:dst:ro), each --mount with readonly; no --volumes-from, which takes
+ * another container's, no --cidfile, which writes a file, no short options
+ * run together with -v (-itv), which the guard does not read, and no Docker
+ * socket, through which the container can start one that writes.
+ */
+function dockerReadsOnly(args) {
+  const texts = args.map((arg) => arg.text);
+  const at = texts[0] === "container" ? 1 : 0;
+  if (texts[at] !== "run") return false;
+  for (let i = at + 1; i < texts.length; i++) {
+    const option = /^(-v|--volume|--mount)(?:=(.*))?$/s.exec(texts[i]);
+    let value;
+    let mount = false;
+    if (option) {
+      mount = option[1] === "--mount";
+      value = option[2] ?? texts[++i] ?? "";
+    } else if (/^-v./s.test(texts[i])) {
+      value = texts[i].slice(2);
+    } else if (/^(--volumes-from|--cidfile|-[^-]*v)/.test(texts[i])) {
+      return false;
+    } else {
+      continue;
+    }
+    const readOnly = mount
+      ? /(?:^|,)(?:readonly|ro)(?:=(?:true|1))?(?:,|$)/.test(value)
+      : /:(?:[\w]+,)*ro(?:,[\w]+)*$/.test(value);
+    if (!readOnly || /docker\.sock/.test(value)) return false;
+  }
+  return true;
+}
+
+/**
  * What one simple command may write that is guarded, beyond what the shell
  * reader judges (JUDGED, GIT_JUDGED, redirects and inline code, see
  * commandChange()), or null: the word (its text), or { target, git } for
@@ -946,6 +998,8 @@ function writes(command, mentioned, read, cwd, line) {
     if (sub === "stash" && ["list", "show"].includes(rest[0]?.text)) {
       return null;
     }
+    // git apply --check, --stat, --numstat or --summary only reports.
+    if (sub === "apply" && guard.gitApplyOnlyReports(rest)) return null;
     if (GIT_UNNAMED.has(sub)) {
       return mentioned ? { target: `git ${sub}`, git: true } : null;
     }
@@ -1005,6 +1059,9 @@ function writes(command, mentioned, read, cwd, line) {
   if (base === "find") {
     return args.some((arg) => arg.text === "-delete") ? named(true) : null;
   }
+  // A container reaches the checkout only through the folders it mounts:
+  // with each mounted read-only (actionlint, shellcheck), it changes none.
+  if (base === "docker" && dockerReadsOnly(args)) return null;
   // A patch may change any file; it asks when the line names a guarded one.
   if (base === "patch") {
     return (

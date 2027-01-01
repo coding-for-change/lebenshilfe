@@ -1391,6 +1391,25 @@ function gitCommand(args) {
 }
 
 /**
+ * Whether `git apply` with these arguments (after the subcommand) only
+ * reports on a patch (--check, --stat, --numstat, --summary) and changes no
+ * file: not with --apply (also shortened: --ap), a --no- option that may
+ * turn the report off, --build-fake-ancestor (--bu), which writes a file,
+ * or a word that is only a variable, which may hold one of them.
+ */
+export function gitApplyOnlyReports(args) {
+  return (
+    args.some((arg) => /^--(check|stat|numstat|summary)$/.test(arg.text)) &&
+    args.every(
+      (arg) =>
+        !arg.braces &&
+        !/^--(ap|bu|no-)/.test(arg.text) &&
+        (!arg.dynamic || arg.text.includes("/")),
+    )
+  );
+}
+
+/**
  * Where git runs, from its own options before the subcommand: { dir, other }.
  * `dir` is the folder of its -C options (a word, joined as git joins them;
  * null without -C); `other` that it has an option that changes where its
@@ -1794,8 +1813,10 @@ export function writesOf(command) {
     })),
   );
   const operands = (values = []) => getopt(args, values).operands;
-  // {-o,x} becomes words the guards do not see.
-  if (args.some((arg) => arg.braces)) {
+  // {-o,x} becomes words the guards do not see. A command that no option
+  // makes write (grep --include=*.{ts,tsx}, cat x.{ts,mjs}) writes nothing,
+  // whatever they are.
+  if (args.some((arg) => arg.braces) && !readsWhatever(base)) {
     writes.push({ unknown: "brace expansion" });
   }
   if (TOOLS.has(base)) writes.push(...toolWrites(base, args));
@@ -1996,7 +2017,8 @@ export function writesOf(command) {
           })),
         );
       } else if (
-        ["apply", "am", "cherry-pick"].includes(sub) ||
+        (sub === "apply" && !gitApplyOnlyReports(rest)) ||
+        ["am", "cherry-pick"].includes(sub) ||
         (sub === "stash" && ["pop", "apply"].includes(rest[0]?.text))
       ) {
         writes.push({ unknown: `git ${sub}`, git: true });
@@ -2209,6 +2231,10 @@ const READ_ONLY = {
   npx: npxReadsOnly,
 };
 
+/** Whether no option of a command makes it write a file (READ_ONLY's `anything`). */
+const readsWhatever = (name) =>
+  Object.hasOwn(READ_ONLY, name) && READ_ONLY[name] === anything;
+
 /**
  * Whether a command line only reads: it is plain (no NOT_PLAIN), and every
  * command on it is one of READ_ONLY, named as it is, with arguments that
@@ -2270,15 +2296,12 @@ function globSource(glob) {
     } else if (char === "?") {
       source += "[^/]";
     } else if (char === "[") {
-      const end = glob.indexOf("]", i + 2);
-      if (end === -1) {
+      const set = bracketSet(glob, i);
+      if (set === null) {
         source += "\\[";
       } else {
-        source += `[${glob
-          .slice(i + 1, end)
-          .replace(/^!/, "^")
-          .replace(/\\/g, "\\\\")}]`;
-        i = end;
+        source += set.source;
+        i = set.end;
       }
     } else if (char === "{") {
       const end = glob.indexOf("}", i);
@@ -2297,6 +2320,27 @@ function globSource(glob) {
     }
   }
   return source;
+}
+
+/**
+ * The glob's bracket expression that starts at `start` ([abc], [!a-z]) as
+ * { source, end } (a RegExp class, the index of its ]), or null when there
+ * is none, or it is one no RegExp can hold ([z-a], [y-g] in a line of code):
+ * the shell matches no file with it either, so the [ stands for itself.
+ */
+function bracketSet(glob, start) {
+  const end = glob.indexOf("]", start + 2);
+  if (end === -1) return null;
+  const source = `[${glob
+    .slice(start + 1, end)
+    .replace(/^!/, "^")
+    .replace(/\\/g, "\\\\")}]`;
+  try {
+    new RegExp(source);
+  } catch {
+    return null;
+  }
+  return { source, end };
 }
 
 /**
@@ -3149,6 +3193,21 @@ export function scanCode(code, lang) {
             (code[i] === "`" && lang === "js")
           ? code[i]
           : null;
+    // An awk regular expression (/^(a|b)/), where a value may start: not
+    // after a name, a number, ) or ], which make / a division. Its |, #
+    // and " are not code: no pipe, comment or string.
+    const regex =
+      quote === null &&
+      lang === "awk" &&
+      code[i] === "/" &&
+      !/(?:[\w$)\].\u0001]|\+\+|--)\s*$/.test(masked)
+        ? awkRegexEnd(code, i)
+        : -1;
+    if (regex !== -1) {
+      masked += " ".repeat(regex - i);
+      i = regex;
+      continue;
+    }
     if (quote === null) {
       masked += code[i];
       i++;
@@ -3164,6 +3223,18 @@ export function scanCode(code, lang) {
     i = j + quote.length;
   }
   return { masked, literals };
+}
+
+/**
+ * The index after the awk regular expression that starts with the / at
+ * `start`, or -1 when none ends on that line (then the / is read as code).
+ */
+function awkRegexEnd(code, start) {
+  let j = start + 1;
+  while (j < code.length && code[j] !== "/" && code[j] !== "\n") {
+    j += code[j] === "\\" ? 2 : 1;
+  }
+  return code[j] === "/" ? j + 1 : -1;
 }
 
 /** The arguments of the call whose "(" is at `open` in masked code. */
@@ -3451,7 +3522,8 @@ const RUNS_COMMANDS = {
   perl: /`|\bqx\b|\bsystem\b|\bexec\b/,
   ruby: /`|%x|\bsystem\b|\bexec\b|\bspawn\b|Open3/,
   php: /`|\b(?:shell_exec|exec|system|passthru|popen|proc_open)\s*\(/,
-  awk: /\bsystem\s*\(|\|/,
+  // A pipe (print | "cmd", "cmd" | getline, |&), not || (or).
+  awk: /\bsystem\s*\(|(?<!\|)\|(?!\|)/,
 };
 
 // A mode that writes: python's "w", "a", "x" and "+", node's flags, PHP's.
